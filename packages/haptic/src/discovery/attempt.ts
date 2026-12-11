@@ -12,6 +12,7 @@ import { linkRule, withoutLineNumbers } from './links.js';
 import { distinctLists, pickList, requiredFields } from './lists.js';
 import { labelRecords } from './members.js';
 import { findWhere } from './phrase.js';
+import { addPictures } from './pictures.js';
 import type { DiscoveryProfile } from './profile.js';
 import { inferSchema, writeProgram, type JsonSchema } from './program.js';
 import {
@@ -113,7 +114,7 @@ export const runAttempt = async ({
       const $ = load(html(page));
       const lines = buildLines($);
       const mayFollow = depth < request.linkDepth;
-      let resolved: Resolved = { problems: [], examples: [], follow: [] };
+      let resolved: Resolved = { problems: [], examples: [], pictures: [], follow: [] };
       const text = await textForRead({
         lines,
         base: page.url,
@@ -281,21 +282,30 @@ export const runAttempt = async ({
       const where = labels ? findWhere(records, labels) : null;
       calls.event(`where-${depth}`, { type: 'where', where });
       if (where) stage.where = where;
-      const kept = where ? extract(stage) : records;
+      const { names, all, kept } = addPictures({
+        $,
+        base,
+        list: $(chosen.selector).toArray().filter(isTag),
+        cited: chosen.records,
+        pictures: resolved.pictures,
+        stage,
+        records,
+        extract,
+      });
 
-      const schema = request.outputSchema ?? inferSchema(examples);
+      const schema = request.outputSchema ?? inferSchema(examples, names);
       const mapped = await writeProgram({
         calls,
         instruction: request.instruction,
         schema,
-        records,
+        records: all,
         kept,
         examples,
         $,
         base,
         labels,
         where: Boolean(where),
-        fields,
+        fields: stage.fields,
         sampleBytes: profile.mappingSampleBytes,
         steps: profile.mappingSteps,
       });
@@ -310,11 +320,11 @@ export const runAttempt = async ({
         examples,
         $,
         base,
-        records,
+        records: all,
         read,
         onePage: current.length === 1,
         labels,
-        fields,
+        fields: stage.fields,
       });
       return finish({
         status: 'ready',

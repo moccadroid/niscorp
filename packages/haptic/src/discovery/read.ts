@@ -7,8 +7,12 @@ import { renderLines, resolveText, type Line } from './view.js';
 const Value = z.union([
   z.object({ line: z.number().int(), text: z.string().min(1) }).strict(),
   z.object({ line: z.number().int(), link: z.literal(true) }).strict(),
+  z.object({ line: z.number().int(), picture: z.literal(true) }).strict(),
   z.object({ lines: z.array(z.number().int()).min(1) }).strict(),
 ]);
+type Cites = Exclude<z.infer<typeof Value>, { picture: true }>;
+const citations = (item: ReadAnswer['items'][number]) =>
+  Object.entries(item.fields).filter((entry): entry is [string, Cites] => !('picture' in entry[1]));
 export const ReadAnswerSchema = z
   .object({
     items: z.array(z.object({ fields: z.record(z.string().min(1), Value) }).strict()).max(5),
@@ -28,7 +32,13 @@ export type Cited = {
   text?: string;
 };
 export type Example = Record<string, Cited[]>;
-export type Resolved = { problems: string[]; examples: Example[]; follow: Line[] };
+export type PictureCitation = { field: string; item: number };
+export type Resolved = {
+  problems: string[];
+  examples: Example[];
+  pictures: PictureCitation[];
+  follow: Line[];
+};
 
 const clip = (value: string, n: number) => (value.length > n ? `${value.slice(0, n)}…` : value);
 const NEAR = 2;
@@ -42,6 +52,7 @@ export const linksWithoutText = (lines: Line[], answer: ReadAnswer) => {
       const textCited = Object.values(item.fields).some(
         (other) =>
           other !== value &&
+          !('picture' in other) &&
           ('lines' in other ? other.lines.includes(value.line) : other.line === value.line),
       );
       const text = byNumber.get(value.line)?.text.trim() ?? '';
@@ -121,9 +132,20 @@ export const resolveAnswer = (
       `${who} ${where}, and a line belongs to one item. If these are parts of one item, give them as one item; if they are separate items, cite for each only lines that belong to it alone.`,
     );
   }
+  const pictures: PictureCitation[] = [];
+  answer.items.forEach((item, index) => {
+    const values = Object.values(item.fields);
+    if (values.length && values.every((value) => 'picture' in value))
+      problems.push(`Item ${index + 1} gives only a picture: cite its text as well.`);
+    for (const [field, value] of Object.entries(item.fields)) {
+      if (!('picture' in value)) continue;
+      if (!byNumber.has(value.line)) problems.push(`${field}: line ${value.line} does not exist.`);
+      pictures.push({ field, item: index });
+    }
+  });
   const examples = answer.items.map((item) =>
     Object.fromEntries(
-      Object.entries(item.fields).map(([field, value]): [string, Cited[]] => {
+      citations(item).map(([field, value]): [string, Cited[]] => {
         if ('lines' in value) {
           const cited = value.lines.map((n) => byNumber.get(n));
           if (cited.some((l) => !l))
@@ -164,6 +186,7 @@ export const resolveAnswer = (
   return {
     problems,
     examples,
+    pictures,
     follow: (answer.follow ?? []).map((n) => byNumber.get(n)).filter((l): l is Line => Boolean(l)),
   };
 };

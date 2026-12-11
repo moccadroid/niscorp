@@ -160,10 +160,17 @@ const consistency = (artifact: Artifact) => {
         }
     } else {
       css(`${at}.selector`, stage.selector);
-      if (stage.kind === 'links') rule(`${at}.link`, stage.link);
-      else
-        for (const [name, field] of Object.entries(stage.fields))
+      if (stage.kind === 'links') {
+        rule(`${at}.link`, stage.link);
+        if (stage.link.picture) names.push(`${at}.link: a link stage reads a link, not a picture`);
+      } else
+        for (const [name, field] of Object.entries(stage.fields)) {
           rule(`${at}.fields.${name}`, field);
+          if (field.picture && field.attribute === null)
+            names.push(`${at}.fields.${name}: a picture is read from an attribute, not from text`);
+          if (field.picture && field.list)
+            names.push(`${at}.fields.${name}: a picture is one address, not a list`);
+        }
       if (stage.resources) css(`${at}.resources.selector`, stage.resources.selector);
     }
     if (stage.kind !== 'records') return;

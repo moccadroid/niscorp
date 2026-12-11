@@ -2,7 +2,7 @@
 
 Discovery asks a model small questions that code can check, and writes what it learned as data. The artifact holds only that data (selectors, Prism programs, an output schema, crawl limits); Haptic's runtime executes it, the way Prism executes a config. Model calls go through signal, every checked model question is a cortex agent, Prism shapes the data, Strata versions the grammar.
 
-## The artifact (`nisc.haptic` grammar, version 0)
+## The artifact (`nisc.haptic` grammar)
 
 Perl's free online books, as discovery wrote it (`tests/fixtures/discovery/perl.json`):
 

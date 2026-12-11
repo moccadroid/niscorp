@@ -79,7 +79,7 @@ An artifact with a `request` is run with its inputs instead of an address: `prep
     - `selected`: elements its selector matched;
     - `missing`: elements left out because a `required` field had no value, counted under the first such field;
     - `failedWhere`: elements left out by `where`;
-    - `duplicates`: records whose fields equal an earlier record's;
+    - `duplicates`: records whose fields, pictures aside, equal an earlier record's;
     - `pastLimit`: elements not read because `limit` was reached;
     - `kept`: records kept;
     - `empty`: for each field, how many kept records have no value for it.
@@ -120,9 +120,9 @@ A **record stage** (`"kind": "records", "format": "html"`):
 | `limit`     | `null`, or the first N records of each page that pass `required` and `where`.                                                                                    |
 | `resources` | Optional `{ "selector", "attribute" }`: files this page leads to, downloaded up to `policy.maxResources`.                                                        |
 
-A record stage also leaves out every record whose fields all equal an earlier record's (one link behind its text, its image and its file name is one item).
+A record stage also leaves out every record whose fields, pictures aside, all equal an earlier record's (one link behind its text, its image and its file name is one item).
 
-A **field rule**: `selector` (CSS inside the record; `:scope` is the record itself; a list like `"p, li"` is allowed), `attribute` (`null` reads the text; a name reads that attribute, and `href` values are resolved to absolute addresses), optional `"list": true` (every match instead of the first), optional `closest` (CSS for the nearest element at or above the record to run the selector in instead, e.g. the table row a cell belongs to).
+A **field rule**: `selector` (CSS inside the record; `:scope` is the record itself; a list like `"p, li"` is allowed), `attribute` (`null` reads the text; a name reads that attribute, and `href` values are resolved to absolute addresses), optional `"list": true` (every match instead of the first), optional `closest` (CSS for the nearest element at or above the record to run the selector in instead, e.g. the table row a cell belongs to), optional `"picture": true` (the value is an item's picture: the attribute's address, a `srcset` read up to its first space, resolved; a `data:` or non-http(s) address, or one another element the stage selects on the page also gives, is no value; never with `"attribute": null`, `list`, or on a link stage).
 
 A **link stage** (`"kind": "links", "format": "html"`): `render`, `selector` (CSS for one link record), `link` (a field rule reading the address), `limit` (`null` or how many distinct addresses not yet visited to follow), optional `resources`. Its pages' addresses become the next stage's pages.
 
@@ -139,7 +139,7 @@ CSS is what [css-select](https://github.com/fb55/css-select) runs, limited to st
 
 `{ records }`: the last stage's records from all its pages, in page order.
 
-- HTML record: `{ sourceUrl, text, attributes, fields }`. `text` is the record's text content as it appears in the page. `attributes` are the record element's own attributes. `fields` has one value per field rule: a string or `null`, or a list for `list` fields. Text values have whitespace collapsed. `href` values are absolute addresses.
+- HTML record: `{ sourceUrl, text, attributes, fields }`. `text` is the record's text content as it appears in the page. `attributes` are the record element's own attributes. `fields` has one value per field rule: a string or `null`, or a list for `list` fields. Text values have whitespace collapsed. `href` and picture values are absolute addresses.
 - XML record: `{ sourceUrl, text, fields }`; a field is a list of texts for a node-set, or a string, number or boolean.
 - JSON record: `{ sourceUrl, document }`.
 

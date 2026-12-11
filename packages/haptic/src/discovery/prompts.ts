@@ -8,6 +8,7 @@ export const READ_INSTRUCTIONS = [
   '  fields: maps a field name to where its value is:',
   '  { "line": n, "text": "..." }: text copied exactly from line n; it may be part of the line.',
   '  { "line": n, "link": true }: the address of the link on line n.',
+  '  { "line": n, "picture": true }: the picture of the item whose text is on line n. The lines do not show pictures, so give this for every item when a field asks for its picture, even though you cannot see it.',
   '  { "lines": [n, m, ...] }: a field with several values, one per line. Give up to 5 of those lines: the first, the last, and some between.',
   '  Use the field names given. Leave a field out when the item does not show it.',
   '- count: how many items on the page answer the instruction, when you can count them; otherwise null.',
@@ -94,7 +95,7 @@ export const SECTION_QUESTION = (criteria: Record<string, string>) =>
 export const MAPPING_NOTES = (instruction: string) =>
   [
     'The program runs once on the whole input object shown as sampleInput, with all of its records, not once per record. Paths start at $.records.',
-    'Each record has sourceUrl, text, attributes and fields (an object with one value per field name: text with its whitespace collapsed and trimmed, or an absolute URL for a field read from href; null when the value is missing; a field that collects several values always has a list of them, empty when there are none). Records from all pages are in one list, in page order; sourceUrl tells which page each came from.',
+    'Each record has sourceUrl, text, attributes and fields (an object with one value per field name: text with its whitespace collapsed and trimmed, or an absolute URL for a field read from href and for a picture; null when the value is missing; a field that collects several values always has a list of them, empty when there are none). Records from all pages are in one list, in page order; sourceUrl tells which page each came from.',
     "The program's result must match the RESULT SCHEMA below. Keep the records in page order. Do not invent values that are not in the records; use null when a value is missing and the schema allows null.",
     `The request the result answers: ${instruction}`,
   ].join('\n');

@@ -26,6 +26,12 @@ export const FieldRuleSchema = z
       .describe(
         'CSS for the nearest element at or above the record that the selector runs in instead of the record.',
       ),
+    picture: z
+      .literal(true)
+      .optional()
+      .describe(
+        'The value is a picture\'s address: a srcset ("srcset", "data-srcset") up to its first space, any other attribute whole, resolved; a data: or non-http(s) address, or one another record on the page also gives, is no value.',
+      ),
   })
   .strict();
 

@@ -350,10 +350,10 @@ const headed = prepareArtifact({
 });
 await input(headed.run({ inputs: { token: 'a\r\nb' } }, { signal, web: formWeb.web }), /a line break once filled/);
 
-// A version 0 artifact means the same at version 1.
+// A version 0 artifact means the same at version 2.
 assert.deepEqual(
   prepareArtifact({ stamp: { 'nisc.haptic': 0, 'nisc.prism': 3 }, policy: policy(), stages: [items], mapping: titles, outputSchema: list }).artifact.stamp,
-  { 'nisc.haptic': 1, 'nisc.prism': PRISM_SEQUENCE.migrations.length },
+  { 'nisc.haptic': 2, 'nisc.prism': PRISM_SEQUENCE.migrations.length },
 );
 // A stamp entry that is not a number of migrations is refused, not read as current.
 assert.throws(

@@ -78,17 +78,20 @@ export const compareExamples = (
   return { missing, lost };
 };
 
+const telling = (record: ExtractedRecord, fields: Record<string, FieldRule>) =>
+  Object.entries(record.fields).filter(([k]) => !fields[k]?.picture);
+
 // A result item stands for a record when it holds every value the record has.
 const standsFor = (item: unknown, record: ExtractedRecord, fields: Record<string, FieldRule>) =>
-  Object.entries(record.fields).every(
+  telling(record, fields).every(
     ([k, v]) =>
       v == null ||
       (Array.isArray(v) && !v.length) ||
       holds(field(item, k), v, fields[k]?.attribute === 'href'),
   );
 
-const sameValues = (a: ExtractedRecord, b: ExtractedRecord) =>
-  JSON.stringify(a.fields) === JSON.stringify(b.fields);
+const sameValues = (a: ExtractedRecord, b: ExtractedRecord, fields: Record<string, FieldRule>) =>
+  JSON.stringify(telling(a, fields)) === JSON.stringify(telling(b, fields));
 
 // Records the result should keep but does not, records it keeps but should not, and how many items it should have.
 export const compareLabels = (
@@ -109,7 +112,10 @@ export const compareLabels = (
     if (label.keep && !present) missing.push(record.fields);
     // A record with the same values as one to keep cannot be told apart from it.
     const twin = labels.some(
-      (l) => l.keep && records[l.index] && sameValues(records[l.index] as ExtractedRecord, record),
+      (l) =>
+        l.keep &&
+        records[l.index] &&
+        sameValues(records[l.index] as ExtractedRecord, record, fields),
     );
     if (!label.keep && present && !twin) extra.push(record.fields);
   }

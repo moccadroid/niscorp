@@ -1,6 +1,7 @@
 import { resolveAddress, selectHtml } from '../web/html.js';
 import type { HttpSource } from '../web/source.js';
 import { fold } from './fold.js';
+import { pictureAddress } from './picture.js';
 import type { FieldRule, LinkStage, RecordStage, Where } from './schema.js';
 
 export type FieldValue = string | null | string[];
@@ -54,8 +55,9 @@ const rulesOf = (fields: Record<string, FieldRule>) =>
 
 // The records one page yields: required fields, then where, then the limit. Values are cleaned the way the program
 // sees them: text with whitespace collapsed, addresses resolved; one value per field unless it collects a list.
-// A record whose every field equals an earlier record's is the same item again (one link behind its text, its image
-// and its file name) and is left out.
+// A picture is read for every selected element first: an address two of them give is no one's picture.
+// A record whose every field but its pictures equals an earlier record's is the same item again (one link behind its
+// text, its image and its file name) and is left out.
 export const readRecords = (
   source: HttpSource,
   stage: RecordStage,
@@ -70,6 +72,20 @@ export const readRecords = (
       return resolveAddress(value, selection.baseUrl, selection.encoding);
     return value.replace(/\s+/g, ' ').trim() || null;
   };
+  const pictureRules = Object.entries(stage.fields).filter(([, rule]) => rule.picture);
+  const pictures = selection.items.map((item) =>
+    Object.fromEntries(
+      pictureRules.map(([name, rule]) => [
+        name,
+        pictureAddress(item.fields[name]?.[0], rule.attribute ?? '', (address) =>
+          resolveAddress(address, selection.baseUrl, selection.encoding),
+        ),
+      ]),
+    ),
+  );
+  const shown = new Map<string, number>();
+  for (const address of pictures.flatMap((p) => [...new Set(Object.values(p))]))
+    if (address) shown.set(address, (shown.get(address) ?? 0) + 1);
   const records: ExtractedRecord[] = [];
   const seen = new Set<string>();
   for (const [index, item] of selection.items.entries()) {
@@ -86,13 +102,20 @@ export const readRecords = (
     }
     const fields: Record<string, FieldValue> = {};
     for (const [name, rule] of Object.entries(stage.fields)) {
+      if (rule.picture) {
+        const address = pictures[index]?.[name] ?? null;
+        fields[name] = address && shown.get(address) === 1 ? address : null;
+        continue;
+      }
       const found = (item.fields[name] ?? []).map((value) => clean(value, rule));
       fields[name] = rule.list
         ? found.filter((value): value is string => value !== null)
         : (found[0] ?? null);
     }
     const record = { sourceUrl: source.url, text: item.text, attributes: item.attributes, fields };
-    const same = JSON.stringify(fields);
+    const same = JSON.stringify(
+      Object.entries(fields).filter(([name]) => !stage.fields[name]?.picture),
+    );
     if (!passes(record, stage.where)) {
       tally.failedWhere++;
       continue;

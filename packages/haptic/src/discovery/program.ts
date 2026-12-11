@@ -43,9 +43,11 @@ export const copyProgram = (names: string[]): Config =>
     },
   }) as unknown as Config;
 
-// Without a caller's schema: one item per record, one property per cited field (a list where lines were cited).
-export const inferSchema = (examples: Example[]): JsonSchema => {
+// Without a caller's schema: one item per record, one property per cited field (a list where lines were cited) and
+// per picture.
+export const inferSchema = (examples: Example[], pictures: string[] = []): JsonSchema => {
   const properties: Record<string, unknown> = {};
+  for (const name of pictures) properties[name] = { type: ['string', 'null'] };
   for (const example of examples)
     for (const [k, cited] of Object.entries(example))
       properties[k] = cited.some((c) => c.kind === 'lines')

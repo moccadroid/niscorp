@@ -51,6 +51,7 @@ const result = await discover(
 
 - `groqKey` runs the reader (gpt-oss-120b through Groq). `typesafeKey` runs Jev, which decides which extracted records answer the instruction and which section of a very long page to read. Without it, discovery still works, with no record labels and long pages cut at the budget.
 - Optional request fields: `outputSchema` (JSON Schema of the result; without it the result has one property per field the reader cited), `allowLinkFollowing` and `linkDepth`.
+- A field that asks for an item's picture gets the picture's address, never the image itself: the reader names the field, and code finds the first image near the item whose address no other item shows (STATUS.md lists what it does not find).
 - `profile` changes the model, efforts, caps and timers (`DiscoveryProfileSchema`); `web` or `pages` say where pages come from.
 
 ## Search

@@ -22,6 +22,10 @@ export const HAPTIC_SEQUENCE = defineSequence({
         'inputs, a first request as a template (GET or POST, form or JSON body) and more pages: the next link, or the next request values from `more`',
       steps: [],
     },
+    {
+      description: "a field rule may read an item's picture: `picture: true`",
+      steps: [],
+    },
   ],
 });
 

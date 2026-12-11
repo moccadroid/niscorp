@@ -28,6 +28,7 @@ Before this round of work (2026-11-14): held-out 18, 20, 19 of 33; tuned 48, 46,
 - **Programs that name today's values**: a filter can leave out records by their current text (Wikipedia: "not Shanghai World Financial Center"), which breaks when the list changes. Nothing rejects it yet.
 - **Rules anchored on a generated value** (an `id` the site renumbers) can return the wrong records without reporting `broken` when the value moves to another element.
 - **Merged table cells** are copied into every row they cover (discovery and every run read pages that way), so a position rule reads the same column in each row.
+- **Pictures** are found by code, not seen by the reader: an item's own picture is the first image in its part of the page whose address no other item shows. A forum's poster avatars count as pictures; CSS backgrounds, `<picture><source>` alone, `<amp-img>`, `<a-img>` and video posters are not found; one photo shown on two teasers is no one's picture.
 - **Valid but wrong answers** pass every check: a reader that reads "modules" literally. When a field cites a link's address and no field cites that line's text, strict discovery asks Read once which it meant.
 - **Bot checks** other than DuckDuckGo's image challenge are not detected; PyPI's "Client Challenge" page is why that case left the held-out set.
 - **Fields across levels** cannot be combined: the program sees only the last level's records.

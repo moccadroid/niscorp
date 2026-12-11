@@ -19,7 +19,7 @@ const norm = (value: unknown) =>
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-const cssEscape = (value: string) => value.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+export const cssEscape = (value: string) => value.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
 // Attributes whose values differ per item; their presence says nothing about the kind of element.
 const SKIP_ATTRS = new Set([
   'class',
@@ -77,7 +77,7 @@ export const fragility = (selector: string) =>
   (selector.match(/="/g) ?? []).length * 2 +
   (selector.match(/\\./g) ?? []).length +
   (selector.match(/nth-child|:has\(/g) ?? []).length;
-const byStability = (a: string, b: string) => fragility(a) - fragility(b) || a.length - b.length;
+export const byStability = (a: string, b: string) => fragility(a) - fragility(b) || a.length - b.length;
 
 export const hits = ($: CheerioAPI, record: Element, selector: string): Element[] =>
   selector === ':scope'
