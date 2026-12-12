@@ -1,5 +1,12 @@
 # @niscorp/nisc
 
+## 0.11.4
+
+### Patch Changes
+
+- Updated dependencies [1568251]
+  - @niscorp/haptic@0.3.1
+
 ## 0.11.3
 
 ### Patch Changes
