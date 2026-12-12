@@ -186,11 +186,11 @@ A `{ $prism: … }` value that fails to compute is reported as a `RenderError` (
 - `component` and `prop` — for a value in a component's prop. A value in an `if`, a `for` or a step has neither.
 - `value` — the `{ $prism: … }` as it is written. `cause` is Prism's own error, whose message says where in the expression it failed and can quote the data.
 
-A shell reports one written value once for each Prism code, however often it is drawn and in however many places: a layout two actions share is reported for the first of them.
+A shell reports one written value once for each Prism code, however often it is drawn and in however many places: a layout two actions share is reported for the first of them. A layout rendered without a shell (`renderLayout`, `<Nova.Layout>`) reports none.
 
 `E_MISSING_PATH` is not reported: a `$ref` found nothing at its path, as on every screen before its first load answers. Missing data can fail with another code, and is then reported: a `$map` over a list that is still `null`, or a `$get` from an object that is, is `E_TYPE`.
 
-A `LifecycleError`'s `context` has the `hook` and the `actionId`, and for a failed `call` the `endpoint` and the `status` of its answer (0 where there was none: a function, a timeout, a server that was not reached).
+A `LifecycleError`'s `context` has the `hook` and the `actionId`, and for a failed `call` the `endpoint`. The `status` is that of the answer, 0 where there was none (a function that threw, a timeout, a server that was not reached). A call to an endpoint or a function that does not exist has no `status`.
 
 A report that comes with work still to do — `ENDPOINT_FAILED`, `HANDLER_FAILED`, a `$prism` value that failed, a negative `removeAt` index made by a template — never changes what runs: if `onError` throws for it, the throw goes no further, and the push, the step or the next handler goes on.
 

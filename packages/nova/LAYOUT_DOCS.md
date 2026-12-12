@@ -328,8 +328,8 @@ Four more directives resolve in the same positions:
 { $prism: <prism node> }                   // → the node evaluated by Prism against the innermost scope:
                                            //   the root data, or inside a loop the loop's own scope
                                            //   ({ <as>, index, items } — the root is not reachable there);
-                                           //   undefined when it fails to evaluate, which `onError` is told of
-                                           //   unless it fails with E_MISSING_PATH (see SHELL_DOCS, `onError`)
+                                           //   undefined when it fails to evaluate, which a shell's
+                                           //   `onError` is told of (see SHELL_DOCS, `onError`)
 ```
 
 They compose: `{ $if: { $eq: ['$.tab', 'all'] }, $then: 'primary', $else: 'ghost' }`.
@@ -387,8 +387,7 @@ Type into the second input → `data.items[1].value` updates → re-render shows
   store: LayoutStore,            // for resolving LayoutRefs
   registry: ComponentRegistry,   // to validate component names
   strict?: boolean,              // throw on errors vs return error nodes (default false)
-  onError?: (error: NovaError) => void,  // telemetry for non-strict errors, and for a $prism value that fails
-  actionId?: string,             // named in the report of a $prism value that fails
+  onError?: (error: NovaError) => void,  // telemetry for non-strict errors
   phrases?: Phrasebook,          // i18n: source phrase → the reader's words (see I18N_DOCS.md)
   phraseKeys?: PhraseKeys,       // i18n: which prop keys carry prose
   onPhraseMiss?: (phrase: string, where: string) => void,  // i18n: a phrase with no entry in the book
@@ -516,7 +515,7 @@ Layout-time errors all extend `NovaError`:
 
 - **`ComponentNotFoundError`** — `{name: string}` context
 - **`LayoutRefNotFoundError`** — `{ref: string}` context
-- **`RenderError`** — generic wrapper for thrown exceptions during render. One whose context has `prism` is the report of a `$prism` value that failed: it goes to `onError` only, and neither throws nor leaves an error node
+- **`RenderError`** — generic wrapper for thrown exceptions during render. One whose context has `prism` is the report of a `$prism` value that failed: it goes to a shell's `onError` only, and neither throws nor leaves an error node
 - **`DefinitionValidationError`** — when `layoutStore.set` rejects an invalid layout
 
 In **strict mode** (`strict: true` on the render context) these throw. In **lax mode** (the default) the renderer catches them at each subtree boundary and emits a `{type: 'error', code, message, nodeRef?}` RenderNode in place of the broken subtree, then continues. Sibling subtrees are unaffected.

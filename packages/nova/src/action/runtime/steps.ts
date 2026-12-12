@@ -1,6 +1,5 @@
 import { createScopeChain, resolve } from '@shared/bindings';
 import type { ExtraScopes, OnFailedValue, ScopeChain } from '@shared/bindings';
-import { reportFailedValue } from '@shared/failed-value';
 import type { DataStore } from '@shared/data-store';
 import type { EventBus } from '@shared/event-bus';
 import { isObject, ownEntry } from '@shared/common';
@@ -54,14 +53,13 @@ export type StepContext = {
   initial?: Record<string, unknown>;
   strict: boolean;
   onError: OnErrorHandler;
+  onFailedValue?: OnFailedValue;
   signal: AbortSignal;
   suspended?: boolean;
   lifecycleHook?: LifecycleHook;
 };
 
 export const noopOnError: OnErrorHandler = (_error: NovaError): void => {};
-
-const onFailedValueOf = (ctx: StepContext): OnFailedValue => reportFailedValue(ctx.onError, ctx.actionId);
 
 // What is no whole number stays text: the op's own guard then leaves the array alone.
 const resolveIndex = (template: string, chain: ScopeChain, extras: ExtraScopes): number | string => {
@@ -73,7 +71,7 @@ const resolveMutationValues = (
   list: Mutation[],
   chain: ScopeChain,
   extras: ExtraScopes,
-  onFailed: OnFailedValue,
+  onFailed: OnFailedValue | undefined,
 ): Mutation[] => {
   return list.map((m) => {
     if ('set' in m && 'value' in m) {
@@ -231,7 +229,7 @@ const resolveInputMap = (
 ): Record<string, unknown> => {
   const chain = createScopeChain(ctx.dataStore.get());
   return Object.fromEntries(
-    Object.entries(input).map(([key, value]) => [key, resolve(value, chain, ctx.extras, onFailedValueOf(ctx))]),
+    Object.entries(input).map(([key, value]) => [key, resolve(value, chain, ctx.extras, ctx.onFailedValue)]),
   );
 };
 
@@ -283,7 +281,7 @@ export const executeSteps = async (steps: Step[], ctx: StepContext): Promise<voi
     // Every template in a run of mutations resolves against the data as it
     // stood before the run.
     const chain = createScopeChain(ctx.dataStore.get());
-    const resolved = resolveMutationValues(list, chain, ctx.extras, onFailedValueOf(ctx));
+    const resolved = resolveMutationValues(list, chain, ctx.extras, ctx.onFailedValue);
     reportTemplatedNegativeRemoveAt(list, resolved, ctx.onError);
     ctx.dataStore.update((curr) =>
       applyMutations(curr, resolved, { ...(ctx.initial === undefined ? {} : { initial: ctx.initial }), strict: ctx.strict }),
@@ -315,7 +313,7 @@ export const executeSteps = async (steps: Step[], ctx: StepContext): Promise<voi
       const payload =
         step.emit.payload === undefined
           ? undefined
-          : resolve(step.emit.payload, chain, ctx.extras, onFailedValueOf(ctx));
+          : resolve(step.emit.payload, chain, ctx.extras, ctx.onFailedValue);
       // Published on the next task, not in this turn: when steps emit and then
       // pop, the listener is the action underneath, suspended until the pop.
       // A task and not a microtask: a listener that emits again would chain

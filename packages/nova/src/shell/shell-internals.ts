@@ -20,6 +20,7 @@ import {
   DefinitionValidationError,
   type DefinitionValidationFailure,
 } from '../shared/errors';
+import type { FailedValueReporter } from '../shared/failed-value';
 import type { IdFactory } from '../shared/ids';
 import type { FetchFn, TransformFn } from '../action';
 import type { Canvas } from './canvas';
@@ -114,6 +115,7 @@ export type RuntimeFactoryDeps = {
   endpointTimeoutMs?: number;
   strict: boolean;
   onError?: OnErrorHandler;
+  onFailedValue?: FailedValueReporter;
   instanceIdFn: IdFactory;
   onNavigate: (canvasId: string, effect: NavigationEffect) => void;
   onEndpoint?: EndpointHandler;
@@ -143,6 +145,7 @@ export const createRuntimeFactory = (deps: RuntimeFactoryDeps) => (
     ...(deps.onChain === undefined ? {} : { onChain: deps.onChain }),
     strict: deps.strict,
     ...(deps.onError === undefined ? {} : { onError: deps.onError }),
+    ...(deps.onFailedValue === undefined ? {} : { onFailedValue: deps.onFailedValue }),
     ...(deps.i18n === undefined ? {} : { i18n: deps.i18n }),
     instanceIdFn: deps.instanceIdFn,
   });

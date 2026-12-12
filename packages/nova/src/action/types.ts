@@ -2,6 +2,7 @@ import type { DataStore } from '../shared/data-store';
 import type { EventBus } from '../shared/event-bus';
 import type { Unsubscribe } from '../shared/common';
 import type { NovaError } from '../shared/errors';
+import type { FailedValueReporter } from '../shared/failed-value';
 import type { IdFactory } from '../shared/ids';
 import type { MessageBus } from '../shared/message-bus';
 import type { ComponentRegistry, LayoutStore, RenderNode } from '../layout/types';
@@ -95,6 +96,7 @@ export type ActionRuntimeConfig = {
   onChain?: (chain: Promise<unknown>) => void;
   strict?: boolean;
   onError?: OnErrorHandler;
+  onFailedValue?: FailedValueReporter;
   i18n?: () => LanguageOptions | undefined;
 };
 

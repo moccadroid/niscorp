@@ -7,7 +7,6 @@ import {
 } from '../shared/errors';
 import { createScopeChain, getPath, pushScope, resolve, unwrapSoleTemplate } from '../shared/bindings';
 import type { ScopeChain } from '../shared/bindings';
-import { reportFailedValue } from '../shared/failed-value';
 import type { FailedValueReporter } from '../shared/failed-value';
 import { isBinding } from '../i18n/phrases';
 import { passFor, swap, walkValue } from '../i18n/swap';
@@ -38,7 +37,7 @@ type InternalRenderContext = {
   registry: RenderContext['registry'];
   strict: boolean;
   onError: RenderOnError;
-  onFailedValue: FailedValueReporter;
+  onFailedValue: FailedValueReporter | undefined;
   scopePaths: string[];
   pass: Pass | undefined;
   where: string;
@@ -204,7 +203,7 @@ const renderComponent = (
   const at = pass === undefined ? '' : `${ctx.where}/${node.component}`;
   const props: Record<string, unknown> = Object.fromEntries(
     Object.entries(node.props ?? {}).map(([k, v]) => {
-      const resolved = resolve(v, chain, {}, (error, written) => ctx.onFailedValue(error, written, { component: node.component, prop: k }));
+      const resolved = resolve(v, chain, {}, (error, written) => ctx.onFailedValue?.(error, written, { component: node.component, prop: k }));
       if (pass === undefined) return [k, resolved];
       return [k, walkValue(resolved, pass.isProse(k), `${at}.${k}`, pass)];
     }),
@@ -277,7 +276,7 @@ const toInternal = (ctx: RenderContext): InternalRenderContext => ({
   registry: ctx.registry,
   strict: ctx.strict ?? false,
   onError: ctx.onError ?? noopOnError,
-  onFailedValue: reportFailedValue(ctx.onError ?? noopOnError, ctx.actionId),
+  onFailedValue: ctx.onFailedValue,
   scopePaths: [],
   refsEntered: [],
   pass: passFor({

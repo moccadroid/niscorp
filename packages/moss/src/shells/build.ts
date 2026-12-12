@@ -130,16 +130,20 @@ const MAX_LINES_LOGGED = 100;
 const idsOf = (failures: unknown): string[] =>
   Array.isArray(failures) ? failures.flatMap((failure: unknown) => (isRecord(failure) && typeof failure['id'] === 'string' ? [failure['id']] : [])) : [];
 
-const createErrorLog = (): ((error: NovaError) => void) => {
+const namesIn = (context: Record<string, unknown>): string[] => [
+  ...LOGGED_FIELDS.flatMap((field) => {
+    const value = context[field];
+    return typeof value === 'string' || typeof value === 'number' ? [`${field}=${JSON.stringify(value)}`] : [];
+  }),
+  ...idsOf(context['failures']).map((id) => `definition=${JSON.stringify(id)}`),
+];
+
+const createErrorLog = (thrownByApp: WeakSet<object>): ((error: NovaError) => void) => {
   const logged = new Set<string>();
-  return ({ code, context = {} }) => {
-    const fields = code === ErrorCodes.unknownAction
-      ? []
-      : LOGGED_FIELDS.flatMap((field) => {
-          const value = context[field];
-          return typeof value === 'string' || typeof value === 'number' ? [`${field}=${JSON.stringify(value)}`] : [];
-        });
-    const line = [code, ...fields, ...idsOf(context['failures']).map((id) => `definition=${JSON.stringify(id)}`)].join(' ');
+  return (error) => {
+    const { code, context = {} } = error;
+    const codeOnly = code === ErrorCodes.unknownAction || thrownByApp.has(error);
+    const line = [code, ...(codeOnly ? [] : namesIn(context))].join(' ');
     if (logged.has(line) || logged.size >= MAX_LINES_LOGGED) return;
     logged.add(line);
     console.error(`[moss/shells] a screen reported ${line}`);
@@ -199,9 +203,18 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
   // shell is made of. A mount can reconcile while the shell is still being made, so the guarded shell is made on demand.
   let guarded: Shell | undefined;
   const guardedOf = (shell: Shell): Shell => (guarded ??= sessionShellOf(shell));
+  const thrownByApp = new WeakSet<object>();
   const reconcilers: Record<string, Reconciler> = {};
   for (const [name, reconcile] of Object.entries(hooks.reconcilers ?? {})) {
-    reconcilers[name] = (reconciled, canvasId, desired, options) => reconcile(guardedOf(reconciled), canvasId, desired, options);
+    reconcilers[name] = (reconciled, canvasId, desired, options) => {
+      try {
+        return reconcile(guardedOf(reconciled), canvasId, desired, options);
+      } catch (error) {
+        // It is handed rows, and can throw an error of nova's that names one.
+        if (isRecord(error)) thrownByApp.add(error);
+        throw error;
+      }
+    };
   }
 
   // Two builds from one seed mint the same instance ids: the shell a document
@@ -220,7 +233,7 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     transform: (config, source) =>
       evaluate(config, source !== null && typeof source === 'object' && !Array.isArray(source) ? { ...source, userId, today: today() } : source),
     fetch: wire,
-    onError: createErrorLog(),
+    onError: createErrorLog(thrownByApp),
     functions: functions.granted,
     ...(hooks.reconcilers === undefined ? {} : { reconcilers }),
     ...(config.limits?.endpointTimeoutMs === undefined ? {} : { endpointTimeoutMs: config.limits.endpointTimeoutMs }),

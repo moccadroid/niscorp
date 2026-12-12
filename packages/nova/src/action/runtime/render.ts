@@ -16,6 +16,7 @@ export type RenderRuntimeContext = {
   registry: ComponentRegistry;
   strict?: boolean;
   onError?: RenderOnError;
+  onFailedValue?: RenderContext['onFailedValue'];
   phrases?: RenderContext['phrases'];
   phraseKeys?: RenderContext['phraseKeys'];
   onPhraseMiss?: RenderContext['onPhraseMiss'];
@@ -37,12 +38,11 @@ export const renderRuntime = (
 ): RenderNode[] => {
   const layout = definition.layout;
   if (layout === undefined) return [];
-  const named: RenderContext = { ...ctx, actionId: definition.id };
   if (typeof layout === 'string') {
     const target = ctx.store.get(layout);
     if (target === undefined) return [];
-    return renderLayoutFromStore(target, dataStore, named);
+    return renderLayoutFromStore(target, dataStore, ctx);
   }
   if (!isLayoutNode(layout)) return [];
-  return renderLayoutFromStore(layout, dataStore, named);
+  return renderLayoutFromStore(layout, dataStore, ctx);
 };

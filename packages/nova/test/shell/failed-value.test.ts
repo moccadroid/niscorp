@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActionDefinition } from '@action';
 import { createShell } from '@shell';
 import type { Shell } from '@shell';
-import { createComponentRegistry } from '@layout';
+import { createComponentRegistry, createLayoutStore, renderLayout } from '@layout';
 import type { NovaError } from '@shared/errors';
 
 const later = (ms = 5): Promise<void> => new Promise((settle) => setTimeout(settle, ms));
@@ -55,6 +55,14 @@ describe('a $prism value that fails to compute', () => {
   it('an onError that throws changes nothing on the screen', () => {
     const { shell, id } = shellWith({ data: { one: 1 }, ...select(wrongType) }, (e) => { throw e; });
     expect(drawn(shell, id)).toEqual(selectWithout);
+  });
+
+  it('is not reported by a layout rendered without a shell', () => {
+    const seen: NovaError[] = [];
+    const registry = createComponentRegistry();
+    registry.register('Select', {});
+    renderLayout({ component: 'Select', props: { options: wrongType } }, { one: 1 }, { store: createLayoutStore(), registry, onError: (e) => seen.push(e) });
+    expect(seen).toEqual([]);
   });
 
   it.each([

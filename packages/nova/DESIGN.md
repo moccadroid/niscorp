@@ -444,9 +444,11 @@ are plumbed through `ActionRuntimeConfig` into every `StepContext`.
   lifecycle hook.
 
 - **A `$prism` value that fails** is reported in both modes and throws in
-  neither (`shared/failed-value.ts`). The shell reports each written value once
-  for each Prism code, so that no host is told again at every draw. A layout
-  rendered without a shell reports at every render, as its other errors do.
+  neither (`shared/failed-value.ts`). The shell makes the reporter and hands it
+  down beside `onError`: each written value is reported once for each Prism
+  code, so that no host is told again at every draw. A layout rendered without
+  a shell has nothing that outlives the render to remember what was reported,
+  and a host whose `onError` draws again would never stop, so it reports none.
 
 - **Strict mode.** `runLifecycleHook` rethrows failures as
   `LifecycleError`. The shell catches the rejection in

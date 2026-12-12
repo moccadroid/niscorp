@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { DataStore } from '../shared/data-store';
 import type { NovaError } from '../shared/errors';
+import type { FailedValueReporter } from '../shared/failed-value';
 import type { PhraseKeys, Phrasebook } from '../i18n/phrases';
 import type { LayoutNode } from './schemas';
 
@@ -91,7 +92,7 @@ export type RenderContext = {
   dataStore?: DataStoreView;
   strict?: boolean;
   onError?: RenderOnError;
-  actionId?: string;
+  onFailedValue?: FailedValueReporter;
   phrases?: Phrasebook;
   phraseKeys?: PhraseKeys;
   onPhraseMiss?: (phrase: string, where: string) => void;

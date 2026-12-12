@@ -2346,7 +2346,8 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   else. The text of an error is left out, since it can quote a row, and so is
   who the shell belongs to. `UNKNOWN_ACTION` and
   `UNKNOWN_FRAGMENT` come without the id that was asked for, since that can be
-  read from a row.
+  read from a row. Of a nova error that a reconciler of the app throws, nothing
+  but the code is logged.
 
   A shell logs a line once, however often it draws. After 100 different lines
   a shell logs no more. A reset builds another shell, which starts again.
