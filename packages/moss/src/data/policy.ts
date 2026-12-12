@@ -1,6 +1,7 @@
 import { createScopePolicy, handleQuery, mergeScopePolicies } from '@niscorp/vex';
-import type { ExecuteRecord, MutationClient, QueryEngine, ScopePolicy } from '@niscorp/vex';
+import type { ExecuteRecord, MutationClient, QueryEngine, QueryResult, ScopePolicy } from '@niscorp/vex';
 import { resolvePrincipal, resolveScoping } from '@niscorp/charter';
+import { z } from 'zod';
 import type { ResolvedIdentity } from '../identity';
 import type { NiscApp } from '../manifest';
 
@@ -75,27 +76,66 @@ export type ExecuteAsDeps = {
   checkMovedRows?: boolean;
 };
 
+const replayAs = async (
+  deps: ExecuteAsDeps,
+  role: string,
+  fingerprint: string,
+  context: Record<string, unknown>,
+  scope: Record<string, unknown>,
+): Promise<QueryResult> => {
+  const roles = [role];
+  const policy = deps.policyFor(roles);
+  const outcome = await handleQuery(
+    {
+      engine: deps.engine,
+      locked: true,
+      scopePolicy: policy,
+      policyForReach: (reach) => deps.policyAtReach(roles, reach),
+      mutations: { client: deps.db, policy, ...(deps.checkMovedRows === false ? { checkMovedRows: false } : {}) },
+      ...(deps.onExecute !== undefined ? { onExecute: deps.onExecute } : {}),
+    },
+    { fingerprint, context },
+    scope,
+  );
+  if (outcome.status !== 200) console.error(`[moss:executeAs] "${fingerprint}" as "${role}" refused (${outcome.status})`, outcome.body);
+  return outcome;
+};
+
+const resultOf = (body: unknown): unknown => (body !== null && typeof body === 'object' && 'result' in body ? body.result : undefined);
+
 export const createExecuteAs =
   (deps: ExecuteAsDeps): ExecuteAs =>
   async (role, fingerprint, context, scope = {}) => {
-    const roles = [role];
-    const policy = deps.policyFor(roles);
-    const outcome = await handleQuery(
-      {
-        engine: deps.engine,
-        locked: true,
-        scopePolicy: policy,
-        policyForReach: (reach) => deps.policyAtReach(roles, reach),
-        mutations: { client: deps.db, policy, ...(deps.checkMovedRows === false ? { checkMovedRows: false } : {}) },
-        ...(deps.onExecute !== undefined ? { onExecute: deps.onExecute } : {}),
-      },
-      { fingerprint, context },
-      scope,
-    );
-    if (outcome.status !== 200) {
-      console.error(`[moss:executeAs] "${fingerprint}" as "${role}" refused (${outcome.status})`, outcome.body);
-      return undefined;
-    }
-    const body = outcome.body;
-    return body !== null && typeof body === 'object' && 'result' in body ? body.result : undefined;
+    const outcome = await replayAs(deps, role, fingerprint, context, scope);
+    return outcome.status === 200 ? resultOf(outcome.body) : undefined;
+  };
+
+export class ExecuteAsError extends Error {
+  readonly fingerprint: string;
+  readonly status: number;
+  readonly code: string;
+  readonly details: Readonly<Record<string, unknown>> | undefined;
+  readonly vexMessage: string;
+
+  constructor(failure: { fingerprint: string; status: number; code: string; details?: Readonly<Record<string, unknown>> | undefined; vexMessage: string }) {
+    // Nova puts a thrown error's message on the screen.
+    super('This could not be completed.');
+    this.name = 'ExecuteAsError';
+    this.fingerprint = failure.fingerprint;
+    this.status = failure.status;
+    this.code = failure.code;
+    this.details = failure.details;
+    this.vexMessage = failure.vexMessage;
+  }
+}
+
+const FailureSchema = z.object({ error: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() });
+
+export const createExecuteAsOrThrow =
+  (deps: ExecuteAsDeps): ExecuteAs =>
+  async (role, fingerprint, context, scope = {}) => {
+    const outcome = await replayAs(deps, role, fingerprint, context, scope);
+    if (outcome.status === 200) return resultOf(outcome.body);
+    const { error: code, message: vexMessage, details } = FailureSchema.parse(outcome.body);
+    throw new ExecuteAsError({ fingerprint, status: outcome.status, code, details, vexMessage });
   };

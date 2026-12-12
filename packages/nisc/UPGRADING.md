@@ -1,3 +1,19 @@
+# Upgrading from 0.11 to a later release
+
+This section is not every change since 0.11.0: each package's `CHANGELOG.md` is. The guide to 0.11.0 itself follows below.
+
+### moss: `MossServer` gains `executeAsOrThrow`
+- Before: `MossServer` had `executeAs`, which answers `undefined` when the entry did not run.
+- Now: it has `executeAsOrThrow` beside it, which throws an `ExecuteAsError` there. The server `createServer` answers has it, and `executeAs` is as it was. Nothing changes at run time.
+- You are affected if: the app builds a whole `MossServer` itself and does not cast it, a fake server in a test for one. Run the type check and look for `Property 'executeAsOrThrow' is missing in type '…' but required in type '…'`: it stands under a `TS2322`, `TS2345` or `TS1360` error that names `MossServer`, at each place to change. Without a type check, search for `Object.assign(new Hono` and for `MossServer` as the type of an object made in place (`: MossServer =`, `(): MossServer =>`, `satisfies MossServer`). Code that takes a `MossServer`, or casts one (`as unknown as MossServer`), is not affected.
+- What to do: add this line to that object, beside `executeAs`. Where the fake's `executeAs` answers something, give this one the same function.
+
+  ```ts
+  executeAsOrThrow: async () => undefined,
+  ```
+
+---
+
 # Upgrading to @niscorp/nisc 0.11.0
 
 This is a review-and-fix release. Every package was reviewed; the holes found are closed, and every change an app can see is declared here with what to do about it. No table, grammar or stored document changes: nothing migrates, there is no `strata upgrade` and no `nisc migrate` to run. Most apps change nothing. The few code patterns that need a change are listed first, under "Do these before you upgrade".
