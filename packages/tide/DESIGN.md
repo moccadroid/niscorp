@@ -48,7 +48,7 @@ of those properties. Tide exists so that piece never has to be written.
 
 3. **Two sources of change, and only two: the clock and the fact.** A calendar trigger
    is the clock. A data change is a fact, PUSHED by the host that saw its own write —
-   under moss, the vex bridge: every committed statement arrives as a fact with the
+   under moss, the vex bridge: every statement committed through a vex route arrives as a fact with the
    rows it returned, stamped with the identity of the tenant whose write it was. A
    webhook is somebody else's write, arriving as a fact over HTTP; an external source
    with no write choke point enters through an importer that ingests write facts at
@@ -861,7 +861,7 @@ Moss fills every seam but the store, which is tide's own:
 | Tide seam | Moss fills it with |
 |---|---|
 | `store` | **`createTideStore(pool)`** from `@niscorp/tide/postgres`, on the pool the app's runtime holds — four tables beside `vex_cache`, `ON CONFLICT DO NOTHING` for `appendIfAbsent`, `FOR UPDATE SKIP LOCKED` for `claim`, CHECK constraints on every state column, and a foreign key that cascades work with its run |
-| facts in | `createTideFacts` (`@niscorp/moss/tide`), a feature of moss: every write vex commits is minted as a `write` fact, stamped with the identity the write's own scope names |
+| facts in | `createTideFacts` (`@niscorp/moss/tide`), a feature of moss: every write committed through a vex route is minted as a `write` fact, stamped with the identity the write's own scope names |
 | `select` | vex replay **through the actor's own wire** — selection inherits replay-only, scoped, cached, inspectable; the tenant filter is in the SQL, engine-injected, unforgeable |
 | `effects` | every seeded vex **mutation** auto-registered under its fingerprint (with `writes` *derived* from `mutationEffect`) + the app's `effects(actor)` |
 | `transform` | prism — the same wiring the shell's transform socket already gets |
