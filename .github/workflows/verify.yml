@@ -151,8 +151,12 @@ jobs:
       # workflow (atrium's connector proxy, relay's architect harness). Adding
       # them red would teach everybody to ignore a red tick, which is worse than
       # not running them.
+      #
+      # One package at a time: suites that measure time (charter's glob cases,
+      # solid's finalization ratio) fail when every package's tests share the
+      # runner at once. The builds they depend on are cached from Build above.
       - name: Test
-        run: pnpm test
+        run: pnpm exec turbo test --concurrency=1
 
       # Haptic renders a page only on a Node that closes the network to the
       # page's scripts (25 and later); on 24, above, its tests check only that
