@@ -1457,7 +1457,7 @@ and does not throw.
 `Hono<Env> & { socket; visitorOf?; shells?: ShellHost; principalOf; page; pages;
 refresh; replaceActions; replaceEntries; actions; defaults; catalogOf;
 policyForRoles; charterReport; invalidateIdentity; invalidateTag; identity;
-executeAs; nudge; close; identities? }`.
+executeAs; executeAsOrThrow; nudge; close; identities? }`.
 It's a Hono app — mount it, extend it, or hand it to a listener.
 
 - `principalOf(token): Promise<string | null>` — the deployment's own session
@@ -1653,6 +1653,12 @@ It's a Hono app — mount it, extend it, or hand it to a listener.
   values supplied by server code. Its type is exported as `ExecuteAs`, for
   code that is handed the function and no server. It answers the entry's
   result. An execution vex refuses is logged and answers `undefined`.
+- `executeAsOrThrow(role, fingerprint, context, scope?): Promise<unknown>` —
+  `executeAs`, for a caller that must not carry on when the entry did not run:
+  a write above all. It answers the same and writes the same line to the log,
+  and where `executeAs` answers `undefined` it throws an `ExecuteAsError`. Its
+  type is `ExecuteAs` too ([What a failed write
+  says](#what-a-failed-write-says)).
 - `nudge(principal, channel): void` — tell one principal's screens that a
   channel changed. It is published, payload-less, onto every living shell of
   theirs: the one the app keeps for them, and the one a page built for each
@@ -1676,6 +1682,66 @@ const dueReminders = (executeAs: ExecuteAs, studioId: string): Promise<unknown> 
 
 await dueReminders(server.executeAs, 'st_north');
 ```
+
+#### What a failed write says
+
+`executeAsOrThrow` throws `ExecuteAsError`. Its `message` is one plain sentence,
+the same for every failure, that names no table, entry or constraint: thrown out
+of a function, it is what the screen's `@error.message` reads. The rest is for
+code and logs:
+
+| Field | What it is |
+|---|---|
+| `fingerprint` | the entry |
+| `status` | the status vex answered |
+| `code` | vex's error code, or the code the database driver gave |
+| `details` | what vex added, or `undefined` |
+| `vexMessage` | the message vex answered: it can name tables and constraints, so not for a screen |
+
+Read `status` first: `code` can be `execution_error` under 400 and under 500.
+
+- **400 to 499: vex refused, and nothing was written.** The role has no grant
+  (`scope_denied`), nothing is served under the fingerprint (`cache_miss`), a
+  context value is missing (`missing_context`), or a later statement of a batch
+  needed the row an earlier one did not write: `execution_error` with
+  `details: { returned: 'orders.id', rows: 0 }`.
+- **500: the entry failed while it ran, and the status alone does not say
+  whether the write landed.**
+  - `missing_scope`: the caller left out a scope value the entry needs. The
+    database was not asked, and nothing was written.
+  - A Postgres code that starts with `23`: the write broke a constraint (`23505`
+    is a value that has to be unique and is taken), and nothing was written.
+  - A connection that failed: not known. It can drop after the database
+    committed and before it answered.
+
+Some answers are not failures, and the caller still looks at them:
+
+- A write that touched no row answers an empty list. An update or a delete does
+  where no row matches its `where` and the role's row rule together, so also
+  where the row is there and is not the role's to write. An insert with
+  `onConflict` and no `set` does where the row was there already. In a batch, a
+  statement like that adds no row to the answer.
+- A read that is missing a context value answers an empty list.
+
+A role the charter does not declare is a mistake in the code, not a failure of
+the entry: both functions throw the charter's own error, which names the role.
+
+```typescript
+import { ExecuteAsError } from '@niscorp/moss';
+
+try {
+  await server.executeAsOrThrow('cashier', 'orders/place', { orderId });
+} catch (error) {
+  if (error instanceof ExecuteAsError && error.code === '23505') return 'already placed';
+  throw error;
+}
+```
+
+In a tide effect a thrown refusal is retried like any other failure, one that
+will be the same next time included, until the reflex's `retry` is spent and the
+task is `failed`. The task's `error` is the `message` alone: why it failed is in
+the server's log. An effect that catches the error and returns marks its task
+`done`.
 
 ### The document
 

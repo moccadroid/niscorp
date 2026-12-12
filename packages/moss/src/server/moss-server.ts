@@ -38,6 +38,7 @@ export type MossServer = Hono<Env> & {
   invalidateIdentity: (principal: string) => boolean;
   identity: (principal: string | null) => Promise<IdentityRecord>;
   executeAs: ExecuteAs;
+  executeAsOrThrow: ExecuteAs;
   invalidateTag: (tag: string) => number;
   nudge: (principal: string, channel: string) => void;
   close: () => void;

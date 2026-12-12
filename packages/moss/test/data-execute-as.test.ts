@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createScopePolicy } from '@niscorp/vex';
-import type { ExecuteRecord, ScopePolicy } from '@niscorp/vex';
-import { createExecuteAs } from '../src/data/policy';
+import type { ExecuteRecord, MutationClient, ScopePolicy } from '@niscorp/vex';
+import { createExecuteAs, createExecuteAsOrThrow, ExecuteAsError } from '../src/data/policy';
 import { engineDouble, entriesDouble } from './data-double';
 
 const POLICIES: Readonly<Record<string, ScopePolicy>> = {
@@ -119,5 +119,67 @@ describe('executeAs — a write that would move a row out of its update rule', (
 
   it('runs as the update alone with checkMovedRows: false', async () => {
     expect(await move(false)).toEqual(['UPDATE notes SET studio_id = $1 WHERE (notes.id = $2 AND notes.studio_id = $3) RETURNING *']);
+  });
+});
+
+describe('executeAsOrThrow — the same call, where a write that did not happen stops its caller', () => {
+  const WRITER: ScopePolicy = { default: 'deny', entities: { notes: { public: true }, tags: { public: true } } };
+
+  const both = async (db?: MutationClient) => {
+    const double = await engineDouble();
+    const deps = { engine: double.engine, db: db ?? double.db, policyFor: () => WRITER, policyAtReach: () => WRITER };
+    return { ...double, executeAs: createExecuteAs(deps), executeAsOrThrow: createExecuteAsOrThrow(deps) };
+  };
+
+  const thrownBy = async (run: () => Promise<unknown>): Promise<ExecuteAsError> => {
+    const { answer } = await logged(() => run().catch((error: unknown) => error));
+    if (!(answer instanceof ExecuteAsError)) throw new Error('no ExecuteAsError was thrown');
+    return answer;
+  };
+
+  it('answers what executeAs answers when the entry runs', async () => {
+    const { executeAs, executeAsOrThrow } = await both();
+    expect(await executeAsOrThrow('writer', 'notes/add', { body: 'hello' })).toEqual(await executeAs('writer', 'notes/add', { body: 'hello' }));
+    expect(await executeAsOrThrow('writer', 'notes/all', {})).toEqual([{ id: 1, body: 'first' }]);
+  });
+
+  it('answers the empty list of an update that matched no row: that is no refusal', async () => {
+    const { executeAsOrThrow, askFirst } = await both({ query: async () => ({ rows: [] }) });
+    askFirst(await entriesDouble([{ fingerprint: 'notes/edit', mutation: { op: 'update', table: 'notes', set: { body: { $context: 'body' } }, where: { eq: ['notes.id', { $context: 'id' }] } } }]));
+    expect(await executeAsOrThrow('writer', 'notes/edit', { id: 7, body: 'hello' })).toEqual([]);
+  });
+
+  it('throws vex\'s refusal with its status, code and details, and a message that names nothing of the database', async () => {
+    const query: MutationClient['query'] = async () => ({ rows: [] });
+    const { executeAs, executeAsOrThrow, askFirst } = await both({ query, transaction: (run) => run({ query }) });
+    askFirst(
+      await entriesDouble([
+        {
+          fingerprint: 'notes/claim',
+          mutation: [
+            { op: 'update', table: 'notes', set: { studio_id: 'st_1' }, where: { eq: ['notes.id', { $context: 'id' }] } },
+            { op: 'insert', table: 'tags', values: { id: { $returned: 'notes.id' } } },
+          ],
+        },
+      ]),
+    );
+    const error = await thrownBy(() => executeAsOrThrow('writer', 'notes/claim', { id: 7 }));
+    expect(error).toMatchObject({ fingerprint: 'notes/claim', status: 400, code: 'execution_error', details: { returned: 'notes.id', rows: 0 } });
+    expect(error.vexMessage).toContain('Nothing was written');
+    expect(error.message).toBe('This could not be completed.');
+
+    const ignored = await logged(() => executeAs('writer', 'notes/claim', { id: 7 }));
+    expect(ignored.answer).toBeUndefined();
+    expect(ignored.lines).toEqual(['[moss:executeAs] "notes/claim" as "writer" refused (400)']);
+  });
+
+  it('throws a database\'s failure as a 500, with the database\'s own code where it gave one', async () => {
+    const unreachable = await both({ query: async () => { throw new Error('Connection terminated unexpectedly'); } });
+    expect(await thrownBy(() => unreachable.executeAsOrThrow('writer', 'notes/add', { body: 'hello' }))).toMatchObject({ status: 500, code: 'execution_error', vexMessage: 'Connection terminated unexpectedly' });
+
+    const taken = await both({ query: async () => { throw Object.assign(new Error('duplicate key value violates unique constraint "notes_pkey"'), { code: '23505' }); } });
+    const error = await thrownBy(() => taken.executeAsOrThrow('writer', 'notes/add', { body: 'hello' }));
+    expect(error).toMatchObject({ status: 500, code: '23505' });
+    expect(error.message).toBe('This could not be completed.');
   });
 });
