@@ -31,11 +31,16 @@ describe('glob', () => {
     let seed = 7;
     const next = (n: number): number => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
     const word = (max: number, chars: readonly string[]): string => Array.from({ length: next(max) }, () => chars[next(chars.length)]).join('');
+    // Each case compared in plain code and the disagreements asserted once: an expect a case took the file past five
+    // seconds on a busy runner.
+    const disagreements: [string, string, boolean][] = [];
     for (let i = 0; i < 20000; i++) {
       const pattern = word(7, alphabet);
       const id = word(9, alphabet.filter((c) => c !== '*'));
-      expect([pattern, id, matchGlob(pattern, id)]).toEqual([pattern, id, regexOf(pattern).test(id)]);
+      const matched = matchGlob(pattern, id);
+      if (matched !== regexOf(pattern).test(id)) disagreements.push([pattern, id, matched]);
     }
+    expect(disagreements).toEqual([]);
   });
 });
 
