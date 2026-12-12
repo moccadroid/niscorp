@@ -1711,8 +1711,8 @@ Read `status` first: `code` can be `execution_error` under 400 and under 500.
     database was not asked, and nothing was written.
   - A Postgres code that starts with `23`: the write broke a constraint (`23505`
     is a value that has to be unique and is taken), and nothing was written.
-  - A connection that failed: not known. It can drop after the database
-    committed and before it answered.
+  - Anything else: take it as not known. A connection can drop after the
+    database committed and before it answered.
 
 Some answers are not failures, and the caller still looks at them:
 
