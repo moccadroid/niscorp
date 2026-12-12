@@ -800,9 +800,10 @@ independently deployable endpoint under `/fns` — is specified and pending.
 
 ## The write lanes
 
-Vex is the choke point every application write passes through, which makes its
-write observer the one place a host can learn about all of them. Moss
-hears it once and offers the news two ways — and the split is a privilege
+Moss hears every write the app's entries make through a vex route, an action's
+included. A write made through `executeAs` is not among them; DOCS.md,
+["Reacting to writes"](./DOCS.md#reacting-to-writes), names each that is not.
+Moss offers the news two ways — and the split is a privilege
 boundary, not a convenience.
 
 **The app lane carries no rows.** A declared reaction hears table, op, row
