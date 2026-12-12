@@ -1449,8 +1449,9 @@ runtime.
 
 ### The write observer
 
-Vex is the choke point every application write passes through, which makes
-it the one place a host can hear about all of them. `mutations.onWrite`
+`mutations.onWrite` hears the writes of the handler it is given to, and no
+others: no observer hears of a write made through a handler given none, or
+through `executeWrites` or `executeMutation` called directly. It
 (handler config; the hono adapter passes it through verbatim) fires once per
 successful mutation replay, AFTER the commit:
 

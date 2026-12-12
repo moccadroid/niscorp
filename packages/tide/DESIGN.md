@@ -373,9 +373,10 @@ the run is settled by a `cas` from `fanned`, so it settles once.
 
 **⟲ There was a poll trigger, and there was a beat.** Polls existed for hosts with no
 write choke point: run a selection on an interval, diff a cursor, mint write facts for
-the delta. In this stack the DAL is the choke point — every application write becomes
-a fact at the vex bridge the instant it commits — so a poll could only re-discover
-what was already pushed, one interval late; and the interval itself (`setInterval`
+the delta. In this stack the vex routes are the choke point — a write made through one
+is pushed as a fact right after it commits (moss's DOCS.md, "Reacting to writes", names
+the writes that are not) — so for a write made through a route a poll could only
+re-discover what was already pushed, one interval late; and the interval itself (`setInterval`
 calling the old `tick`) was both a latency floor and a throughput ceiling: a chain
 advanced one hop per minute, and a 100-task limit on a 60-second beat capped the
 whole system at 144k tasks a day with morning-long backlogs. Both are gone. The
