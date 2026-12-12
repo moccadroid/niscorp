@@ -1984,8 +1984,8 @@ told.
 
 Neither lane hears of these writes:
 
-- **One made through `executeAs`.** No reaction runs, and `createTideFacts`
-  mints no fact. The code that made the write tells whoever has to know, with
+- **One made through `executeAs` or `executeAsOrThrow`.** No reaction runs, and
+  `createTideFacts` mints no fact. The code that made the write tells whoever has to know, with
   `server.nudge` or a signal to the tide driver.
 - **One that went around the app's entries:** SQL the app runs on the pool
   itself, and what a feature writes through entries of its own.

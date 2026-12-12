@@ -48,9 +48,9 @@ of those properties. Tide exists so that piece never has to be written.
 
 3. **Two sources of change, and only two: the clock and the fact.** A calendar trigger
    is the clock. A data change is a fact, PUSHED by the host that saw its own write —
-   under moss, the vex bridge: every statement committed through a vex route arrives as a fact with the
-   rows it returned, stamped with the identity of the tenant whose write it was. A
-   webhook is somebody else's write, arriving as a fact over HTTP; an external source
+   under moss, the vex bridge: every statement committed through a vex route arrives
+   as a fact with the rows it returned, stamped with the identity of the tenant whose
+   write it was. A webhook is somebody else's write, arriving as a fact over HTTP; an external source
    with no write choke point enters through an importer that ingests write facts at
    the door. A person pressing "run now" fires a reflex by hand. There is no poll —
    see ⟲ under **The machine**.
