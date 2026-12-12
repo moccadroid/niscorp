@@ -5,12 +5,35 @@ This section is not every change since 0.11.0: each package's `CHANGELOG.md` is.
 ### moss: `MossServer` gains `executeAsOrThrow`
 - Before: `MossServer` had `executeAs`, which answers `undefined` when the entry did not run.
 - Now: it has `executeAsOrThrow` beside it, which throws an `ExecuteAsError` there. The server `createServer` answers has it, and `executeAs` is as it was. Nothing changes at run time.
-- You are affected if: the app builds a whole `MossServer` itself and does not cast it, a fake server in a test for one. Run the type check and look for `Property 'executeAsOrThrow' is missing in type '…' but required in type '…'`: it stands under a `TS2322`, `TS2345` or `TS1360` error that names `MossServer`, at each place to change. Without a type check, search for `Object.assign(new Hono` and for `MossServer` as the type of an object made in place (`: MossServer =`, `(): MossServer =>`, `satisfies MossServer`). Code that takes a `MossServer`, or casts one (`as unknown as MossServer`), is not affected.
+- You are affected if: the app builds a whole `MossServer` itself and does not cast it, a fake server in a test for one. Run the type check and look for `Property 'executeAsOrThrow' is missing in type '…' but required in type '…'`: it stands under an error that names `MossServer`, at each place to change. Without a type check, search for `Object.assign(new Hono` and for `MossServer` as the type of an object made in place (`: MossServer =`, `(): MossServer =>`, `satisfies MossServer`). Code that takes a `MossServer`, or casts one (`as unknown as MossServer`), is not affected.
 - What to do: add this line to that object, beside `executeAs`. Where the fake's `executeAs` answers something, give this one the same function.
 
   ```ts
   executeAsOrThrow: async () => undefined,
   ```
+
+### moss: what a screen reports is written to the server log
+- Before: what a shell reported to nova's `onError` was dropped. A value that failed to compute, or a `call` in a mount hook that failed, left no trace on the server.
+- Now: live apps see new log lines, each different line once in a shell, at most 100 for a shell:
+  `[moss/shells] a screen reported RENDER_ERROR prism="E_BUDGET" prop="options" component="Select" actionId="signIn"`
+  `[moss/shells] a screen reported LIFECYCLE_ERROR hook="mount" endpoint="load" status=409 actionId="signIn"`
+  A line has codes and the names used in the app's definitions. It never has the text of an error, which can quote a row. What people see does not change.
+- You are affected if: something watches the server log and reacts to any new line.
+- What to do: nothing to keep the app working. To act on a line, search the app's definitions for the names in it, by its code:
+  - `RENDER_ERROR` with `prism`: the value in that `prop` of that `actionId` is missing from the screen; fix the expression.
+  - `LIFECYCLE_ERROR` with `endpoint`: that call failed with that `status` in that hook. No `status`: the shell has no such endpoint or function. If it is an ordinary state, such as a visitor who is not signed in, give the `call` `onError` steps and it is no longer reported.
+  - `LIFECYCLE_ERROR` without `endpoint`: another step failed, in that `hook` or, with no `hook`, in a trigger. Examples are a hook that opens an action this person is not granted, and a `reconcile` whose reconciler threw.
+  - `COMPONENT_NOT_FOUND`, `LAYOUT_REF_NOT_FOUND`, `UNKNOWN_FRAGMENT`: the screen names something the app does not have. `name="Stack"` in an app whose shell has no `layout` comes from nova's default frame: give the shell a `layout`.
+  - `UNKNOWN_ACTION`: a trigger opens an action that is gone or that this person is not granted. Its id is not logged, since it can come from a row.
+  - `DEFINITION_VALIDATION_ERROR` with `definition`: that definition has a GET endpoint with a request body, or is filed under a name that is not its `id`.
+  - `MUTATION_ERROR` with `path`: a `removeAt` on that list got a negative index from its template, so it removed an element counted from the end of the list.
+  - `RUNAWAY_CHAIN`: actions set each other off without end, and nova stopped them. `channel` is the message it stopped at, if a message was next.
+
+### nova: `onError` is told of a `$prism` value that fails to compute
+- Before: a `{ $prism: … }` value that failed became `undefined`, and nobody was told. A selector whose `options` ran out of evaluation budget lost every option without a word.
+- Now: the value is still `undefined` and the screen is the same, and the shell's `onError` is given a `RenderError` (`RENDER_ERROR`). Its `context` has Prism's code in `prism` (`E_BUDGET`, `E_TYPE`), `op` and `path` where Prism gives them, the `actionId`, the `component` and `prop` for a value in a prop, and the `value` as written. A shell reports a written value once for each Prism code, however often it is drawn. A layout rendered without a shell (`renderLayout`, `<Nova.Layout>`) reports none, as before. `E_MISSING_PATH` is not reported: a `$ref` to data that is not there yet. A `LifecycleError`'s `context` also has the `actionId`, and for a failed `call` the `endpoint`, with the `status` of the answer where the call was made.
+- You are affected if: the app passes its own `onError` to `createShell` and counts, shows, sends on or alerts on what it is given. Search for `onError:` beside `createShell(`.
+- What to do: nothing to keep it working. The report's `message` ends with Prism's, which can quote a piece of the data, so an `onError` that sends messages to a tracker should send `code` and the names in `context` instead where that data must not leave. Each new report is a value missing from a screen: open the `actionId`, find the `prop`, and fix the expression by its code. `E_BUDGET`: it does too much for the data it is given, so do that work in the query. `E_TYPE`: it was given something else than it expects, often `null` before a load answers; give the data a starting value, or guard it with `$if`. An `onError` that must not see these skips a `RENDER_ERROR` whose `context` has a `value`.
 
 ---
 

@@ -179,18 +179,20 @@ When `true`, errors throw all the way up through the shell's public methods. Lif
 
 A single function that receives every `NovaError` produced anywhere in the shell. Use it for logging, telemetry, or showing an error UI. It fires for render errors, endpoint failures, lifecycle failures, navigation failures, and values that fail to compute.
 
-A `{ $prism: … }` value that fails to compute is reported as a `RenderError` (code `RENDER_ERROR`) whose `context` has a `prism` field, in lax and strict mode alike. The value is `undefined`, and the screen is drawn as it would be without the report. The `context` names what is known:
+A `{ $prism: … }` value that fails to compute is reported as a `RenderError` (code `RENDER_ERROR`) whose `context` has a `value`, in lax and strict mode alike. The value is `undefined`, and the screen is drawn as it would be without the report. The `context` names what is known:
 
-- `prism` — Prism's code, such as `E_BUDGET` or `E_TYPE`. With it come `op`, the op that failed (`$map.over`), and `path`, the variable or the `$update` path it names, where Prism gives them. A spent budget has neither.
+- `prism` — Prism's code, such as `E_BUDGET` or `E_TYPE`. With it come `op`, the op that failed (`$map.over`), and `path`, the variable or the `$update` path it names, where Prism gives them. A spent budget has neither. All three are missing when what failed is not an error of Prism's, such as a BigInt that a function answered.
 - `actionId` — the action whose layout or step the value is in. A canvas's layout and the shell's own have none.
 - `component` and `prop` — for a value in a component's prop. A value in an `if`, a `for` or a step has neither.
-- `value` — the `{ $prism: … }` as it is written. `cause` is Prism's own error, whose message says where in the expression it failed and can quote the data.
+- `value` — the `{ $prism: … }` as it is written. No other `RENDER_ERROR` has it.
+
+The `message` ends with Prism's own, which says where in the expression it failed and can quote the data: an `onError` that sends messages to a log or a tracker sends that too. `cause` is Prism's error.
 
 A shell reports one written value once for each Prism code, however often it is drawn and in however many places: a layout two actions share is reported for the first of them. A layout rendered without a shell (`renderLayout`, `<Nova.Layout>`) reports none.
 
 `E_MISSING_PATH` is not reported: a `$ref` found nothing at its path, as on every screen before its first load answers. Missing data can fail with another code, and is then reported: a `$map` over a list that is still `null`, or a `$get` from an object that is, is `E_TYPE`.
 
-A `LifecycleError`'s `context` has the `hook` and the `actionId`, and for a failed `call` the `endpoint`. The `status` is that of the answer, 0 where there was none (a function that threw, a timeout, a server that was not reached). A call to an endpoint or a function that does not exist has no `status`.
+A `LifecycleError`'s `context` has the `hook` and the `actionId`, and for a failed `call` the `endpoint`. The `status` is that of the answer, 0 where there was none (a function that threw, a timeout, a server that was not reached). A call to an endpoint or a function the shell does not have has no `status`.
 
 A report that comes with work still to do — `ENDPOINT_FAILED`, `HANDLER_FAILED`, a `$prism` value that failed, a negative `removeAt` index made by a template — never changes what runs: if `onError` throws for it, the throw goes no further, and the push, the step or the next handler goes on.
 

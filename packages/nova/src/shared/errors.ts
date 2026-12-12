@@ -142,9 +142,6 @@ export type LifecycleHook = 'mount' | 'unmount' | 'suspend' | 'resume';
 export type LifecycleErrorContext = NovaErrorContext & {
   hook?: LifecycleHook;
   instanceId?: string;
-  actionId?: string;
-  endpoint?: string;
-  status?: number;
 };
 
 export class LifecycleError extends NovaError {

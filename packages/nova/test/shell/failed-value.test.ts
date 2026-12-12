@@ -3,6 +3,7 @@ import type { ActionDefinition } from '@action';
 import { createShell } from '@shell';
 import type { Shell } from '@shell';
 import { createComponentRegistry, createLayoutStore, renderLayout } from '@layout';
+import type { LayoutNode } from '@layout';
 import type { NovaError } from '@shared/errors';
 
 const later = (ms = 5): Promise<void> => new Promise((settle) => setTimeout(settle, ms));
@@ -55,6 +56,15 @@ describe('a $prism value that fails to compute', () => {
   it('an onError that throws changes nothing on the screen', () => {
     const { shell, id } = shellWith({ data: { one: 1 }, ...select(wrongType) }, (e) => { throw e; });
     expect(drawn(shell, id)).toEqual(selectWithout);
+  });
+
+  it('in the layouts of a canvas and of the shell it is reported without an action', () => {
+    const seen: NovaError[] = [];
+    const failing = (): LayoutNode => ({ if: { $prism: { $add: [{ $ref: '$' }, 1] } }, then: 'yes' });
+    const shell = createShell({ canvases: [{ id: 'main', actionLayout: failing() }], canvasLayout: failing(), actions: {}, onError: (e) => seen.push(e) });
+    shell.getShellRenderTree();
+    shell.getCanvasRenderTree('main');
+    expect(seen.map((e) => [e.context?.['prism'], e.context?.['actionId']])).toEqual([['E_TYPE', undefined], ['E_TYPE', undefined]]);
   });
 
   it('is not reported by a layout rendered without a shell', () => {

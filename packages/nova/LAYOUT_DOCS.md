@@ -515,7 +515,7 @@ Layout-time errors all extend `NovaError`:
 
 - **`ComponentNotFoundError`** — `{name: string}` context
 - **`LayoutRefNotFoundError`** — `{ref: string}` context
-- **`RenderError`** — generic wrapper for thrown exceptions during render. One whose context has `prism` is the report of a `$prism` value that failed: it goes to a shell's `onError` only, and neither throws nor leaves an error node
+- **`RenderError`** — generic wrapper for thrown exceptions during render. One whose context has a `value` is the report of a `$prism` value that failed: it goes to a shell's `onError` only, and neither throws nor leaves an error node
 - **`DefinitionValidationError`** — when `layoutStore.set` rejects an invalid layout
 
 In **strict mode** (`strict: true` on the render context) these throw. In **lax mode** (the default) the renderer catches them at each subtree boundary and emits a `{type: 'error', code, message, nodeRef?}` RenderNode in place of the broken subtree, then continues. Sibling subtrees are unaffected.

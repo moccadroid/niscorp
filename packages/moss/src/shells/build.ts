@@ -122,9 +122,9 @@ const seedCanvases = (
     });
 };
 
-// None of these can come from a row. An error's message can, and so can the id of an action or a fragment that was
-// asked for and is not there: neither is logged.
-const LOGGED_FIELDS = ['prism', 'op', 'path', 'prop', 'component', 'ref', 'name', 'channel', 'hook', 'endpoint', 'status', 'actionId'] as const;
+// Names as a definition has them, and codes. An error's message can quote a row, and the id of an action that is not
+// there can be read from one: neither is logged.
+const LOGGED_FIELDS = ['prism', 'op', 'path', 'prop', 'component', 'ref', 'name', 'channel', 'hook', 'endpoint', 'status', 'actionId', 'fragmentId'] as const;
 const MAX_LINES_LOGGED = 100;
 
 const idsOf = (failures: unknown): string[] =>
