@@ -139,6 +139,7 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
   };
 
   const buildContext = (signal: AbortSignal = abortController.signal, cause?: Cause): StepContext => ({
+    actionId: definition.id,
     dataStore,
     endpoints: definition.endpoints ?? {},
     functions: config.functions ?? {},

@@ -1,4 +1,4 @@
-import { evaluateSafe } from '@niscorp/prism';
+import { ErrorCode, PrismError, evaluateSafe } from '@niscorp/prism';
 import { hasKey, isArray, isEntry, isObject, ownEntry } from '../common';
 import { getPath } from './paths';
 import type { ScopeChain } from './types';
@@ -10,6 +10,8 @@ export const unwrapSoleTemplate = (value: string): string => value.match(SOLE_TE
 const BARE_PATH_REGEX = /^\$(\.|[A-Za-z_]\S*\s*$|$)/;
 
 export type ExtraScopes = Record<string, unknown>;
+
+export type OnFailedValue = (error: Error, written: Record<string, unknown>) => void;
 
 const matchExtra = (expression: string, extras: ExtraScopes): string | undefined => {
   let matched: string | undefined;
@@ -96,31 +98,34 @@ const isTruthy = (value: unknown): boolean => {
   return true;
 };
 
-type Directive = (node: Record<string, unknown>, chain: ScopeChain, extras: ExtraScopes) => unknown;
+type Directive = (node: Record<string, unknown>, chain: ScopeChain, extras: ExtraScopes, onFailed: OnFailedValue | undefined) => unknown;
 
 const DIRECTIVES: Record<string, Directive> = {
-  $if: (node, chain, extras) => {
-    if (isTruthy(resolve(node.$if, chain, extras))) return resolve(node.$then, chain, extras);
-    if (hasKey(node, '$else')) return resolve(node.$else, chain, extras);
+  $if: (node, chain, extras, onFailed) => {
+    if (isTruthy(resolve(node.$if, chain, extras, onFailed))) return resolve(node.$then, chain, extras, onFailed);
+    if (hasKey(node, '$else')) return resolve(node.$else, chain, extras, onFailed);
     return undefined;
   },
-  $eq: (node, chain, extras) => {
+  $eq: (node, chain, extras, onFailed) => {
     const args = isArray(node.$eq) ? node.$eq : [];
-    return resolve(args[0], chain, extras) === resolve(args[1], chain, extras);
+    return resolve(args[0], chain, extras, onFailed) === resolve(args[1], chain, extras, onFailed);
   },
-  $exists: (node, chain, extras) => resolve(node.$exists, chain, extras) !== undefined,
-  $at: (node, chain, extras) => {
+  $exists: (node, chain, extras, onFailed) => resolve(node.$exists, chain, extras, onFailed) !== undefined,
+  $at: (node, chain, extras, onFailed) => {
     const args = isArray(node.$at) ? node.$at : [];
-    const arr = resolve(args[0], chain, extras);
-    const index = Number(resolve(args[1], chain, extras));
+    const arr = resolve(args[0], chain, extras, onFailed);
+    const index = Number(resolve(args[1], chain, extras, onFailed));
     if (!isArray(arr) || Number.isNaN(index)) return undefined;
     const element = arr[index];
     const field = args[2];
     return field !== undefined && isObject(element) ? element[String(field)] : element;
   },
-  $prism: (node, chain) => {
+  $prism: (node, chain, _extras, onFailed) => {
     const result = evaluateSafe(node.$prism, chain[0] ?? {});
-    return result.ok ? result.data : undefined;
+    if (result.ok) return result.data;
+    const isMissing = result.error instanceof PrismError && result.error.code === ErrorCode.MISSING_PATH;
+    if (!isMissing) onFailed?.(result.error, node);
+    return undefined;
   },
 };
 
@@ -162,15 +167,16 @@ export const resolve = (
   value: unknown,
   chain: ScopeChain,
   extras: ExtraScopes = {},
+  onFailed?: OnFailedValue,
 ): unknown => {
   if (typeof value === 'string') return resolveString(value, chain, extras);
-  if (isArray(value)) return value.map((entry) => resolve(entry, chain, extras));
+  if (isArray(value)) return value.map((entry) => resolve(entry, chain, extras, onFailed));
   if (isObject(value)) {
     const directive = directiveOf(value);
-    if (directive !== undefined) return directive(value, chain, extras);
+    if (directive !== undefined) return directive(value, chain, extras, onFailed);
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
-      out[key] = resolve(value[key], chain, extras);
+      out[key] = resolve(value[key], chain, extras, onFailed);
     }
     return out;
   }

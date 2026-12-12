@@ -2324,6 +2324,32 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
     builds at most: the one under way and one more. A reset whose build
     throws, or has not landed within `runtime.endpointTimeoutMs`, is logged
     and leaves the shell that stood; the reset after it goes ahead.
+- **What a screen reports is logged.** A shell passes nova an `onError` that
+  writes a line to the server log:
+
+  ```
+  [moss/shells] a screen reported RENDER_ERROR prism="E_BUDGET" prop="options" component="Select" actionId="signIn"
+  [moss/shells] a screen reported LIFECYCLE_ERROR hook="mount" endpoint="load" status=409 actionId="signIn"
+  ```
+
+  A value that failed to compute, a failed call in a lifecycle hook that has no
+  `onError` steps, a component or a layout that is not there, an action a step
+  opens that this shell does not have: what is reported, and what is not, is
+  nova's `onError` (its `SHELL_DOCS.md`). A `$prism` value that fails with
+  `E_MISSING_PATH` is not reported: a `$ref` to data that is not there yet. One
+  that computes with a list or an object that is still `null` is (`E_TYPE`),
+  so a screen that starts so writes a line at its first draw. A failed call
+  outside a lifecycle hook is not reported. What people see is the same with
+  the log and without.
+
+  The line has codes and the names the app's definitions use, and nothing
+  else. The text of an error is left out, since it can quote a row, and so is
+  who the shell belongs to. `UNKNOWN_ACTION` and
+  `UNKNOWN_FRAGMENT` come without the id that was asked for, since that can be
+  read from a row.
+
+  A shell logs a line once, however often it draws. After 100 different lines
+  a shell logs no more. A reset builds another shell, which starts again.
 - What `ShellHost.session(token, principal)` returns (a type that is not
   exported by name: `Awaited<ReturnType<ShellHost['session']>>`):
   `{ shell, attach, detach, resync, dispatch, publish, back, popTo, reset }`. The living nova `Shell`,

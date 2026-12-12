@@ -29,7 +29,7 @@ export const runLifecycleHook = async (
           ? err
           : new LifecycleError(
               err instanceof Error ? err.message : String(err),
-              { hook },
+              { hook, actionId: definition.id },
               { cause: err },
             ),
       );
@@ -38,7 +38,7 @@ export const runLifecycleHook = async (
     if (err instanceof LifecycleError) throw err;
     throw new LifecycleError(
       err instanceof Error ? err.message : String(err),
-      { hook },
+      { hook, actionId: definition.id },
       { cause: err },
     );
   }

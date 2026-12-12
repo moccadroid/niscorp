@@ -360,6 +360,9 @@ Boundary throws use `DefinitionValidationError` with a structured
 - **Lax mode (default).** Lifecycle failures route through `onError`.
   Renderer subtree failures become `RenderErrorNode`s and siblings
   continue.
+- **Both modes.** A `{ $prism: … }` value that fails to compute is
+  `undefined` and is reported once (a `RenderError`), unless it fails
+  with `E_MISSING_PATH`. What a report names: `SHELL_DOCS.md`, `onError`.
 - **Strict mode.** Lifecycle failures rethrow as `LifecycleError`. Shell
   methods stay synchronous, so the error is stored in a one-slot
   buffer and surfaces at the **next** public shell call (`push`,

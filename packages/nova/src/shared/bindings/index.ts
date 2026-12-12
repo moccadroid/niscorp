@@ -8,4 +8,4 @@ export { createScopeChain, pushScope } from './scope';
 export { getPath, setPath, deletePath } from './paths';
 
 export { resolve, resolvePath, unwrapSoleTemplate } from './resolve';
-export type { ExtraScopes } from './resolve';
+export type { ExtraScopes, OnFailedValue } from './resolve';

@@ -560,6 +560,8 @@ Action-time errors all extend `NovaError`:
 
 A runaway trigger chain is reported as a plain `NovaError` with code `RUNAWAY_CHAIN`.
 
+A `{ $prism: … }` value in a step (a mutation's `value`, an `emit` payload, the `input` of a navigation) that fails to compute is `undefined`, and is reported as a `RenderError`, as one in a layout is. What is reported and what is not: SHELL_DOCS, `onError`.
+
 In strict mode, a `call` outside a lifecycle hook that fails with no `onError` steps and no `errorTarget` to take it, or that names an endpoint the action does not have with no `onError` steps, is reported to `onError` as a plain `NovaError` with code `ENDPOINT_FAILED` (`endpoint 'save' failed: disk full`, `unknown endpoint: svae`). Nothing is thrown. In lax mode such a call stays silent.
 
 In strict mode, a subscriber that throws (a runtime's `onDataChange` or `onStatusChange` handler, a shell's state, data or endpoint listener, a handler on a bus the shell created) is reported to `onError` as a plain `NovaError` with code `HANDLER_FAILED` and the thrown message. It is still caught: the other handlers run.

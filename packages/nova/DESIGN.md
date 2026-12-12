@@ -90,7 +90,7 @@ Subclasses are added only when there is a real throw site. No dead exports.
 Unified resolver. The core function is
 
 ```ts
-resolve(value: unknown, chain: ScopeChain, extras?: ExtraScopes): unknown
+resolve(value: unknown, chain: ScopeChain, extras?: ExtraScopes, onFailed?: OnFailedValue): unknown
 ```
 
 It is the **only** binding-resolution entry point. Every binding site —
@@ -113,7 +113,12 @@ Resolution rules:
   conditional (`$else` optional), `{ $eq: [a, b] }` strict equality,
   `{ $exists: x }` whether `x` resolves to anything but undefined (null
   counts), `{ $at: [array, index, field?] }` an element or one field of it,
-  `{ $prism: node }` a Prism node evaluated against the innermost scope.
+  `{ $prism: node }` a Prism node evaluated against the innermost scope. One that
+  fails is `undefined`, and `onFailed` is told unless the code is
+  `E_MISSING_PATH`. Only the places where a value can be an object pass it:
+  props, `if`, `for`, mutation values, emit payloads and navigation inputs.
+  Everything else a definition binds (urls, headers, titles, ids, indexes) is a
+  string, and a string is never a `$prism`.
 - **Array** → walked recursively.
 - **Any other object** → walked recursively.
 
@@ -437,6 +442,11 @@ are plumbed through `ActionRuntimeConfig` into every `StepContext`.
   `runLifecycleHook` and routed through `onError`. Renderer subtree
   failures become `RenderErrorNode`s. The shell never throws from a
   lifecycle hook.
+
+- **A `$prism` value that fails** is reported in both modes and throws in
+  neither (`shared/failed-value.ts`). The shell reports each written value once
+  for each Prism code, so that no host is told again at every draw. A layout
+  rendered without a shell reports at every render, as its other errors do.
 
 - **Strict mode.** `runLifecycleHook` rethrows failures as
   `LifecycleError`. The shell catches the rejection in

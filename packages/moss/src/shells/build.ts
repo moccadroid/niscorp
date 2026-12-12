@@ -1,5 +1,6 @@
-import { createComponentRegistry, createLayoutStore, createShell } from '@niscorp/nova';
-import type { CanvasConfig, FunctionHandler, PublicActionRuntime, Reconciler, Shell } from '@niscorp/nova';
+import { ErrorCodes, createComponentRegistry, createLayoutStore, createShell } from '@niscorp/nova';
+import type { CanvasConfig, FunctionHandler, NovaError, PublicActionRuntime, Reconciler, Shell } from '@niscorp/nova';
+import { isRecord } from '@niscorp/nova/reflect';
 import { evaluate } from '@niscorp/prism';
 import { functionsIn } from '../manifest';
 import type { CanvasSeed, ShellCanvas } from '../manifest';
@@ -121,6 +122,30 @@ const seedCanvases = (
     });
 };
 
+// None of these can come from a row. An error's message can, and so can the id of an action or a fragment that was
+// asked for and is not there: neither is logged.
+const LOGGED_FIELDS = ['prism', 'op', 'path', 'prop', 'component', 'ref', 'name', 'channel', 'hook', 'endpoint', 'status', 'actionId'] as const;
+const MAX_LINES_LOGGED = 100;
+
+const idsOf = (failures: unknown): string[] =>
+  Array.isArray(failures) ? failures.flatMap((failure: unknown) => (isRecord(failure) && typeof failure['id'] === 'string' ? [failure['id']] : [])) : [];
+
+const createErrorLog = (): ((error: NovaError) => void) => {
+  const logged = new Set<string>();
+  return ({ code, context = {} }) => {
+    const fields = code === ErrorCodes.unknownAction
+      ? []
+      : LOGGED_FIELDS.flatMap((field) => {
+          const value = context[field];
+          return typeof value === 'string' || typeof value === 'number' ? [`${field}=${JSON.stringify(value)}`] : [];
+        });
+    const line = [code, ...fields, ...idsOf(context['failures']).map((id) => `definition=${JSON.stringify(id)}`)].join(' ');
+    if (logged.has(line) || logged.size >= MAX_LINES_LOGGED) return;
+    logged.add(line);
+    console.error(`[moss/shells] a screen reported ${line}`);
+  };
+};
+
 export type BuildRequest = {
   token: string | null;
   principal: string | null;
@@ -195,6 +220,7 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     transform: (config, source) =>
       evaluate(config, source !== null && typeof source === 'object' && !Array.isArray(source) ? { ...source, userId, today: today() } : source),
     fetch: wire,
+    onError: createErrorLog(),
     functions: functions.granted,
     ...(hooks.reconcilers === undefined ? {} : { reconcilers }),
     ...(config.limits?.endpointTimeoutMs === undefined ? {} : { endpointTimeoutMs: config.limits.endpointTimeoutMs }),

@@ -91,6 +91,7 @@ export type RenderContext = {
   dataStore?: DataStoreView;
   strict?: boolean;
   onError?: RenderOnError;
+  actionId?: string;
   phrases?: Phrasebook;
   phraseKeys?: PhraseKeys;
   onPhraseMiss?: (phrase: string, where: string) => void;

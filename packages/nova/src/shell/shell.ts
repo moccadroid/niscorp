@@ -1,6 +1,7 @@
 import type { ActionDefinition, ActionFragment, ActionInstance, ActionRuntime, EndpointHandler, LanguageOptions, PublicActionRuntime } from '../action';
 import { composeAction } from '../action';
 import { createScopeChain, resolve } from '../shared/bindings';
+import { withFailedValuesOnce } from '../shared/failed-value';
 import type { LayoutNode, RenderNode } from '../layout';
 import type { Phrasebook } from '../i18n/phrases';
 import { createComponentRegistry, createLayoutStore, renderLayoutFromStore } from '../layout';
@@ -64,6 +65,7 @@ export const createShell = (config: ShellConfig): Shell => {
   const instanceIdFn = config.instanceIdFn ?? createIdFactory('act');
   const strict = config.strict ?? false;
   const reportTo = config.onError;
+  const onError = reportTo === undefined ? undefined : withFailedValuesOnce(reportTo);
   const handlerErrors = strict && reportTo !== undefined ? { onHandlerError: (err: unknown) => reportWithoutThrowing(reportTo, toHandlerFailed(err)) } : {};
   const eventBus = config.eventBus ?? createEventBus(handlerErrors);
   const messageBus = config.messageBus ?? createMessageBus(handlerErrors);
@@ -348,7 +350,7 @@ export const createShell = (config: ShellConfig): Shell => {
     ...(config.functions === undefined ? {} : { functions: config.functions }),
     ...(config.endpointTimeoutMs === undefined ? {} : { endpointTimeoutMs: config.endpointTimeoutMs }),
     strict,
-    ...(config.onError === undefined ? {} : { onError: config.onError }),
+    ...(onError === undefined ? {} : { onError }),
     i18n: language,
     instanceIdFn,
     onNavigate: (cid, effect) => navigationHandler(cid, effect),
@@ -681,7 +683,7 @@ export const createShell = (config: ShellConfig): Shell => {
         store: layoutStore,
         registry: componentRegistry,
         strict,
-        ...(config.onError === undefined ? {} : { onError: config.onError }),
+        ...(onError === undefined ? {} : { onError }),
         ...(current?.phrases === undefined ? {} : { phrases: current.phrases }),
         ...(current?.phraseKeys === undefined ? {} : { phraseKeys: current.phraseKeys }),
         ...(current?.onPhraseMiss === undefined ? {} : { onPhraseMiss: current.onPhraseMiss }),

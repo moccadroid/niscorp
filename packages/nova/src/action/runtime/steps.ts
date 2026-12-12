@@ -1,5 +1,6 @@
 import { createScopeChain, resolve } from '@shared/bindings';
-import type { ExtraScopes, ScopeChain } from '@shared/bindings';
+import type { ExtraScopes, OnFailedValue, ScopeChain } from '@shared/bindings';
+import { reportFailedValue } from '@shared/failed-value';
 import type { DataStore } from '@shared/data-store';
 import type { EventBus } from '@shared/event-bus';
 import { isObject, ownEntry } from '@shared/common';
@@ -8,7 +9,7 @@ import { setPath } from '@shared/bindings/paths';
 import { applyMutations } from '../mutations';
 import { isMutationStep } from '../grammar';
 import type { EndpointConfig, Mutation, ReconcileEffect, Step } from '../schemas';
-import { ErrorCodes, LifecycleError, NovaError, UnknownFunctionError, reportWithoutThrowing, type LifecycleHook } from '@shared/errors';
+import { ErrorCodes, LifecycleError, NovaError, UnknownFunctionError, reportWithoutThrowing, type LifecycleErrorContext, type LifecycleHook } from '@shared/errors';
 import type {
   EndpointEventInit,
   FetchFn,
@@ -34,6 +35,7 @@ export type EndpointCalls = {
 };
 
 export type StepContext = {
+  actionId?: string;
   dataStore: DataStore;
   endpoints: Record<string, EndpointConfig>;
   functions: Record<string, FunctionHandler>;
@@ -59,6 +61,8 @@ export type StepContext = {
 
 export const noopOnError: OnErrorHandler = (_error: NovaError): void => {};
 
+const onFailedValueOf = (ctx: StepContext): OnFailedValue => reportFailedValue(ctx.onError, ctx.actionId);
+
 // What is no whole number stays text: the op's own guard then leaves the array alone.
 const resolveIndex = (template: string, chain: ScopeChain, extras: ExtraScopes): number | string => {
   const index = Number(resolve(template, chain, extras));
@@ -69,13 +73,14 @@ const resolveMutationValues = (
   list: Mutation[],
   chain: ScopeChain,
   extras: ExtraScopes,
+  onFailed: OnFailedValue,
 ): Mutation[] => {
   return list.map((m) => {
     if ('set' in m && 'value' in m) {
-      return { ...m, value: resolve(m.value, chain, extras) };
+      return { ...m, value: resolve(m.value, chain, extras, onFailed) };
     }
     if ('push' in m && typeof m.push === 'string' && 'value' in m) {
-      return { ...m, value: resolve(m.value, chain, extras) };
+      return { ...m, value: resolve(m.value, chain, extras, onFailed) };
     }
     if ('removeAt' in m && typeof m.index === 'string') {
       return { ...m, index: resolveIndex(m.index, chain, extras) };
@@ -114,7 +119,13 @@ const writeTarget = (
   });
 };
 
+const lifecycleOf = (ctx: StepContext): LifecycleErrorContext => ({
+  ...(ctx.lifecycleHook === undefined ? {} : { hook: ctx.lifecycleHook }),
+  ...(ctx.actionId === undefined ? {} : { actionId: ctx.actionId }),
+});
+
 const raiseUnknown = async (
+  callName: string,
   message: string,
   onError: Step[] | undefined,
   ctx: StepContext,
@@ -129,7 +140,7 @@ const raiseUnknown = async (
     return;
   }
   if (ctx.lifecycleHook !== undefined) {
-    throw new LifecycleError(message, { hook: ctx.lifecycleHook });
+    throw new LifecycleError(message, { ...lifecycleOf(ctx), endpoint: callName });
   }
   if (ctx.strict && strictError !== undefined) throw strictError;
   if (ctx.strict) reportWithoutThrowing(ctx.onError, new NovaError(ErrorCodes.endpointFailed, message, {}));
@@ -143,7 +154,7 @@ const runCall = async (
 ): Promise<void> => {
   const raw = ownEntry(ctx.endpoints, callName);
   if (raw === undefined) {
-    await raiseUnknown(`unknown endpoint: ${callName}`, onError, ctx);
+    await raiseUnknown(callName, `unknown endpoint: ${callName}`, onError, ctx);
     return;
   }
   let endpoint = raw;
@@ -152,7 +163,7 @@ const runCall = async (
     const fn = String(resolve(raw.fn, chain, ctx.extras) ?? '');
     endpoint = { ...raw, fn };
     if (ownEntry(ctx.functions, fn) === undefined) {
-      await raiseUnknown(`unknown function: ${fn}`, onError, ctx, new UnknownFunctionError(fn));
+      await raiseUnknown(callName, `unknown function: ${fn}`, onError, ctx, new UnknownFunctionError(fn));
       return;
     }
   }
@@ -198,7 +209,9 @@ const runCall = async (
   }
   if (ctx.lifecycleHook !== undefined) {
     throw new LifecycleError(`endpoint '${callName}' failed: ${result.error.message}`, {
-      hook: ctx.lifecycleHook,
+      ...lifecycleOf(ctx),
+      endpoint: callName,
+      status: result.error.status,
     });
   }
   if (ctx.strict && endpoint.errorTarget === undefined) {
@@ -218,7 +231,7 @@ const resolveInputMap = (
 ): Record<string, unknown> => {
   const chain = createScopeChain(ctx.dataStore.get());
   return Object.fromEntries(
-    Object.entries(input).map(([key, value]) => [key, resolve(value, chain, ctx.extras)]),
+    Object.entries(input).map(([key, value]) => [key, resolve(value, chain, ctx.extras, onFailedValueOf(ctx))]),
   );
 };
 
@@ -270,7 +283,7 @@ export const executeSteps = async (steps: Step[], ctx: StepContext): Promise<voi
     // Every template in a run of mutations resolves against the data as it
     // stood before the run.
     const chain = createScopeChain(ctx.dataStore.get());
-    const resolved = resolveMutationValues(list, chain, ctx.extras);
+    const resolved = resolveMutationValues(list, chain, ctx.extras, onFailedValueOf(ctx));
     reportTemplatedNegativeRemoveAt(list, resolved, ctx.onError);
     ctx.dataStore.update((curr) =>
       applyMutations(curr, resolved, { ...(ctx.initial === undefined ? {} : { initial: ctx.initial }), strict: ctx.strict }),
@@ -302,7 +315,7 @@ export const executeSteps = async (steps: Step[], ctx: StepContext): Promise<voi
       const payload =
         step.emit.payload === undefined
           ? undefined
-          : resolve(step.emit.payload, chain, ctx.extras);
+          : resolve(step.emit.payload, chain, ctx.extras, onFailedValueOf(ctx));
       // Published on the next task, not in this turn: when steps emit and then
       // pop, the listener is the action underneath, suspended until the pop.
       // A task and not a microtask: a listener that emits again would chain
