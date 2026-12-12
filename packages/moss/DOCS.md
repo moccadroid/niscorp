@@ -1457,7 +1457,7 @@ and does not throw.
 `Hono<Env> & { socket; visitorOf?; shells?: ShellHost; principalOf; page; pages;
 refresh; replaceActions; replaceEntries; actions; defaults; catalogOf;
 policyForRoles; charterReport; invalidateIdentity; invalidateTag; identity;
-executeAs; nudge; close; identities? }`.
+executeAs; executeAsOrThrow; nudge; close; identities? }`.
 It's a Hono app — mount it, extend it, or hand it to a listener.
 
 - `principalOf(token): Promise<string | null>` — the deployment's own session
@@ -1653,6 +1653,12 @@ It's a Hono app — mount it, extend it, or hand it to a listener.
   values supplied by server code. Its type is exported as `ExecuteAs`, for
   code that is handed the function and no server. It answers the entry's
   result. An execution vex refuses is logged and answers `undefined`.
+- `executeAsOrThrow(role, fingerprint, context, scope?): Promise<unknown>` —
+  `executeAs`, for a caller that must not carry on when the entry did not run:
+  a write above all. It answers the same and writes the same line to the log,
+  and where `executeAs` answers `undefined` it throws an `ExecuteAsError`. Its
+  type is `ExecuteAs` too ([What a failed write
+  says](#what-a-failed-write-says)).
 - `nudge(principal, channel): void` — tell one principal's screens that a
   channel changed. It is published, payload-less, onto every living shell of
   theirs: the one the app keeps for them, and the one a page built for each
@@ -1676,6 +1682,66 @@ const dueReminders = (executeAs: ExecuteAs, studioId: string): Promise<unknown> 
 
 await dueReminders(server.executeAs, 'st_north');
 ```
+
+#### What a failed write says
+
+`executeAsOrThrow` throws `ExecuteAsError`. Its `message` is one plain sentence,
+the same for every failure, that names no table, entry or constraint: thrown out
+of a function, it is what the screen's `@error.message` reads. The rest is for
+code and logs:
+
+| Field | What it is |
+|---|---|
+| `fingerprint` | the entry |
+| `status` | the status vex answered |
+| `code` | vex's error code, or the code the database driver gave |
+| `details` | what vex added, or `undefined` |
+| `vexMessage` | the message vex answered: it can name tables and constraints, so not for a screen |
+
+Read `status` first: `code` can be `execution_error` under 400 and under 500.
+
+- **400 to 499: vex refused, and nothing was written.** The role has no grant
+  (`scope_denied`), nothing is served under the fingerprint (`cache_miss`), a
+  context value is missing (`missing_context`), or a later statement of a batch
+  needed the row an earlier one did not write: `execution_error` with
+  `details: { returned: 'orders.id', rows: 0 }`.
+- **500: the entry failed while it ran, and the status alone does not say
+  whether the write landed.**
+  - `missing_scope`: the caller left out a scope value the entry needs. The
+    database was not asked, and nothing was written.
+  - A Postgres code that starts with `23`: the write broke a constraint (`23505`
+    is a value that has to be unique and is taken), and nothing was written.
+  - Anything else: take it as not known. A connection can drop after the
+    database committed and before it answered.
+
+Some answers are not failures, and the caller still looks at them:
+
+- A write that touched no row answers an empty list. An update or a delete does
+  where no row matches its `where` and the role's row rule together, so also
+  where the row is there and is not the role's to write. An insert with
+  `onConflict` and no `set` does where the row was there already. In a batch, a
+  statement like that adds no row to the answer.
+- A read that is missing a context value answers an empty list.
+
+A role the charter does not declare is a mistake in the code, not a failure of
+the entry: both functions throw the charter's own error, which names the role.
+
+```typescript
+import { ExecuteAsError } from '@niscorp/moss';
+
+try {
+  await server.executeAsOrThrow('cashier', 'orders/place', { orderId });
+} catch (error) {
+  if (error instanceof ExecuteAsError && error.code === '23505') return 'already placed';
+  throw error;
+}
+```
+
+In a tide effect a thrown refusal is retried like any other failure, one that
+will be the same next time included, until the reflex's `retry` is spent and the
+task is `failed`. The task's `error` is the `message` alone: why it failed is in
+the server's log. An effect that catches the error and returns marks its task
+`done`.
 
 ### The document
 
@@ -1905,9 +1971,9 @@ this: the answer to the terminal's next upgrade writes the same cookie.
 
 ### Reacting to writes
 
-Vex is the choke point every application write passes through, so its write
-observer is where a host learns about all of them. Moss hears it once and
-offers each write down two lanes with deliberately different privileges: the
+Moss hears every write the app's entries make through a vex route
+(`/api/vex`, `/api/<resource>/vex`), an action's included, and
+offers each down two lanes with deliberately different privileges: the
 app's reactions, which are part of the manifest and are handed no row, and a
 feature that hears writes, which is handed them. The one feature that does is
 the tide lane, `createTideFacts`. Features
@@ -1915,6 +1981,22 @@ are told first, in the order the app named them, then the reactions, and each
 on its own: a listener that throws (an app's `identity`, say) is logged, and
 the others still hear of that write. The write was committed before any is
 told.
+
+Neither lane hears of these writes:
+
+- **One made through `executeAs` or `executeAsOrThrow`.** No reaction runs, and
+  `createTideFacts` mints no fact. The code that made the write tells whoever has to know, with
+  `server.nudge` or a signal to the tide driver.
+- **One that went around the app's entries:** SQL the app runs on the pool
+  itself, and what a feature writes through entries of its own.
+- **One whose process stops right after the commit.** A write is told once, in
+  the process that made it, and nothing keeps a record of the telling. A fact
+  that tide could not store is logged (`[moss:facts]`) and not tried again.
+
+Where a write must lead to something, a mail to its customer for one, the write
+records that in a row of its own: see tide's
+[DOCS.md](../tide/DOCS.md#when-a-write-owes-a-notification), "When a write owes
+a notification".
 
 #### `app.reactions` — the app's lane, row-less
 

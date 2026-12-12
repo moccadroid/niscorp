@@ -18,6 +18,7 @@ Every symbol the package exports, and what it promises. See [DESIGN.md](./DESIGN
 - [The store contract](#the-store-contract)
 - [The Postgres store](#the-postgres-store)
 - [The driver](#the-driver)
+- [When a write owes a notification](#when-a-write-owes-a-notification)
 - [Occurrence math](#occurrence-math)
 - [The reflex agent](#the-reflex-agent)
 - [Errors](#errors)
@@ -802,6 +803,212 @@ touches the store: await it before closing the database. `now` replaces the
 clock (`Date.now`), and is what the driver passes to `advance` as both `now`
 and `clock`; `janitorMs` defaults to 5 minutes; absent `retention`, nothing is
 swept. What it logs, it logs as `[tide:driver]`.
+
+---
+
+## When a write owes a notification
+
+An order becomes ready and its customer is owed a mail. Sent by the code that
+made the write, the mail is lost when the process stops in between, or when the
+mail service is down. So the write records what it owes, as a row, and a reflex
+sends what is still owed. This is the recipe under moss, whose `executeAs`
+replays a vex entry as a role of the app's charter.
+
+**1. The write and what it owes are one batch.**
+
+```sql
+CREATE TABLE order_mails (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id   text NOT NULL REFERENCES orders(id),
+  state      text NOT NULL,                        -- 'owed' | 'sent'
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+```typescript
+import type { SeedEntry, SeedMutation } from '@niscorp/vex';
+
+export const orderEntries: (SeedEntry | SeedMutation)[] = [
+  {
+    fingerprint: 'orders/ready',
+    mutation: [
+      { op: 'update', table: 'orders', set: { status: 'ready' },
+        where: { and: [{ eq: ['orders.id', { $context: 'orderId' }] }, { eq: ['orders.status', 'packing'] }] } },
+      { op: 'insert', table: 'order_mails', values: { order_id: { $returned: 'orders.id' }, state: 'owed' } },
+    ],
+  },
+  {
+    fingerprint: 'order-mails/owed',
+    dsl: { from: ['order_mails'], fields: ['order_mails.id'], filter: { eq: ['order_mails.state', 'owed'] },
+           sort: [{ field: 'order_mails.created_at', dir: 'asc' }], limit: 1000 },
+  },
+  {
+    fingerprint: 'order-mails/owed-one',
+    dsl: { from: ['order_mails', 'orders'], fields: ['orders.email'],
+           filter: { and: [{ eq: ['order_mails.id', { $context: 'id' }] }, { eq: ['order_mails.state', 'owed'] }] } },
+  },
+  {
+    fingerprint: 'order-mails/sent',
+    mutation: { op: 'update', table: 'order_mails', set: { state: 'sent' }, where: { eq: ['order_mails.id', { $context: 'id' }] } },
+  },
+];
+```
+
+The update names the status it moves from, and the insert takes the order's id
+from the updated row (vex's [`$returned`](../vex/DOCS.md#returned--a-value-from-the-row-an-earlier-statement-wrote)).
+Of two presses, the second finds no order that is `packing`: its whole batch is
+refused, and nothing is written.
+
+**2. A reflex sends what is still owed.**
+
+```typescript
+import { z } from 'zod';
+import { createTide, createTideDriver } from '@niscorp/tide';
+import type { ReflexInput } from '@niscorp/tide';
+import { createTideStore } from '@niscorp/tide/postgres';
+import { evaluate } from '@niscorp/prism';
+
+const sendOwedMails: ReflexInput = {
+  id: 'order-mails.send',
+  intent: 'Send each order mail that is still owed.',
+  on: { fact: { signal: 'order-mails.owed' } },
+  select: { query: { entry: 'order-mails/owed' }, mode: 'each', unitKey: 'id' },
+  effect: { name: 'order-mail.send', input: { id: { $ref: '$.row.id' } } },
+  policy: { order: 'serial' },
+};
+
+const asMailer = async (entry: string, context: Record<string, unknown>): Promise<unknown> => {
+  const result = await server.executeAs('mailer', entry, context);
+  if (result === undefined) throw new Error(`${entry} was refused`);
+  return result;
+};
+
+const tide = createTide({
+  store: createTideStore(runtime.pool, { migrate: false }),
+  transform: evaluate,
+  select: async (query) => {
+    const { entry } = z.object({ entry: z.string() }).parse(query);
+    return z.array(z.record(z.string(), z.unknown())).parse(await asMailer(entry, {}));
+  },
+  effects: {
+    'order-mail.send': {
+      writes: ['order_mails'],
+      run: async (input) => {
+        const { id } = z.object({ id: z.string() }).parse(input);
+        const [mail] = z.array(z.object({ email: z.string() })).parse(await asMailer('order-mails/owed-one', { id }));
+        if (mail === undefined) return { sent: false, why: 'no longer owed' };
+        await sendMail({ to: mail.email, key: id });
+        await asMailer('order-mails/sent', { id });
+        return { sent: true };
+      },
+    },
+  },
+});
+```
+
+`TIDE_SEQUENCE` is in `runtime.tables`, since the store migrates nothing here.
+`sendMail` is the app's, and throws when the mail was not sent: a throw is what
+makes tide try again. The row is marked **after** the send, never before. Marked
+first, a send that fails finds its row already marked at the next try, returns,
+and the mail is lost.
+
+**3. A signal after the commit, and one at every start.**
+
+```typescript
+const driver = createTideDriver({ tide });
+
+const signalOwedMails = async (): Promise<void> => {
+  try {
+    await driver.ingest({ kind: 'signal', name: 'order-mails.owed', at: Date.now() });
+  } catch (error) {
+    console.error('order mails: not signalled, they wait for the next signal', error);
+  }
+};
+
+const markReady = async (orderId: string): Promise<void> => {
+  const written = await server.executeAs('warehouse', 'orders/ready', { orderId });
+  if (written === undefined) throw new Error('Not confirmed: the order was no longer being packed, or the write failed or went unanswered.');
+  await signalOwedMails();
+};
+
+await tide.load([sendOwedMails], { at: Date.now() });
+await signalOwedMails();
+```
+
+The signal only says "look": which mails are owed is in the rows. A signal that
+could not be stored is caught, because the order did change, and the caller must
+not be answered with an error for it. The signal at the start finds what an
+earlier process left.
+
+`markReady` is for code with nobody signed in behind it, a webhook of the
+warehouse here. It signals for itself, because moss tells nobody of a write made
+through `executeAs`. A person's press is an action that replays `orders/ready`
+through a vex route, under that person's own grants, and there a reaction signals:
+`reactions: [{ table: 'order_mails', op: 'insert', run: () => void signalOwedMails() }]`.
+
+**What it needs**
+
+- **One tide.** An app that already runs one adds this effect and this reflex to
+  it, has its `select` read this query too, and loads the reflex with its
+  others: `load` replaces the whole set. A second tide on the same tables takes
+  signals meant for the first, which then never sees them.
+- **The grants.** Whoever marks the order ready updates `orders` and inserts
+  `order_mails`. `mailer` reads both and updates `order_mails`.
+- **The `select` seam on `createTide`.** Without it the reflex loads, and each of
+  its runs is `skipped`, with a note that says so.
+- **The same `as` on both sides.** The reflex here has none and neither has the
+  signal. A reflex with `as: 'mailer'` needs `{ as: 'mailer' }` as the second
+  argument of `ingest`; where they differ nothing runs and nothing is reported.
+- **`order: 'serial'`.** Two signals open two runs, and both select a row that is
+  still owed. One task at a time is what lets the second find it sent; without
+  it, two instances send the same mail twice.
+
+**What it does not do**
+
+- **It does not send exactly once.** When the process stops between sending and
+  marking, or the mark is refused, the row is still owed and the mail goes again,
+  at every try. One whose send outlives `timeoutMs` (30 seconds unless you set
+  it) can go again too. Where the mail service takes an idempotency key, give it
+  the row's `id`, as `key` does here, and not `ctx.taskKey`, which is different
+  in every run.
+- **After a process stopped in the middle of a send, the mails behind it wait**
+  until its lease has run out (`leaseMs`, five minutes unless you set it) and the
+  driver next wakes: at a signal, or within `janitorMs`, five minutes as well.
+- **A missed row waits for the next signal or the next start.** A row is missed
+  when the process stops right after the commit, when the commit landed but its
+  answer did not arrive, when the signal could not be stored, when an instance
+  that has not loaded the reflex took the signal, when its retries ran out (four
+  tries in about seven minutes, unless `policy.retry` says otherwise), and when
+  more rows were owed than the read's `limit`.
+- **It tells nobody that a mail was not sent.** The error is on the task, in
+  `tide.ledger`. To hear of it, give `createTide` an `onEvent` and log
+  `task.failed`, and `run.deferred` for a list that could not be read.
+- **A mail that can never be sent is tried again at every signal.** Where the mail
+  service says so for good, write that to the row as a state of its own and
+  return.
+
+If waiting for the next signal can take too long, add a clock that gives one. The
+finest recurring clock is a day:
+
+```typescript
+import type { EffectHandler } from '@niscorp/tide';
+
+const lookDaily: ReflexInput = {
+  id: 'order-mails.daily',
+  intent: 'Look once a day for order mails that are still owed.',
+  on: { clock: { every: 'day', at: '06:00', tz: 'Europe/Vienna' } },
+  effect: { name: 'order-mails.look' },
+};
+
+const lookForOwedMails: EffectHandler = {
+  run: (_input, ctx) => ctx.emit({ kind: 'signal', name: 'order-mails.owed', at: ctx.now }),
+};
+```
+
+Register `lookForOwedMails` as `order-mails.look` in `effects`, and load both
+reflexes. It emits the signal rather than sending, so every send is still a task
+of the one serial reflex. If `sendOwedMails` has an `as`, give `lookDaily` the
+same one: what an effect emits has the `as` of its reflex.
 
 ---
 

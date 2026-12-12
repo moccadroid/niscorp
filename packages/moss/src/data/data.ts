@@ -16,9 +16,9 @@ import { tableSequencesOf } from './migrate';
 import type { FeatureTables } from './migrate';
 import { POINTER, createOwnEntries, createPointer } from './own-entries';
 import type { OwnEntries, Pointer, Replay } from './own-entries';
-import { createExecuteAs, createPolicies, resolvePolicyForRoles } from './policy';
+import { createExecuteAs, createExecuteAsOrThrow, createPolicies, resolvePolicyForRoles } from './policy';
 import { ARTIFACT_TABLES } from './tables';
-import type { ExecuteAs } from './policy';
+import type { ExecuteAs, ExecuteAsDeps } from './policy';
 import { createIntentAnswers, createVexRoutes } from './routes';
 import type { AnswerIntent, ExistingQuery, Intent, QueryWriters } from './routes';
 import { createWriteNotifier } from './writes';
@@ -70,6 +70,7 @@ export type Data = {
   // Throws, with vex's sentence, where the query does not run against the schema.
   compileQuery: (dsl: Query) => void;
   executeAs: ExecuteAs;
+  executeAsOrThrow: ExecuteAs;
   answerIntent: (writers: QueryWriters, asked: Intent | ExistingQuery, who: Caller, scope: Record<string, unknown>) => Promise<QueryResponse>;
   ownEntries: (feature: string, entries: OwnEntries['entries']) => Promise<Replay>;
   artifactEntries: (entries: OwnEntries['entries'], rules: NonNullable<OwnEntries['rules']>) => Promise<Replay>;
@@ -189,6 +190,15 @@ export const createDataWith = (
   const emit = emitterOf(config.telemetry);
   const onExecute = emit === undefined ? undefined : (record: ExecuteRecord) => emit(vexRecordToSpan(record));
 
+  const executeAsDeps: ExecuteAsDeps = {
+    engine,
+    db: config.db,
+    policyFor: (roles) => policies.of(callerOfRoles(roles)),
+    policyAtReach: (roles, reach) => policies.atReach(callerOfRoles(roles), reach),
+    ...(onExecute !== undefined ? { onExecute } : {}),
+    ...(config.checkMovedRows === false ? { checkMovedRows: false } : {}),
+  };
+
   const writes = createWriteNotifier();
 
   const answering = lazyIntentAnswers(prepared, config);
@@ -220,14 +230,8 @@ export const createDataWith = (
     compileQuery: (dsl) => {
       engine.compile(dsl);
     },
-    executeAs: createExecuteAs({
-      engine,
-      db: config.db,
-      policyFor: (roles) => policies.of(callerOfRoles(roles)),
-      policyAtReach: (roles, reach) => policies.atReach(callerOfRoles(roles), reach),
-      ...(onExecute !== undefined ? { onExecute } : {}),
-      ...(config.checkMovedRows === false ? { checkMovedRows: false } : {}),
-    }),
+    executeAs: createExecuteAs(executeAsDeps),
+    executeAsOrThrow: createExecuteAsOrThrow(executeAsDeps),
     answerIntent: async (writers, asked, who, scope) =>
       answering()(writers, asked, { policy: policies.of(who), policyAtReach: (reach) => policies.atReach(who, reach), scope }),
     ownEntries: async (feature, entries) => ownEntries({ owner: `the feature "${feature}"`, entries, tables: tablesOf(feature) }, onExecute),

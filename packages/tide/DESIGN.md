@@ -48,9 +48,9 @@ of those properties. Tide exists so that piece never has to be written.
 
 3. **Two sources of change, and only two: the clock and the fact.** A calendar trigger
    is the clock. A data change is a fact, PUSHED by the host that saw its own write —
-   under moss, the vex bridge: every committed statement arrives as a fact with the
-   rows it returned, stamped with the identity of the tenant whose write it was. A
-   webhook is somebody else's write, arriving as a fact over HTTP; an external source
+   under moss, the vex bridge: every statement committed through a vex route arrives
+   as a fact with the rows it returned, stamped with the identity of the tenant whose
+   write it was. A webhook is somebody else's write, arriving as a fact over HTTP; an external source
    with no write choke point enters through an importer that ingests write facts at
    the door. A person pressing "run now" fires a reflex by hand. There is no poll —
    see ⟲ under **The machine**.
@@ -373,9 +373,10 @@ the run is settled by a `cas` from `fanned`, so it settles once.
 
 **⟲ There was a poll trigger, and there was a beat.** Polls existed for hosts with no
 write choke point: run a selection on an interval, diff a cursor, mint write facts for
-the delta. In this stack the DAL is the choke point — every application write becomes
-a fact at the vex bridge the instant it commits — so a poll could only re-discover
-what was already pushed, one interval late; and the interval itself (`setInterval`
+the delta. In this stack the vex routes are the choke point — a write made through one
+is pushed as a fact right after it commits (moss's DOCS.md, "Reacting to writes", names
+the writes that are not) — so for a write made through a route a poll could only
+re-discover what was already pushed, one interval late; and the interval itself (`setInterval`
 calling the old `tick`) was both a latency floor and a throughput ceiling: a chain
 advanced one hop per minute, and a 100-task limit on a 60-second beat capped the
 whole system at 144k tasks a day with morning-long backlogs. Both are gone. The
@@ -860,7 +861,7 @@ Moss fills every seam but the store, which is tide's own:
 | Tide seam | Moss fills it with |
 |---|---|
 | `store` | **`createTideStore(pool)`** from `@niscorp/tide/postgres`, on the pool the app's runtime holds — four tables beside `vex_cache`, `ON CONFLICT DO NOTHING` for `appendIfAbsent`, `FOR UPDATE SKIP LOCKED` for `claim`, CHECK constraints on every state column, and a foreign key that cascades work with its run |
-| facts in | `createTideFacts` (`@niscorp/moss/tide`), a feature of moss: every write vex commits is minted as a `write` fact, stamped with the identity the write's own scope names |
+| facts in | `createTideFacts` (`@niscorp/moss/tide`), a feature of moss: every write committed through a vex route is minted as a `write` fact, stamped with the identity the write's own scope names |
 | `select` | vex replay **through the actor's own wire** — selection inherits replay-only, scoped, cached, inspectable; the tenant filter is in the SQL, engine-injected, unforgeable |
 | `effects` | every seeded vex **mutation** auto-registered under its fingerprint (with `writes` *derived* from `mutationEffect`) + the app's `effects(actor)` |
 | `transform` | prism — the same wiring the shell's transform socket already gets |

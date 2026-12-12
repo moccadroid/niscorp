@@ -24,6 +24,9 @@ These numbers are not rules. They say where a design has drifted. In the lab app
 | entries with a `mapping` | `grep -rn "mapping:" src/app/vex` | none, while the server formats |
 | formatting outside Prism | `grep -rn "Intl\.\|toLocale" src/server src/app src/ui` | any |
 | `executeAs` inside `functions(session)` | read each: is the role it names wider than the person's? | a person's read served by a machine role |
+| a write through `executeAs` whose answer nobody looks at | `grep -rn "executeAs" src/server`, follow it where it is handed on under another name, and read what each write does with the answer | any: it answers `undefined` when refused, and `[]` when an update matched no row |
+| a status change whose `where` does not name the old status | `grep -rn "op: *'update'" src/app/vex`, and read the `where` of each that sets a status | any: two presses both count as the change |
+| a job that reads a list with a fallback to an empty list | `grep -rn "catch(\[\])\|?? \[\]" src/server` (zod's `.catch([])`, or `?? []` on what `executeAs` answered), and read each | any: one bad row, or one refused read, turns the whole job into nothing, and it reports success |
 | roles read in code | `grep -rn "session.roles\|principal.roles" src/server` | any outside where a principal is resolved |
 | the address and the DOM in the kit | `grep -rn "location\.\|history\.\|querySelector" src/ui` | any outside a declared routing adapter |
 | files read into data | `grep -rn "FileReader\|readAsDataURL" src/ui` | any |

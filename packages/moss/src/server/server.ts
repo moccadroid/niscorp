@@ -176,6 +176,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
       for (const stop of stops) stop();
     },
     executeAs: data.executeAs,
+    executeAsOrThrow: data.executeAsOrThrow,
     identity: async (principal: string | null) => {
       const resolved = await identity.resolve(principal);
       return { roles: resolved.roles, scope: resolved.scope, ...(resolved.installed !== undefined ? { installed: resolved.installed } : {}) };

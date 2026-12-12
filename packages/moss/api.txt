@@ -1,6 +1,7 @@
 . DocumentConfig
 . DrawnDocument
 . ExecuteAs
+. ExecuteAsError
 . ExportedDocument
 . FunctionDefinition
 . FunctionSession

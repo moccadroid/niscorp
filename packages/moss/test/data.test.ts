@@ -8,6 +8,7 @@ import type { Sequence } from '@niscorp/strata';
 import type { DocumentStore } from '@niscorp/strata/postgres';
 import { memoKey } from '../src/identity';
 import type { TelemetrySpan } from '../src/runtime';
+import { ExecuteAsError } from '../src/data';
 import { createDataWith } from '../src/data/data';
 import { createEntryCache, createGrammarUpgrader } from '../src/data/engine';
 import { featureTablesOf } from '../src/data/migrate';
@@ -160,6 +161,7 @@ describe('the data module, over an engine', () => {
     try {
       expect(await data.executeAs('public', 'notes/all', {})).toBeUndefined();
       expect(await data.executeAs('reader', 'notes/add', { body: 'hello' })).toBeUndefined();
+      await expect(data.executeAsOrThrow('reader', 'notes/add', { body: 'hello' })).rejects.toBeInstanceOf(ExecuteAsError);
     } finally {
       error.mockRestore();
     }

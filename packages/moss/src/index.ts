@@ -6,6 +6,7 @@ export type { Telemetry, TelemetrySpan } from './runtime';
 export { mintSession, revokeAllFor } from './identity';
 export { createServer } from './server';
 export type { MossServer } from './server';
+export { ExecuteAsError } from './data';
 export type { ExecuteAs } from './data';
 export { MOSS_SEQUENCE } from './data';
 export { verifyApp } from './manifest';
