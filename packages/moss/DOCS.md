@@ -1905,9 +1905,9 @@ this: the answer to the terminal's next upgrade writes the same cookie.
 
 ### Reacting to writes
 
-Vex is the choke point every application write passes through, so its write
-observer is where a host learns about all of them. Moss hears it once and
-offers each write down two lanes with deliberately different privileges: the
+Moss hears every write the app's entries make through a vex route
+(`/api/vex`, `/api/<resource>/vex`), an action's included, and
+offers each down two lanes with deliberately different privileges: the
 app's reactions, which are part of the manifest and are handed no row, and a
 feature that hears writes, which is handed them. The one feature that does is
 the tide lane, `createTideFacts`. Features
@@ -1915,6 +1915,22 @@ are told first, in the order the app named them, then the reactions, and each
 on its own: a listener that throws (an app's `identity`, say) is logged, and
 the others still hear of that write. The write was committed before any is
 told.
+
+Neither lane hears of these writes:
+
+- **One made through `executeAs`.** No reaction runs, and `createTideFacts`
+  mints no fact. The code that made the write tells whoever has to know, with
+  `server.nudge` or a signal to the tide driver.
+- **One that went around the app's entries:** SQL the app runs on the pool
+  itself, and what a feature writes through entries of its own.
+- **One whose process stops right after the commit.** A write is told once, in
+  the process that made it, and nothing keeps a record of the telling. A fact
+  that tide could not store is logged (`[moss:facts]`) and not tried again.
+
+Where a write must lead to something, a mail to its customer for one, the write
+records that in a row of its own: see tide's
+[DOCS.md](../tide/DOCS.md#when-a-write-owes-a-notification), "When a write owes
+a notification".
 
 #### `app.reactions` — the app's lane, row-less
 
