@@ -1,5 +1,11 @@
 # @niscorp/cli
 
+## 0.10.1
+
+### Patch Changes
+
+- 971660c: Inside `nisc export`, the rules for which folder may be written to and how it is written sit in one place. What the command does and says is unchanged.
+
 ## 0.10.0
 
 ### Minor Changes
