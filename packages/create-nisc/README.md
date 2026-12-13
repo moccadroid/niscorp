@@ -89,9 +89,9 @@ And the documents:
   asks, written down as **open**. Nothing gets built on an open decision.
 - **`AGENTS.md`** — where the rules are: `node_modules/@niscorp/nisc/AGENTS.md`,
   the rulebook for the version installed. It does not copy them.
-- **`.claude/agents/nisc-reviewer.md`** — an agent that reviews the app against
-  nisc's rules and reports findings by rule number, changing nothing; for after
-  each step of PLAN.md's order of work.
+- **`.claude/agents/nisc-reviewer.md`** — a read-only reviewer for a change,
+  the architecture or a release. Give it the comparison and check results.
+  It follows the installed `REVIEW.md` and reports evidence and coverage.
 
 ## A folder that already exists
 

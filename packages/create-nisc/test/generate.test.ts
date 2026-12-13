@@ -87,12 +87,19 @@ describe('generate — every app the questions can make', () => {
     expect(text).toContain('"@niscorp/nisc":"^0.4.0"');
     expect(read(dir, 'AGENTS.md')).toContain('node_modules/@niscorp/nisc/AGENTS.md');
     expect(read(dir, 'AGENTS.md')).toContain('node_modules/@niscorp/nisc/REVIEW.md');
-    expect(read(dir, '.claude/agents/nisc-reviewer.md')).toContain('node_modules/@niscorp/nisc/REVIEW.md');
+    const reviewer = read(dir, '.claude/agents/nisc-reviewer.md');
+    expect(reviewer).toContain('node_modules/@niscorp/nisc/REVIEW.md');
+    expect(reviewer).toMatch(/^tools: Read, Grep, Glob$/m);
+    expect(reviewer).toContain('cannot run commands');
+    expect(read(dir, 'AGENTS.md')).toContain('release before deploying');
     expect(read(dir, 'index.html')).toContain(`<title>${name}</title>`);
     expect(read(dir, 'README.md')).toContain(`# ${name}`);
     for (const file of made.files) expect(read(dir, file), file).not.toContain('nisc-template-');
     expect(made.files).toEqual(expect.arrayContaining(['AGENTS.md', 'PLAN.md', '.gitignore', 'nisc.config.ts', 'strata.lock.json', 'src/dev/strata.ts', 'src/dev/all-checks.ts', 'src/dev/shape-check.ts']));
-    expect(read(dir, 'PLAN.md')).toContain('on nisc 0.4.0');
+    const plan = read(dir, 'PLAN.md');
+    expect(plan).toContain('on nisc 0.4.0');
+    expect(plan).toContain('what must survive a restart');
+    expect(plan).toContain('refusal and repeat');
     expect(made.files.some((file) => file.startsWith('node_modules') || file.startsWith('dist/') || file.startsWith('out/'))).toBe(false);
   });
 

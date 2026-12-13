@@ -4,7 +4,11 @@
 
 > **Changing nisc itself — a package, not an app built on it?** The `@niscorp` packages are live on npm and may be in use by third parties. No change may break an app that works today, and a breaking change is never yours to decide: it is a last resort that needs the maintainer's explicit approval *before* it is written. Read `STYLE_GUIDE.md`, beside this file, "The packages are live", first, and then `CHANGING_A_PACKAGE.md`, beside this file (`packages/nisc/` in the repository): where a new thing goes, and the builds that fail when it goes somewhere else.
 
-> **Build with this file; review with `REVIEW.md`, beside it.** A review checks the app's shape — reads replayed as entries, words in Prism, the charter gating what a person reaches — which the app's own checks do not see. Run one after each step of the order of work, not only at the end: drift found early is one file, found late it is everything built on it.
+> **Building an app?** Read this file, the app's own `AGENTS.md` and the relevant decisions in `PLAN.md`. For an existing app start with [Changing an existing application](#changing-an-existing-application). For a new one start with the interview.
+>
+> **Reviewing?** Start with [REVIEW.md](REVIEW.md). It covers a change, the architecture or a release. A check proves only the cases it exercises.
+>
+> [RECIPES.md](RECIPES.md) holds the worked example, package choices, generated artifacts, Vex patterns and project tree. Read the applicable section before using that pattern. For writes with consequences, complete reads, external systems and deployment, follow [OPERATIONS.md](OPERATIONS.md) as well.
 
 For agents generating or reviewing a nisc application. This file states the application-level rules, and it presumes no app that came before it. It is not the whole specification:
 
@@ -44,7 +48,7 @@ A canvas keeps its instances in one of two modes:
 
 This document has **rules** and **decision points**. Rules you follow without asking. Decision points are choices nisc deliberately leaves open — **never resolve one silently**. Present the options, the tradeoffs, and a recommendation, then wait for the answer. Decide alone only when you have all the information an informed decision needs — for architecture questions you almost never do.
 
-Collect the answers **before implementation starts**. The build is meant to run as an implement/check loop, and a loop that stops mid-flight to ask questions isn't running — front-loading the decisions is what lets it run to done.
+Collect the answers for the work in scope **before implementation starts**. The build is meant to run as an implement/check loop, and a loop that stops mid-flight to ask questions isn't running — front-loading the decisions is what lets it run to done.
 
 The known decision points:
 
@@ -66,11 +70,23 @@ Any other fork not covered by a rule gets one of two treatments:
 
 When in doubt, ask. Conflicts get the same treatment: when this document, a package README, and the code disagree, one of them has rotted — report the discrepancy, don't guess which one is right.
 
+## Changing an existing application
+
+Start with the behavior the user wants changed and what must keep working. Read the app's check instructions and the installed contracts. Keep settled decisions. Ask only about a new or reopened decision that affects this change. An unanswered choice blocks the work that depends on it.
+
+1. Trace one real path from the person's action, job or incoming request through the policy, rows and effects to what somebody sees. Find the other callers, including old clients, saved documents and jobs still in flight.
+2. State the outcome to preserve, the intended difference and who may cause it. For a defect, reproduce it first. Add a check that distinguishes the old and new outcomes.
+3. Change the owning artifacts and the smallest necessary seams. Coordinate changes to stored data with readers still running during a deploy (rules 17–20).
+4. Run the affected checks and the app's required gates. Review the change against [REVIEW.md](REVIEW.md), including the other end of every changed contract. Record changed decisions, retire obsolete exceptions and say what remains unverified.
+
+An approved departure names the rule, the specific scope, who decided, why, the check protecting the underlying behavior and when to revisit it. An allowance in source alone is no approval. Do not spread an exception to a new case by analogy.
+
 ## Before any code: the interview
 
-Step one of every build is a conversation, not a scaffold. Ask the user one batched round of questions and record every answer in `PLAN.md` before writing anything else:
+Step one for a new app is a conversation, not a scaffold. Ask the user one batched round of questions and record every answer in `PLAN.md` before writing anything else:
 
 - **The decision points D1–D5**, each with options, a recommendation, and the consequences spelled out. Consequences are the point: "a browser database" is not an answer a user can evaluate — "your data lives in one browser profile: no sync, no other devices, gone if site data is cleared" is.
+- **Operations with consequences.** For each, ask who may cause it, what success promises, what must survive a restart and which outside effects may be missed. Derive routine implementation details from those answers.
 - **The dial-in:** which entities and relationships; expected scale; who uses it (a single principal, or roles — a multi-principal app sketches its roles and charter in the interview, not after); AI features (now, later, never — this shapes D3); look and feel; deployment target; what happens to the data long-term.
 
 Rules of the interview:
@@ -81,23 +97,7 @@ Rules of the interview:
 
 ## The toolbox
 
-Pick per need; every piece works standalone. Nova is the only mandatory one for an app with a UI; moss is the default host for one with a server (D1).
-
-| Package | Use it for | Don't use it for |
-|---|---|---|
-| `nova` | The UI: shells, canvases, actions, layouts, fragments. Renderers are adapters (`/adapters/react`, `/vue`, `/dom`, `/tty`, `/ink`); the core is surface-blind. `/reflect` inspects a live tree (checks, screen diffs), `/agent` is the layout-authoring surface, `/devtools` the inspector. | — |
-| `moss` | The app server: `defineApp` manifest + runtime → data layer, per-principal policy and catalogs, server shells, pages, the socket, and the canvas terminal (`/terminal` plus a per-surface entry: `/terminal/react`, `/vue`, `/dom`, `/tty`, `/ink`). Draws a page request's first screen (`renderDocument`, with `/terminal/react/server` and its siblings) and writes pages as files (`exportDocuments`). What is not its core is a feature, created by the app and named in the manifest's `features`: `/integrations` (separate services that add screens) and `/tide` (`createTideFacts`: each committed write, minted into tide as a fact). | Client-degrade apps — they wire their own shell. Routing inside the app: there is none, shell state is the truth. |
-| `tide` | Automations, as data: a reflex turns the clock, a write or a signal into one named effect, through a durable ledger. `createTideDriver` paces it (wake on a fact, sleep until the next due instant). `/postgres` is its store over Postgres (`createTideStore(pool)`; `TIDE_SEQUENCE` is its tables, for `runtime.tables`). Under moss a write reaches it through moss's `/tide` feature, and its ledger is read through vex like any table. | A step language — a flow of several steps is a chain of reflexes, each effect producing the fact the next one fires on. |
-| `charter` | The policy document: roles → glob selections over the app's universes, resolved per principal, verified at boot. | Enforcement — the governed target enforces. |
-| `prism` | Every transform: shaping, formatting, branching. | Anything a schema or layout expresses directly. |
-| `vex` | Query and mutation endpoints: `{ fingerprint, context }` → rows or effects (see "Using Vex"). | Writes outside its closed mutation grammar. |
-| `loom` | Compiling a Zod schema into an editing form — prefer it over hand-laying a form the schema already describes. | Layouts that aren't schema-backed documents. |
-| `signal` | LLM calls. | — |
-| `cortex` | Agents, tools, orchestration. | — |
-| `solid` | Streaming structured LLM output into UI. | — |
-| `haptic` | Reading data from web pages: `discover({ url, instruction })` (`/discovery`, a model run) writes a JSON artifact once, and `prepareArtifact(artifact).run({ url })` reads the page's current values from it later with no model. `/search` finds the pages first when there is only an instruction. An artifact can also be written by hand and checked with `prepared.inspect()` (its `ARTIFACTS.md`). Stored artifacts are upgraded through the `nisc.haptic` grammar (`/migrations`). | Scheduling the runs, storing the data, or deciding what happens with it — those are the caller's. |
-| `cli` | The `nisc` command. `dev`; `build` (bundle, then say how each path is served — a file, or a server, and why); `export` (the site as a folder; only ever the page as nobody sees it); `start` (the built terminal, pages drawn); `check`; `migrate` (the tables' pending migrations, applied only if the app's entries fit the result). One file, `nisc.config.ts`, says how the app boots and how a screen is drawn. | Configuration of anything derivable — which paths exist and what each needs is read off the app. |
-| `strata` | Versions: an app's tables as ledgered sequences; stored and submitted documents stamped and upgraded through grammar sequences; `strata upgrade` for artifacts in source (see "Versions"). | Editing a migration that has run — append one. |
+Choose only what the app needs. Nova supplies a UI, moss hosts a server shell by default. See the [package table](RECIPES.md#the-toolbox). For the browser shell read [the client-degrade path](RECIPES.md#the-client-degrade-path-d1). **A policy in a browser alone cannot protect data from the person operating it.** Explain this in the interview.
 
 ## Rules
 
@@ -167,54 +167,9 @@ Pick per need; every piece works standalone. Nova is the only mandatory one for 
 - `reconcilers` is for **how a canvas is reconciled**: a function a canvas names with `reconcile`, which decides from a `reconcile` step's rows what that canvas keeps, matches, moves and removes — several cards of one action, matched by a key and kept in the list's order (moss DOCS.md, `reconcilers`). A function that pushes and removes cards itself is not one: each of its moves is a step `back` takes on its own, where everything a reconcile does is one.
 - `onSession` and `functions` both run before the shell finishes building, so neither may touch `session.shell` synchronously. The members of that shell that change what it is made of (`registerAction`, `setLayout`, `addCanvas` and their kin) throw there, and a reconciler is handed that same shell. The whole shell is `unverifiedShell(session)` from `@niscorp/moss/unverified`.
 
-**7b.** What is generated while the app runs is saved through `session.artifacts`, not set on the shell. For everything a person saves, of every kind:
+**7b.** Store generated artifacts through `session.artifacts`. Give temporary work to `session.draft`. Publish only through a separately authorized server operation. Verify both the function and action grants, the owner, and what the resulting artifact can call. Follow [Generated artifacts](RECIPES.md#generated-artifacts) for ownership, precedence, drafts and version history.
 
-- No call can name anybody else: moss reads and writes those rows as the caller, and vex keeps them to the caller's own.
-- **Who may save is the charter's**: put the call in a function, and grant the action that calls it to the roles that may.
-- With `runtime.artifactsUnusedMs`, what a person saved and nobody has loaded for that long is deleted, every version of it. What is published never ages.
-
-*A person's own layouts*
-
-- `session.artifacts.save([{ kind: 'layout', body: { ref: 'action/<the action's id>', layout, use: true } }])` keeps a layout for the session's principal. It is theirs alone, it is drawn on their screens at once with their data kept, and every save is a version (`list`, `history`, `restore`, `reset`).
-- Without `use: true` it is kept and not drawn.
-- The layout of the app's own shell is saved the same way under `ref: 'frame'`, and a canvas's under `ref: 'canvas/<the canvas's id>'`. A page keeps the layouts it declares. A shell manifest with no `layout` (or a canvas with no `actionLayout`) has none to take the place of. A frame that leaves a canvas out is saved as it is, so check that yourself where it matters.
-- A canvas their shell does not declare, that a layout in force for a person has a canvas slot for, is taken out of their shell, with what is mounted on it, once no layout has the slot. Declare a canvas that is to stay.
-- A body moss refuses — a ref no action of theirs keeps a layout under, a component no shell has, a binding to data the action lacks, a control the action listens on left out — rejects with a sentence. Hand it back to whoever wrote the layout.
-
-*Published for everybody*
-
-- What is for everybody is published from the app's own server code and never from a session: `server.defaults(publisher).save([...])`, with the same kinds, the same bodies and the same five calls.
-- A published layout is drawn for everybody who has the action, under a person's own layout in use and their roles' layout variant, and over the build's.
-- A published action or fragment is given its id by whoever publishes it (`{ kind: 'action', id: 'promo', body }`). The charter grants it by that id, and one under a shipped id replaces the build's for everybody until it is reset.
-- A published read is answered to everybody under its fingerprint.
-- `publisher` is who published, kept with the save: hand it the session's principal.
-- **Who may publish is the charter's** too: put the call in a function and grant the action that calls it to the owners' role.
-- No `userId` is `*`: that is whose the published rows are.
-
-*Generated actions and fragments*
-
-- An action or a fragment generated while the app runs is saved the same way: `{ kind: 'action', body }` or `{ kind: 'fragment', body }`, the body without an `id`, because moss gives it (`generated.` and a uuid, which `save` answers).
-- It is its owner's alone, and what it defines replays reads and calls the functions its owner's roles grant. Each endpoint is one of:
-  - a `POST` to the app's vex route naming one fingerprint, of a read the app ships and its owner may replay or of a read vex wrote that its owner saved;
-  - an `fn:` endpoint to a function its owner's roles grant (`session.functions()` lists them with their descriptions: hand that list to the model that writes the action).
-- A function its owner's roles do not grant, a write and any other address are refused with a sentence, and so is a generated action that opens an action its owner does not have.
-- Once it is in the shell it is an action like any other: it emits and listens on channels, and a fragment's steps run inside the action it is wrapped around.
-- What an assistant may generate is the app's to decide, in its prompt and in the function that calls `save`.
-- It is in its owner's shells a moment after `save` answers, not before.
-- Never give an action or a fragment the app ships an id beginning with `generated.`.
-
-*Reads vex wrote*
-
-- A read vex wrote for `session.answerIntent` is kept the same way, with no body: `session.artifacts.save([{ kind: 'read', id: '<the fingerprint vex answered>', body: undefined }])`. It is answered to that person alone, it survives a schema change that does not touch what it reads, and their generated actions may replay it.
-- `session.answerIntent` also replays a read by its fingerprint, `{ fingerprint, context }`, and answers it with what vex knows of it (the context it binds, what the call left out, its warnings), where the wire answers the rows alone.
-
-*Drafts*
-
-- What is still being generated, and is to be seen at once, goes into the draft of the one shell it is worked on in. `session.draft.add([...])` takes what `save` takes and answers when that shell has it, so the function opens it on its next line.
-- `session.draft.save()` then keeps all of it in one save, and `discard()` drops it.
-- A draft is saved nowhere and is gone when its shell is.
-
-**8.** Writes are endpoints fired by triggers, never inline mutations (D4).
+**8.** An action writes through an endpoint fired by a trigger (D4). For jobs and incoming events identify the authorized server operation and apply the same outcome and recovery rules.
 
 - Identity and tenancy are stamped server-side from the session, never client-supplied: a form never carries `owner_id`.
 - Who a row belongs to is the charter's: a column that records an owner or a tenant is named by a `set` rule in behaviors (`{ set: 'owner_id', to: 'userId' }`), which writes it over whatever an entry wrote. A column no rule names is the entry's to write, from context too, so only that rule protects it. An entry that writes `{ $scope: 'userId' }`, or any key a rule binds, into a column refuses the boot: write the `set` rule instead.
@@ -222,9 +177,15 @@ Pick per need; every piece works standalone. Nova is the only mandatory one for 
 - What a principal *is* beyond its id — a tenant, an org, a region — is the manifest's `scope(principal)` seam. Moss always injects `{ userId }`, `scope` contributes the rest, and the merged set is what a behavior's `to:` resolves against at execute.
 - The mapping is application knowledge, so the app supplies it; the values are injected server-side and unreferenceable by a request.
 
+**8a. A write proves its outcome.** For a transition, state the allowed prior state and guard it in the write. Distinguish refusal, success with no match and the expected change. Verify what the write returns to the caller, including any filtering of the reply. Only a successful transition may create the obligation for its effects. Define what a repeat returns. Check a repeat and, where executions can overlap, a concurrent pair. A plain assignment with no dependent effect may already be idempotent.
+
+**8b. Work owed by a committed change survives a restart.** Decide whether an effect is required or best effort. For required work, record the obligation atomically with the change or show how durable state lets a worker reconstruct it. Recover missed work and reconcile uncertain outcomes. Verify failure before and after the external service accepts the request. See [Writes and delivery](OPERATIONS.md#writes-and-delivery).
+
 **9.** Formatting and derivation live in Prism transforms, never in components and never in action code.
 
 **9a.** File pickers live in the kit. A file never goes over the socket; the app saves it wherever it wants.
+
+**9b. A read states what it covers.** Distinguish a preview, a browsable list, a complete set and an aggregate. Bound the work and prove the required coverage. An explicit limit can silently exclude a row. Check the boundary on each read that promises completeness. See [Read coverage](OPERATIONS.md#read-coverage).
 
 ### Principals
 
@@ -278,6 +239,8 @@ Pick per need; every piece works standalone. Nova is the only mandatory one for 
 
 **13.** Everything that crosses a boundary is parsed by a Zod schema at that boundary. `.strict()` on external input.
 
+**13a. Failure keeps its meaning.** A refused or failed read cannot establish that a list is empty, a balance is zero or an operation is allowed. Parse the boundary, then either fail visibly or preserve valid rows with an explicit indication of what is missing where partial results are acceptable. Check both a legitimate empty answer and an unavailable one.
+
 **14.** An action's openable inputs live in its definition's optional `input` field.
 
 - `input` is a JSON Schema — authored in Zod with `.describe()` on every field, converted with `z.toJSONSchema` — of the `data` keys an opener may seed when loading the action.
@@ -329,175 +292,13 @@ Declared exception: a file that must match an external module's shape (a shim) m
 - Never edit the lock by hand, and never "fix" an edit toward a green verify by any route but the expected JSON.
 - An app whose source is behind fails its checks: the suite of an app made by `npm create nisc` runs `strata status --check` (in the nisc repository, `pnpm check:sources` runs it over the lab apps).
 
-## A worked trio
-
-One feature — a list you can act on — as the three files it actually is, in `src/app/actions/domains/todos/`. It replays the `todos/open` entry from "Using Vex" below; nothing else about it is special. Read the rules through this, not around it.
-
-**`todos.action.ts`** — the definition. Every `data` key carries a default; endpoints declare their shaping; triggers catch refs. It declares no `input`: nothing in it is for an opener to seed (rule 14).
-
-```ts
-import type { ActionDefinition } from '@niscorp/nova';
-import { todosLayout } from './todos.layout';
-import { todosPrism, setDonePrism } from './todos.prism';
-
-export const todosAction: ActionDefinition = {
-  id: 'todos.list',
-  title: 'Todos',
-  // endpoint-fed slots + UI state — every key present, every key defaulted
-  data: { rows: [], toggleTodoId: '', toggleDone: false, loading: true, error: '' },
-  layout: todosLayout,
-  // a contract, not an implementation (rule 7): the same action runs
-  // unchanged against moss or against a degrade app's own endpoints
-  endpoints: {
-    load: { url: '/api/todos/vex', method: 'POST', request: todosPrism, target: 'rows' },
-    setDone: { url: '/api/todos/vex', method: 'POST', request: setDonePrism },
-  },
-  // mount loads; loading is explicit data, never Suspense
-  lifecycle: { mount: [{ call: 'load', onSuccess: [{ set: 'loading', value: false }] }] },
-  triggers: [
-    {
-      event: 'ui:click',
-      ref: 'toggle',
-      do: [
-        { set: 'toggleTodoId', value: '@event.payload.todo_id' },
-        { set: 'toggleDone', value: '@event.payload.next' },
-        { set: 'error', value: '' },
-        // writers announce…
-        { call: 'setDone', onSuccess: [{ call: 'load' }, { emit: { channel: 'todos-changed' } }], onError: [{ set: 'error', value: '{{@error.message}}' }] },
-      ],
-    },
-    // …viewers react — this action displays todos too, so it listens to its own
-    { message: 'todos-changed', do: [{ call: 'load' }] },
-  ],
-};
-```
-
-**`todos.layout.ts`** — JSON. Domain-blind primitives driven by spec props, configured by name, never sized (rule 2); `ref` is what the trigger catches. Component names resolve against the app's registry in `ui/`. Nova ships a headless base set per adapter (`Stack`, `Box`, `Text`, `Input`, `Button`, `Panel`, `JsonTree`, plus the `CanvasSlot` / `ActionSlot` markers) via `registerNovaReactComponents` — but the reference apps take at most the two slot markers and build the rest themselves, because the kit is where the app's look lives (order of work, step 3). Every name here is one you define.
-
-```ts
-import type { LayoutNode } from '@niscorp/nova';
-
-export const todosLayout: LayoutNode = {
-  component: 'Column',
-  props: { gap: 'loose' },                        // a name from the kit's closed set, not a size
-  children: [
-    {
-      component: 'Rows',                          // generic, not TodoRow
-      props: {
-        rows: '$.rows',
-        loading: '$.loading',
-        rowKey: 'todo_id',
-        empty: 'Nothing open.',
-        columns: [                                // repeated structure is DATA
-          { label: 'Todo', width: 'fill', cell: { kind: 'primary', key: 'title', subKey: 'due_display' } },
-          { label: 'Done', width: 'fit', cell: { kind: 'switch', key: 'done', ref: 'toggle', label: '' } },
-        ],
-      },
-    },
-    { if: '$.error', then: { component: 'Text', children: '{{$.error}}' } },
-  ],
-};
-```
-
-**`todos.prism.ts`** — the endpoint bodies. A Vex replay is `{ fingerprint, context }`; `$ref` pulls from the action's own data (rule 5).
-
-```ts
-import { todosOpen, todoSetDone } from '../../../vex/todo.entries';
-
-export const todosPrism = {
-  fingerprint: todosOpen.fingerprint,
-  context: {},
-};
-
-export const setDonePrism = {
-  fingerprint: todoSetDone.fingerprint,
-  context: { todoId: { $ref: '$.toggleTodoId' }, done: { $ref: '$.toggleDone' } },
-};
-```
-
-Note what is absent: no React, no `fetch`, no date formatting, no `if (role === …)`, no sizes in the layout. No owner is on the wire: whose todos these are is not in any request — the charter's `data` grant and the app's `behaviors` keep `todos` to the caller's own rows (rules 8, 10). `due_display` arrives already formatted — that happened in the entry's mapping, upstream (rule 9).
-
 ## Using Vex
 
-Whether to use Vex is D3 (reads) and D4 (writes). How to use it is not a choice.
-
-**Reads the app depends on are deterministic.** Author each one as a seed entry — Vex's own cache row minus the machine-filled bits. `SeedEntry` and `SeedMutation` are exported for exactly this; don't hand-roll a `Pick<>` over the cache types:
-
-```ts
-import type { SeedEntry } from '@niscorp/vex';
-import { dayText } from '../prisms/dates.prism';         // shared helper: returns a Prism config
-
-export const todosOpen: SeedEntry = {
-  fingerprint: 'todos/open',                            // THE cache key — the name every read replays
-  intent: 'List open todos ordered by due date',        // one factual sentence — mandatory
-  shape: [{ todo_id: '', title: '', done: false, due_date: '', due_display: '' }], // drives the array-vs-single envelope on replay
-  dsl: {                                                // hand-authored; { $context: 'key' } for parameters
-    from: ['todos'],
-    fields: [{ field: 'todos.id', as: 'todo_id' }, 'todos.title', 'todos.done', 'todos.due_date'],
-    filter: { eq: ['todos.done', false] },
-    sort: [{ field: 'todos.due_date', dir: 'asc' }],
-    limit: 200,                                         // how many rows this list is for — state it on every list
-  },
-  mapping: {                                            // Prism over { result, context, scope }: here the rows
-    $map: {
-      over: { $ref: '$.result' },
-      as: 'row',
-      body: {
-        todo_id: { $get: { from: { $var: 'row' }, path: ['todo_id'] } },
-        title: { $get: { from: { $var: 'row' }, path: ['title'] } },
-        done: { $get: { from: { $var: 'row' }, path: ['done'] } },
-        due_date: { $get: { from: { $var: 'row' }, path: ['due_date'] } },
-        due_display: dayText({ $get: { from: { $var: 'row' }, path: ['due_date'] } }),
-      },
-    },
-  },
-};
-```
-
-- **Every list states its `limit`.** A seeded entry reads at most the `limit` it states, and the engine does not lower that number unless the deployment tells it to. A list that states none gets the engine's default of 100 and no more. When exactly that many come back, the reply's `meta.warnings` and the server console say the list may have been cut. That line means the entry is missing a `limit`; write one.
-- **Writes are mutation entries in the same store.** A `SeedMutation`: a statement in the closed mutation grammar in place of a query DSL, the same wire shape (`{ fingerprint, context }`). Mutations are replay-only forever — never generated. `lintMutation` runs at seed and throws on a failing statement, and context signatures are derived for discovery.
-- **A parent and its children are one batch.** An array of statements runs in one transaction, and a later statement reads the row an earlier one wrote. `{ $returned: 'orders.id' }` is the id the database just generated for the `orders` insert earlier in the same batch, so a generated id reaches the rows that point at it without leaving the server, and the write is all or nothing. The statement it names must write exactly one row, or the whole batch is refused. The reply is every statement's rows in order — and exactly one row comes back as that row, not an array of one.
-- **Under moss (the D1 default), hand the entries to `defineApp({ entries })`.** The server derives the data layer: boots the engine, keeps the entries and compiles them, serves locked replay-only endpoints, and compiles each principal's `ScopePolicy` from the charter's `data` section. The app never touches an engine, and never writes an entry into vex's cache table itself: entries that arrive while the app runs are handed over with `server.replaceEntries(source, entries)`.
-- **A client-degrade app boots its own engine** — database adapter + cache backend + `ScopePolicy` — `introspect()` once at startup, memoized behind a single accessor.
-  - Prewarm at boot through the cache backend's own `set()`: key = the entry's `fingerprint`, `prismIr` = `await compile(mapping ?? { $ref: '$.result' })` (`@niscorp/prism`), plus the shape, the schema fingerprint, and `protected: true` — a seeded entry can never be replaced by a stray request.
-  - Seed the identity IR for mapping-less entries explicitly — a NULL IR falls through to the LLM mapper.
-  - Throw on duplicate names while seeding.
-  - vex's `seedCache(cache, entries)` compiles each mapping (the identity where there is none) and writes it `protected: true`, but it neither stamps the schema fingerprint nor refuses two entries of one fingerprint (the later replaces the earlier), so a degrade app writes its rows itself, as mythos's `src/vex/prewarm.ts` does.
-- **The fingerprint is the cache key.** Every entry replays as `{ fingerprint, context }` — no shape, no intent on the wire. Id fields still follow `<entity>_id` (self-describing rows); never a shared `{ value, label }`.
-- **A JSON column whose values carry a stamp is named once, in `defineApp({ upgradedColumns })`**, keyed by table and column: `{ answers: { plan: { stamp: 'grammar', kind: 'acme.answers/plan' } } }`, or `kind: { grammar, column }` when the row says which kind it is. Only the app's own tables: a feature's tables are its own, and naming one refuses the boot. Its grammar goes in `grammars`. Every read of it, replay or reactive, hands the mapping the value upgraded and the stamp current (rule 19). A read returns it only as one of its own fields, and returns its stamp column (and the kind column) beside it; vex refuses any other read of it when the read is compiled, and moss compiles every seeded read at boot, so such an entry refuses the boot. A row that does not upgrade (written by newer code, `TOO_NEW`; a step that fails, `STEP_FAILED`; a kind no grammar declares, `UNKNOWN_KIND`) refuses the whole read, unless the column says `unreadable: 'omit'` (the row is left out) or `'null'` (the value is null); either is said in `meta.warnings`. vex DOCS.md, "Upgraded columns", has every rule. A client-degrade app hands its engine `upgradedColumns` and `upgrader` (strata's `createUpgrader(...)`) itself.
-- **The mapping owns the result shape.** Vex evaluates it over `{ result, context, scope }` and returns the output verbatim — array, object, or scalar. The entry's stored shape picks what `$.result` is:
-  - an **array** shape → `$.result` is the rows (map with `$map`, or `{ $ref: '$.result' }` for identity);
-  - an **object** shape → `$.result` is the single (first) row, `null` when none came back (read fields as `$.result.monthly`, never `[0, …]`).
-
-  Formatting (money, dates) lives here, in shared helpers.
-- **App reads are replay-only.** Moss serves its endpoints locked; a client-degrade app passes `{ locked: true }` itself. An unknown fingerprint (a missed prewarm, a discipline break) is a 500, never a silent LLM call. With no AI features, also wire no hooks: warm-only, enforced twice.
-- **Live queries are the opt-in LLM path.** Wire `createQueryDsl` / `createShapeMapper` (`@niscorp/vex/agent`) as the engine's `generateDsl` / `mapToShape` hooks. A request without a fingerprint generates, caches, and mints one (`meta.cache.fingerprint`) — embed that to replay the proven query. App reads stay locked and never depend on this path; agents and ad-hoc features do.
-- **Freshness is the entry's.** `refresh: 'snapshot'` (the default) answers once; `refresh: 'reactive'` answers again when a write lands on a table the query reads. Declare it on reads that are on screen while others write — a roster, a count, a board. A reactive entry sorts, and reads time from `$scope`, never context: a day (`today`), never `now`, which stays at the moment it was first asked.
-- **Staleness is handled through the slot.** When an entry must change, send its fingerprint with the changed request — the slot regenerates and replaces (protected entries 409 until unprotected). Don't edit cache rows by hand.
-- **Scope is engine-side.** Access policy lives in the engine's `ScopePolicy` — compiled from the charter under moss — invisible to and unforgeable by query authors, human or LLM.
+Read [Using Vex](RECIPES.md#using-vex) and [the worked trio](RECIPES.md#a-worked-trio) before writing entries. D3 and D4 choose the implementation independently. Under Vex, seed deterministic reads and mutations, replay by fingerprint under the caller's policy and keep formatting in Prism. Enforce ownership even for direct replays. With plain endpoints the same ownership, coverage, failure and outcome rules apply at the handler.
 
 ## Working patterns
 
-Stack-independent conventions:
-
-- **Action data = endpoint-fed slots + UI state**, every key with a default. Loading is explicit data (`loading: true`), not Suspense.
-- **Mount loads; `onSuccess` chains dependent loads.** Each independent section of a detail action is its own endpoint into its own slot.
-- **Reactive reads keep screens current; channels are for what is not data.**
-  - A vex read whose entry declares `refresh: 'reactive'` answers again, on every screen that has it open, whenever a write lands on a table it reads — nothing announces the change and nothing listens (vex DESIGN.md, "Reactive reads"). Under moss, that is how a screen follows its data.
-  - Where a read stays a snapshot, or a client-degrade app has no follower: writers announce, viewers react. A successful write emits a channel (`<entity>s-changed`) and every action displaying that entity listens and re-reads.
-  - Channels also carry signals that are not data (the deck moving on). No shared stores.
-  - A message can carry a payload (`{ emit: { channel, payload } }`, or moss's `shells.deliver(principal, channel, payload)` from the server); a listener reads it as `@event.payload`. A payload says what happened, never data a screen should read: data still reaches a screen through its reads.
-- **One form action per entity, create and edit.** Loaded bare it creates; loaded with the record's raw fields seeded it edits. Keep raw values (numbers, ISO dates, ids) alongside `*_display` strings so forms round-trip.
-- **Interaction = `ref` + trigger.** Layout nodes carry `ref`; triggers catch `{ event, ref }` and run steps. Event payloads flow via `@event.payload`; no callbacks in props.
-- **A composed surface is rows, not a layout.** Where several things coexist — a home, a launcher strip, an agent's column — use a `list` canvas seeded by `seeds` from resolved rows, and let each action render itself. Which surfaces land where is the *row's* business (its canvas), not a second authored list. Whether an action can appear that way is read off its own contract: an action that declares a collapse key in its `input` can render small, so a surface that ships one joins the composition the moment its rows land, with no registry to update.
-- **What should still be there is a row, not a screen.**
-  - A server shell is memory. A deploy, a restart or an idle spell replaces it with one built from the manifest and whatever the app reads from rows as it builds — `inputs`, `seeds`, an action's mount hook.
-  - So what a person should find again is a row, and an action that shows nothing keeps a canvas on it: its mount reads the row and `replace`s or `reconcile`s the canvas (lyceum's `stage.deck` keeps the stage on the slide its `deck` row names).
-  - A screen a person opened that no row describes — a sheet, a record pushed over a list — is gone after a rebuild, with whatever was typed into it.
-  - Shell state is the truth of what is on screen now (rule 4); it is not kept.
-- **What a lost connection looks like is the kit's.** When the socket drops, the last screen stays up while the terminal reconnects, and looks exactly like a live one. Every render target is told the connection's status: a browser target says it on its root element (`data-wire-status`: `connecting`, `open`, `closed`, `incompatible`, `static`) and draws nothing, so the kit's stylesheet decides what `closed` looks like. No action, layout or component prop carries it: the connection is the terminal's, not the app's data.
-- **Seeds choose their clock.** A seed pins a fixed reference date or shifts with the wall clock — per what the seed is for: a regression fixture pins, a demo that must look alive today shifts. Either way the app compares against injected context (`$.today`, per request under moss) — never a wall-clock read inside a transform, query, or layout.
-- **The app is a manifest; only degrade shells are factories.** Under moss the app is `defineApp({...})` and the server builds one durable shell per principal — dev checks boot the same manifest with a dev runtime. A client-degrade app builds its shell in the app's own boot (`boot()` in an app `npm create nisc` makes; mythos's `createAppShell`) — see "The client-degrade path".
+Under moss use reactive reads for changing data on screen. Check another open screen after a write. A refreshed value updates its target without rerunning the original success steps. A channel can signal work such as replacing a composition, or refresh a snapshot where there is no follower. Check who receives it across sessions and processes. See [Working patterns](RECIPES.md#working-patterns) for forms, composition, reconnection and durable state.
 
 ## Before working around a limitation
 
@@ -514,7 +315,7 @@ The habit that catches all four: before building around a constraint, spend five
 
 ## Layout of an app
 
-One arrangement. `app/` has **artifacts only**: every file there is pure, schema-valid JSON authored in TS (a check enforces it). Code lives outside `app/` — the environment in `db/`, helpers in `lib/`, the server glue and fns in `server/`, the component kit in `ui/`.
+Keep the manifest's data fields pure, serializable and valid against their schemas. A helper may build data once at module load. Only the resulting data is a portable artifact. A helper used at request time belongs outside `src/app`. The manifest's documented setup and code seams are separate from its artifacts.
 
 Three naming rules make the tree legible, and they're the same rules the artifact library will type its rows by:
 
@@ -524,101 +325,34 @@ Three naming rules make the tree legible, and they're the same rules the artifac
 
 There is deliberately **no library suffix** (`.vex.ts`, `.charter.ts`): the suffix names the kind, not the governor — the governor is the folder. `.action.ts` is not `.nova.ts`.
 
-```
-src/
-  app/                     ARTIFACTS ONLY — pure JSON, each parses its schema
-    app.ts                 the defineApp manifest — one import per field
-    pages.ts               pages: what is drawn at a path and kept by nothing (single doc) —
-                           only if the app has any
-    action-catalog.ts      ring 1: the action index (actions)
-    layout-variants.ts     ring 2: the minted layout-variant index (layouts) — only if
-                           the app mints variants; ring-1 existence covers most difference
-    charter/               charter.ts, assignments.ts
-    actions/               the trios — chrome/, domains/<x>/, surfaces/, shared/ if earned
-                           (a variant layout sits beside its base: topbar.layout.ts + topbar.full.layout.ts)
-    shell/                 the shell manifest's chrome — frame.layout, stack layouts, fragments/
-    prisms/                shared authored transforms (money, dates)
-    vex/                   the vex data surface (governor folder, mirrors charter/)
-      <entity>.entries.ts    read + mutation entries, one file per entity
-      behaviors.ts           row-level scope semantics (single doc)
-      resources.ts           entity subgraphs → /api/<name>/vex (single doc)
-    grammars/              only if the app owns a grammar: its strata sequences
-                           (`<app>.kit` — its components' props), manifest field `grammars`
-  db/                      the environment (D2): schema DDL, seed — NOT artifacts, not in the library
-  lib/                     code helpers (date, etc.) — only what has nowhere better to live
-  server/                  moss glue (boot + listener), server fns, and the manifest's
-                           non-endpoint session code (onSession observers, the run sink).
-                           When pages are drawn on the server: document.ts (how a screen is
-                           drawn — the kit handed to moss, and what the kit would put on
-                           <html>). No production route: `nisc start` serves the built terminal.
-                           No dev glue either: `nisc dev` runs the app server inside vite
-                           (moss's dev plugin, fed from nisc.config.ts) — vite.config.ts
-                           has the framework plugin and nothing else
-  ui/                      the component kit + registry — the only renderer code in the app
-  dev/                     headless checks; strata.ts lists the artifacts for the `strata` script
-  main.tsx                 the terminal entry
-nisc.config.ts             what the app tells the `nisc` command: how it boots, how a screen is
-                           drawn. Every `nisc` command reads it
-strata.lock.json           which grammar version the source is written in (rule 20) — committed,
-                           moved only by the `strata` script's `verify`
-```
+See [the project tree and reference apps](RECIPES.md#layout-of-an-app) for paths, renderer placement, sibling services and examples.
 
-Apps to read, in the nisc repository:
+### When the app has optional features
 
-- lyceum (`apps/lab/lyceum`) for a moss server app.
-- For an app with its own shell: the app `npm create nisc` makes when the shell runs in the browser, and the `@niscorp/cli` README, "An app with its own shell".
-- atrium, lyra and relay (`apps/lab/`) do not follow every rule here: read one for a surface it targets, not as a model.
+Give each feature an owner for its artifacts, tables, writes and checks. Declare allowed dependencies. The core works without optional features. Compose them at setup through narrow contracts for reads, contributions and effects. Each owner supplies its own writes, including its part of a shared transaction. Keep a feature's settings and extensions to another owner's rows in its own tables.
 
-Why the split: the manifest's data fields are meant to become library rows (deploy = a write, not a rebuild), so keeping them pure and schema-valid — with `db/` and `lib/` code firmly outside `app/` — is what makes the tree row-ready. A client-degrade app replaces `server/` with whatever serves its endpoints (per D2) and boots its shell factory from the entry point.
-
-`ui/` is the app's renderer kit, and which renderer is a choice: a React or DOM terminal in a browser, a tty or ink one in a console. The core is surface-blind, so the kit is the only place that isn't — an app targeting two surfaces ships two kits against one registry contract, and nothing above `ui/` changes.
-
-An app may stand a **sibling service** beside the main one — a connector host, a back-office tool — as its own process with its own port, manifest and charter. It is a separate app under the same roof, not a section of this one: it does not share the main app's shell, and what crosses between them crosses over the wire through a gate the main app owns. Treat it as a second application built by these same rules.
-
-## The client-degrade path (D1)
-
-The degrade is for offline, zero-backend and portable apps — a demo that must run from a static host, a tool with no server to deploy. It is a posture, not a lesser mode: the artifacts are identical, and an action cannot tell which one it is running under.
-
-What changes is only who assembles and serves:
-
-- **The shell is a factory, not a manifest.** The app's own boot (`boot()` in an app `npm create nisc` makes; mythos's `createAppShell`) builds it in the browser with everything environmental injected — the fetch seam, the app's `today`, the transform socket (rule 6). Nothing environmental is read from module scope, so a check constructs the real app with real deps and nothing leaks between runs.
-- **`server/` is replaced by whatever serves the endpoints** (D2): in-memory fixtures, PGlite in the browser, a real backend, or a mix. Endpoints keep their URLs and shapes — that is what makes the posture invisible upstream. The client-side `fn` registry is the escape hatch here and only here (rule 7).
-- **The app boots its own Vex engine**, prewarming and locking replay itself — see "Using Vex" for the exact seeding contract. Under moss the server does all of this; here the app does.
-- **`inputs`, `seeds`, `scope`, `onSession` and `runs` have no host.** Whatever they derived, the factory derives at construction. There is no durable per-principal shell and no server-side resolution.
-- **The first screen still arrives as markup.** A degrade app is not a blank page until its script runs.
-  - `nisc export` runs the app's own boot at build, draws the settled screen to markup, and writes one file per path; the browser entry boots the same shell and adopts it (`@niscorp/cli` README, "An app with its own shell").
-  - The `nisc.config.ts` hands over `shell` (the boot — unmemoized, handed a path and nothing else), `draw` and `adopt`. The build fails unless every path is drawn, whole, the same on a second boot, and adopted clean.
-  - That makes the boot's determinism a rule here, not a nicety: no random id or wall-clock read may reach the markup. A read that answers differently in the page than it did at build is drawn again there — the build names every such read ("opened with …").
-
-Say this out loud in the interview, because it is the part a user cannot infer: **in a degrade app the charter is not enforcement.** Ring 1 still decides what exists in the shell, and that is honest UI, but the data is in the browser and the policy is in the browser with it. Nothing here is a security boundary. An app that needs one needs a server (D1) — offer that rather than a scope rule that looks like a lock.
-
-`fable` and `mythos` (`apps/lab/`) are arranged differently from the `app/`-is-artifacts-only tree above (`nova/`, `api/`, `vex/`, and mythos's `boot.ts`) — read them for the boot and engine wiring, not for the layout.
+Check a supported configuration with the feature absent as well as present. Inspect imports, writes, triggers, migrations and grants. A dependency check should reject new violations and flag obsolete allowances. A small app with no optional parts needs no feature registry.
 
 ## Order of work
 
-1. **The interview** (see "Before any code") — every decision answered or delegated by name, recorded in `PLAN.md` with scope, data model, and roles.
+For a new app, follow these steps. If a scaffold already exists, confirm the choices it recorded and interview for what remains open.
+
+1. **The interview** (see "Before any code") — every decision answered, delegated by name or derived, recorded in `PLAN.md` with scope, data model, and roles.
 2. **Scaffold** — manifest + runtime + terminal (moss), or boot + shell factory (degrade); canvases + empty registry; one placeholder action renders. `npm create nisc` makes exactly this — every app it can make is made, installed and checked by CI — and writes `PLAN.md` with D1 and the renderer answered and the rest open; the interview (step 1) is then about what it left open.
 3. **Kit** — primitives against a kitchen-sink action; lock the look before any real feature.
 4. **Data layer** — per D2/D3: schema, seed, entries, behaviors; prove one read end-to-end.
 5. **Actions** — domain by domain: list → detail → form; chrome and routes as they're needed; new action ids granted in the charter as they're minted.
-6. **Writes** — per D4, with change channels; prove one round-trip: create → announce → re-read.
-7. **Checks and polish** — a dev check per feature; empty states, skeletons, transitions last.
+6. **Writes** — per D4. Prove a round trip through the writer, persisted state and another reader. Exercise refusal, repeat and recovery wherever applicable.
+7. **Checks and polish** — a check per feature, including empty, pending and failed states. Verify the interactions people depend on.
 
-Each step ends with its checks green and a review (`REVIEW.md`).
+Each step ends with its relevant checks and a change review. Follow the app's cadence for the complete suite.
 
 ## Verification
 
-Every feature ships a headless check: a standalone script under `dev/` that
+Every feature ships a headless check in `src/dev/`. Boot the real manifest with a development runtime or the actual client shell factory. Dispatch events and assert the resulting data and rendered tree (`@niscorp/nova/reflect`). Report each assertion and exit nonzero on failure. Keep the shell, policy and persistence under test real. Use a controlled stand-in at an external boundary to force outcomes such as a timeout after acceptance.
 
-- boots the real app — for a moss app, the manifest through `createServer` with a dev runtime; for a degrade app, the shell factory;
-- dispatches events against the shell;
-- asserts on runtime data and the render tree (`@niscorp/nova/reflect` reads a live tree);
-- prints one `[pass]`/`[fail]` line per assertion, and exits non-zero on any failure.
+Run each check in a separate process with its own fresh database. Include representative existing histories where they matter. Register checks in the suite (`src/dev/all-checks.ts` under `nisc check` in a generated app). Compare the files with what actually runs. List separate or live checks and why they are separate.
 
-No browser, no mocks.
+Run the app's shape check. A generated app uses `runShapeCheck` from `@niscorp/cli/shape` for rule 16, formatting, role and kit access, code in the artifact tree and the reasons for function endpoints. Inspect the inputs and allowances. Include fragments that declare endpoints and the actual entries when applicable. Check artifact purity and schema validity separately.
 
-`src/dev/all-checks.ts` runs the suite; the app's `check` script is `nisc check`, which runs it. It spawns **each check as its own process over its own fresh database** — checks ship the app different histories, and a shared database would make the order of the suite part of its meaning.
-
-The suite runs a **shape check** too, `src/dev/shape-check.ts`, which hands the app's actions and entries to `runShapeCheck` (`@niscorp/cli/shape`). It reads what behaviour checks cannot see: rule 16 by the compiler, formatting outside Prism, roles read in server code, the kit reading files, the address or elements past its own, code in `src/app` called while the app runs, and every server function an action calls, named with what it does that a vex read or write cannot. What the app allows, it names in that file, file by file, with why.
-
-**Reviewing** is `REVIEW.md`, beside this file: how to run a review, the checklist, what to look for, and how to report — by rule number. Run one after each step of the order of work. A change that makes the app less declarative, less validated, or less observable is wrong even if it works.
+Add the [verification layers](OPERATIONS.md#verification-layers) the change needs. A shell alone cannot demonstrate browser adoption or database locking across processes. Before a release, review the candidate and the recovery path using [REVIEW.md](REVIEW.md).

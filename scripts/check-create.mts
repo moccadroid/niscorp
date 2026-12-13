@@ -1,23 +1,15 @@
-import { exec, execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import { atOnce } from './at-once.mts';
+import { atOnce, node, pnpm } from './processes.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const packagesDir = join(root, 'packages');
 const createNisc = join(packagesDir, 'create-nisc', 'bin', 'create-nisc.js');
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const [inShell, execute] = [promisify(exec), promisify(execFile)];
-
-// pnpm is pnpm.cmd on Windows, which execFile cannot spawn: there it goes
-// through the shell as one string. Everywhere else, no shell.
-const pnpm = async (args: readonly string[], cwd: string): Promise<string> =>
-  (process.platform === 'win32' ? await inShell(['pnpm', ...args.map((arg) => `"${arg}"`)].join(' '), { cwd }) : await execute('pnpm', args, { cwd })).stdout;
 
 type Result = { label: string; ok: boolean; detail?: string };
 const said = (error: unknown): string => {
@@ -121,7 +113,7 @@ const startsInProduction = async (dir: string): Promise<void> => {
 const checkKind = async (kind: (typeof KINDS)[number], scratch: string, tarballs: Readonly<Record<string, string>>, step: Step): Promise<void> => {
   const dir = join(scratch, kind.name);
   const made = await step(`${kind.name}: created`, async () => {
-    await execute(process.execPath, [createNisc, kind.name, ...kind.flags], { cwd: scratch });
+    await node([createNisc, kind.name, ...kind.flags], scratch);
   });
   if (!made) return;
 
@@ -142,7 +134,9 @@ const checkKind = async (kind: (typeof KINDS)[number], scratch: string, tarballs
     const named = agents.match(/node_modules\/@niscorp\/nisc\/AGENTS\.md/)?.[0];
     if (named === undefined) throw new Error('AGENTS.md does not say where the rules are');
     if (!existsSync(join(dir, named))) throw new Error(`${named} does not exist after install`);
-    if (!existsSync(join(dir, 'node_modules/@niscorp/nisc/STYLE_GUIDE.md'))) throw new Error('STYLE_GUIDE.md is not beside it');
+    for (const guide of ['STYLE_GUIDE.md', 'RECIPES.md', 'OPERATIONS.md']) {
+      if (!existsSync(join(dir, 'node_modules/@niscorp/nisc', guide))) throw new Error(`${guide} is not beside the rulebook`);
+    }
   });
   await step(`${kind.name}: its reviewer agent reads a REVIEW.md that is installed`, () => {
     const reviewer = readFileSync(join(dir, '.claude', 'agents', 'nisc-reviewer.md'), 'utf8');

@@ -36,7 +36,7 @@ ${all(facts.parts, 'where').join('\n')}
 \`\`\`
 
 - **How it runs:** ${all(facts.parts, 'runs').join(', ')} — all of them the \`nisc\` command — and \`npm run strata status\` for the grammars.
-- **How it is reviewed:** by the \`nisc-reviewer\` agent (\`.claude/agents/nisc-reviewer.md\`), which follows \`node_modules/@niscorp/nisc/REVIEW.md\` — after each step of PLAN.md's order of work, not only at the end. \`npm run check\` passing says the app does what it should; a review says it is still built the nisc way.
+- **How it is reviewed.** Follow \`node_modules/@niscorp/nisc/REVIEW.md\`. Review the change after each step of PLAN.md, the architecture when boundaries move, and the release before deploying. Give the read-only \`nisc-reviewer\` (\`.claude/agents/nisc-reviewer.md\`) the comparison, relevant check output and any release evidence. Record what the checks covered and what remains unverified.
 ${sections(facts.agents)}`;
 };
 
