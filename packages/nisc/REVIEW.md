@@ -1,84 +1,118 @@
 # Reviewing a nisc application
 
-For an agent asked to review an app built on nisc. It is made to be run on its own: read this, the app's `PLAN.md` and its own `AGENTS.md`, and the app. Open the rulebook (`AGENTS.md`, beside this file) and a package's docs only where a finding needs a rule's exact words. Rule numbers here are the rulebook's.
+Establish what the app promises, who may do it, and what actually happens when the operation succeeds, fails or repeats. Review the architecture that protects those outcomes. Report the scope you verified and the boundaries you did not reach.
 
-A review answers one question: **does the app do what it does as data, or did code grow where data belongs?** An app can pass every one of its own checks and still fail that: its checks test what it does, not how it does it. Every finding under "What to look for" was found in an app whose checks were all green.
+Read this guide, the app's `AGENTS.md`, the applicable decisions and open questions in `PLAN.md`, and the changed contracts. Rule numbers refer to the installed [AGENTS.md](AGENTS.md). Use [RECIPES.md](RECIPES.md) for patterns and [OPERATIONS.md](OPERATIONS.md) for failure cases and release evidence. Inspect the installed package's own docs for exact runtime behavior. Record discrepancies between the app, its decisions and the installed contract.
 
-**Review early and often.** Run a review after each step of the order of work (the rulebook's "Order of work"), not only at the end: a drift found after the data layer is one read moved; found after the actions, it is every screen built on it. An app made by `npm create nisc` ships the reviewer as a Claude Code agent, `.claude/agents/nisc-reviewer.md`.
+## Choose a review
 
-## How to run it
+| Mode | When | What to cover |
+|---|---|---|
+| Change | After each step of the build or an existing-app change | The diff against the named base, affected promises, callers, grants, readers, jobs, stored data and regressions. |
+| Architecture | On request, periodically or after a structural change | The assembled application, ownership, rule compliance, drift from the last review and representative workflows crossing boundaries. |
+| Release | Before deploying a candidate | Changes since the deployed revision, critical journeys, failure and recovery, compatibility, scale and operational evidence. Include applicable architecture checks. |
 
-1. **The gates.** The app's typecheck and its check suite (`npm run typecheck`, `npm run check`), which runs its shape check (`src/dev/shape-check.ts`) beside its own checks. An app without one is a finding: copy it from a new app (`npm create nisc`). Read what its `functions` and `allow` say, too: an allowance with a weak reason is a finding the gate cannot see. A red gate is the first finding; a boot refusal is a finding, not an environment problem. Then take the counts in "Measure first": they say where to read.
-2. **Read in this order:** the charter, the entries, three actions of different kinds (a list, a form, a screen only some roles are granted), the server's functions, the kit. The order follows where a fault costs most.
-3. **Go through the checklist,** then **what to look for**.
-4. **Verify before you report.** A finding is a hypothesis until the code shows it: open the file and quote the line.
-5. **Never adjust a check to make a finding go away.** A check that has to change is rewritten to protect what it protected (the rulebook's failure mode 4).
+Use the requested scope. For an unspecified review of a diff, use change mode. For an unspecified whole-app review, combine architecture and the applicable release risks, and state what release evidence was available. A narrow review can identify a wider risk without claiming whole-app coverage.
+
+## Establish evidence
+
+1. Record the revision, local changes in scope, baseline, installed versions, D1–D5 decisions and supported configurations. When there is no trustworthy baseline, describe current behavior without claiming a regression.
+2. Follow the app's check instructions. For a change use the affected checks plus its standing gates. For a release obtain the full required suite on the candidate. A generated app uses `npm run typecheck` and `npm run check`. Check shape, manifest boot and `strata status --check` where applicable. Keep costly, live and destructive operations separate.
+3. If you have read-only tools, inspect the supplied outputs and read the code. Give each relevant check a status of passed, failed, blocked or not run. Identify stale or mismatched results. Missing evidence limits the verdict. Continue the review.
+4. Distinguish broken behavior from an intentional startup refusal and an environment that lacks a dependency. Trace a failed gate to the contract it protects. A required release gate without a passing result leaves release readiness unverified.
+5. Compare the suite registration with actual check files and the runner's output. Inspect skipped, isolated and flaky cases. Ask which assertion would fail if the result were wrong. Never rewrite a check to dismiss a finding (rulebook, “Before working around a limitation”).
 
 ## Measure first
 
-These numbers are not rules. They say where a design has drifted. In the lab apps vex replays outnumber function calls: lyceum 55 to 37, lyra 149 to 24, atrium 103 to 11. The shape check prints the first two.
+Use the app's actual assembled definitions or a supplied inventory. Count the same configuration, units and sources on each side of a comparison. Start with the inputs to `src/dev/shape-check.ts`. The CLI's `runShapeCheck` only sees the actions and entries supplied to it. Include fragment endpoints, variants and optional features where they exist. A custom check may count differently.
 
-| Count | How | Drift when |
-|---|---|---|
-| `fn:` endpoints against vex replays | `grep -rhoE "\bfn: *'" src/app` and `grep -rhoE "url: *'/api/[a-z/]*vex'" src/app` | functions outnumber replays |
-| entries with a `mapping` | `grep -rn "mapping:" src/app/vex` | none, while the server formats |
-| formatting outside Prism | `grep -rn "Intl\.\|toLocale" src/server src/app src/ui` | any |
-| `executeAs` inside `functions(session)` | read each: is the role it names wider than the person's? | a person's read served by a machine role |
-| a write through `executeAs` whose answer nobody looks at | `grep -rn "executeAs" src/server`, follow it where it is handed on under another name, and read what each write does with the answer | any: it answers `undefined` when refused, and `[]` when an update matched no row |
-| a status change whose `where` does not name the old status | `grep -rn "op: *'update'" src/app/vex`, and read the `where` of each that sets a status | any: two presses both count as the change |
-| a job that reads a list with a fallback to an empty list | `grep -rn "catch(\[\])\|?? \[\]" src/server` (zod's `.catch([])`, or `?? []` on what `executeAs` answered), and read each | any: one bad row, or one refused read, turns the whole job into nothing, and it reports success |
-| roles read in code | `grep -rn "session.roles\|principal.roles" src/server` | any outside where a principal is resolved |
-| the address and the DOM in the kit | `grep -rn "location\.\|history\.\|querySelector" src/ui` | any outside a declared routing adapter |
-| files read into data | `grep -rn "FileReader\|readAsDataURL" src/ui` | any |
+| Inventory | What to inspect |
+|---|---|
+| Actions, fragments and endpoints | Count declared endpoint slots separately from distinct function IDs and fingerprints. Trace new functions and missing or weak reasons. |
+| Seeded reads and mutations | Map each fingerprint to consumers, reach, touched tables, mapping, refresh, ordering and limit. Identify complete reads, changed filters and writes with dependent effects. |
+| Grants | Compare supported role combinations against the actual universe. Inspect newly reachable actions, writes, views, functions and layouts. |
+| Routes, jobs and providers | Enumerate entry points, identities, effects, retries and recovery. Trace wrappers and aliases of privileged calls. |
+| Checks and allowances | Identify affected checks, missing registrations, new exceptions and allowances that no longer match anything. |
 
-## The checklist
+Here is a read-only count for an app using the generated catalog and shell paths. Run it at the app root only where executing the local artifact modules is appropriate. A read-only reviewer can use its supplied output. Adapt imports to the app's assembly. This counts declared slots in these two collections. It does not measure live traffic or resolve per-role availability.
 
-1. Typecheck passes; every dev check passes; the manifest boots — moss refuses an incoherent charter.
-2. No renderer code (JSX, a tty kit) outside `ui/` and the entry point. `server/document.ts` hands the kit's registry to moss to draw a page with; it imports the kit and contains no renderer code of its own. No `fetch` outside the endpoint layer, except to send a file (rule 9a). No formatting (`Intl`, `toLocaleString`, date libs) outside Prism transforms.
-3. Every action an opener loads with input declares it in the definition's `input`, and the declared fields are a subset of the action's `data` keys (rule 14).
-4. Every displayer of an entity stays current after a write: its read is `refresh: 'reactive'`, or the write's success path emits a change channel the displayer listens to.
-5. No component name contains a domain noun; no component imports shell, action, or data code (rule 2).
-6. No layout or component branches on roles or capability data (rule 11) — per-principal difference is existence or a served variant.
-   - **a.** Every artifact the manifest carries is pure JSON and parses its schema — a function, a `Date`, an `undefined`, or a class instance in an artifact is a code file masquerading as data. The manifest's declared code fields (`scope`, `identity`, `phrases`, `functions`, `onSession`, `runs`, `reconcilers`, a reaction's `run`, `features`, and the shell's `inputs` and `seeds` hooks) are the only exceptions; they live outside the artifact tree and are validated by running, not by this check. Moss reads the manifest by a schema when it is handed to `createServer` and refuses to boot on one that does not parse, a code field that is not a function included; this check finds it before a boot does.
-   - **b.** Session code sits in the seam that describes it (rule 7a): no handler registered on `functions` that nothing calls. Tenancy resolves through `scope` and engine-side behaviors, never from a request field.
-   - **c.** No role with a data wildcard reaches the engine's tables, and the charter check resolves against the universe boot does (rule 10a).
-   - **d.** Where pages are drawn on the server: a check opens the drawn page with the real wire and target and the terminal adopts it with nothing said (rule 2a), at every window width the kit distinguishes; a page drawn for somebody goes out `private, no-store`; and every sign-in the app answers over HTTP sets the session cookie on its response and hands the page nothing (rule 12).
-7. Style guide bans (rule 16): `any`, `enum`, classes, default exports, `function` declarations, type assertions and non-null `!` — read by the compiler, not by grep, which cannot tell negation from assertion. Declared shim exceptions are honored.
-8. Decision points: each of D1–D5 is recorded in the app's `PLAN.md` with its tier — answered, delegated by name, or derived — never assumed silently.
-9. Versions (rules 17–20): the check suite's `strata status --check` passes (the source is written at the installed grammars, `strata.lock.json`); no DDL outside a sequence; no edited migration, snapshot, early-stamp corpus file or hand-moved lock.
+```sh
+node --import tsx --input-type=module -e "
+import { actions } from './src/app/action-catalog.ts'
+import { shell } from './src/app/shell/shell.ts'
+const cards = Object.values(actions)
+const fragments = Object.values(shell.fragments ?? {})
+const slots = [...cards, ...fragments].flatMap(a => Object.values(a.endpoints ?? {}))
+const functions = slots.filter(e => typeof e?.fn === 'string')
+const vex = slots.filter(e => typeof e?.url === 'string' && e.url.endsWith('/vex'))
+console.log({ actions: cards.length, fragments: fragments.length, endpoints: slots.length,
+  functionSlots: functions.length, distinctFunctions: new Set(functions.map(e => e.fn)).size,
+  vexSlots: vex.length, otherSlots: slots.filter(e => !functions.includes(e) && !vex.includes(e)).length })
+"
+```
 
-## What to look for
+For custom routes inspect the actual resource mounts. If only source searches are available, report them as matches. Shared builders can emit hundreds of endpoints from one literal. A ratio can suggest where to read, never prove a defect.
 
-**The data path (the thesis; rules 5, 7, 9, 10).** A read is a vex entry replayed by the action that shows it, under the person's own policy. A function is the escape hatch: mail, signing, files, push, a model, parsing an upload, what lives in the person's shell rather than in rows, a write that may touch only some columns, a refusal no row rule or mutation `where` can say. For each function an action calls, ask what it does that an entry cannot. A function that replays entries and reshapes their rows is a read in disguise, and it costs three things at once:
+## Follow the work
 
-- **policy:** it runs as whatever role it names, so the charter's grants and reach for the person gate nothing. Find each machine role a person's function uses, and what it reaches that the person should not (*a teacher reading every class's attendance through a function that runs as the doorkeeper*);
-- **freshness:** a `refresh: 'reactive'` entry behind a function answers once; nothing follows it;
-- **formatting:** its words are built in TypeScript, where Prism cannot check them.
+Select paths by consequence and change. Include each affected authority boundary and irreversible effect. Cover a common journey, a refusal and a recovery for critical paths. A sample of unrelated actions is insufficient. Name the paths selected, the reason and any remaining gaps.
 
-**Formatting (rule 9).** Dates, times, counts, money and sentences built from data are Prism, in an entry's `mapping` or an endpoint's `response`. The app's "today" is in the reads' scope (the `scope` seam), never a wall-clock read.
+Follow the initiating person, job or request through the action and endpoint, actual grants, entry or handler, affected rows, outside effects, other readers and final user-visible outcome. Check the same path from every materially different entry point. For instance, cancellation from a member form, a staff desk and an incoming event may share only their final write.
 
-**Per-principal UI (rule 11).** A flag a function computes from the person's roles (`canChange`, `isStaff`) that a layout branches on is a conditional. It is existence (an action only some are granted) or a served variant.
+For each path write down the expected outcome first. Look for an input or sequence that would make the implementation disagree. Use the smallest safe reproduction where execution is available. If a candidate issue cannot be established, report what evidence would settle it under open questions.
 
-**`src/app` is data (checklist 6a).** Every export there is a value that serializes. A function exported from `src/app` that runs while the app runs — a layout builder called per request, a helper the server imports — is code in the artifact tree, even if everything the manifest carries passes the purity check. A builder run once as its module loads is allowed but is not row-ready: note it, as minor.
+## Correctness checklist
 
-**The kit (rules 1, 2, 2a, 4, 9a).** Components are domain-blind and configured: no domain word in a component's name or in the names of its tones and sizes; no app logic deciding what happens next; no reading another component's elements; no module-level state carrying coordination between components; no file sent over the socket; no address read to choose what an action shows.
+Use the [worked failure cases](OPERATIONS.md#writes-and-delivery). Apply each question where the mechanism exists.
 
-**Writes (rule 8, D4).** Identity is the session's. An id from the request names a subject only where the caller's role may act on others; check that the function checks it, or that the entry's reach does.
+- **Authority (8, 10, 10a, 11).** Can a different person, tenant, combined role or revoked session obtain the row or cause the effect? Test direct entry reach as well as action visibility. Trace each machine role back to the initiating authority. Inspect the actual write reply for fields outside the caller's read access, including `answerReadableRows` behavior. Inspect views for broader columns or fewer row rules than the underlying tables. Validate the session's owner and scope stamping.
+- **Reads (9b, 13a).** Is the result a preview, a browsable page, a complete set or an aggregate? Trace filters applied after limits, ties in ordering, omitted rows, missing context and partial reads. For a complete read check the row beyond the limit. A count from a truncated list can look entirely plausible.
+- **Failures (13, 13a).** Inspect `.catch([])`, `?? []`, default values and caught exceptions in workers, handlers and model inputs. Verify which inputs can actually reach the fallback. An optional empty field can be legitimate. A failed read that marks a job complete or tells someone “none” requires investigation.
+- **Writes (8a).** Follow `executeAs` and `executeAsOrThrow` through local wrappers. Does the caller distinguish refusal, no match and the expected changed row? Inspect updates to status or ownership for a prior-state guard or equivalent constraint. Try a stale edit and two competing executions. Check dependent statements inside batches too.
+- **Delivery (8b).** Locate durable evidence of work owed and the key used on retries. Check duplicate and out-of-order events, a stop after commit, a lost reply after acceptance, a missed signal and a repair after restart. Inspect whether a worker can repeatedly skip the same work.
+- **Time and quantities.** Test the instant on both sides of a cutoff, the exact boundary, a delayed event and the configured business day. Check units, currency, rounding, date ranges and totals against an independent example. Verify the persisted result and the words shown.
+- **Freshness (4–7).** Trace all displayers after every writer. Check reactive reads or a deliberate snapshot refresh path on another open screen. A target that refreshes need not rerun a placement step. Test reconnect, role change and restart. Identify what the app promises to restore.
+- **External boundaries (9a, 12, 13).** List every mounted route with method, purpose, authority and side effects. Include link redemption, pairing, public documents, uploads, downloads, calendars, incoming webhooks and health checks. Inspect external sender verification, replay handling and file ownership. Flag state changes from ordinary GET requests, unexpected reliance on a session cookie and business data bypassing the governed wire. Check any protocol exception against its decision and safeguards.
 
-**HTTP routes (rules 9a, 12).** List every route the app mounts. Legitimate: sign-in redemption, pairing, sending and serving files. A GET that writes, a route that answers to the session cookie for anything but a file, or data that should go over the socket is a finding.
+## Architecture checklist
 
-**Boundaries (rule 13).** What enters from outside is parsed, `.strict()` where it is external input. A `looseObject` on a function's input is acceptable when the function is handed a whole card's data; on a form or a route it is not.
+Review the applicable rules even when behavior checks pass. For a change concentrate on touched boundaries. For a whole architecture review cover every applicable group.
 
-**Versions and startup (rules 17, 20).** DDL only in a strata sequence, appended; rows an app needs to start are a migration step, not a boot-time write; timers doing scheduled work belong in tide.
+1. **Decisions.** Verify D1–D5 and changed choices have their tier (answered, delegated by name or derived). Check a live claim in each relevant document against the code. Distinguish approved departures, temporary workarounds, unexplained drift and obsolete exceptions. Check scope, protective test and reason to revisit each departure.
+2. **Data path (5–9).** Under Vex, prefer a seeded entry replayed under the caller’s policy. For each function, identify what the entry cannot do. Check policy, freshness and where the words come from when a function reshapes reads. Under plain D3 or D4 verify the equivalent contracts in the handler. For D1 client execution, make no claim of server enforcement from a browser charter.
+3. **Actions and kit (1–4a, 9, 9a, 11, 14).** Validate openers against the action's declared input and data keys. Only the kit and entry render. Check domain names in components and tones, role branches, styling from layouts, cross-component DOM access, shared coordination state and routing outside the adapter. Check for data fetches outside endpoints and files sent over the socket. Formatting and sentences made from data belong in Prism. Derive dates from the app's scoped clock.
+4. **Manifest (7a, 7b, 10–11b).** Verify JSON purity and schema parsing on assembled artifacts. Distinguish module-load builders from runtime helpers. Inspect the installed manifest's allowed code seams, unused endpoint handlers, per-shell observers, generated artifacts and publication rights. Resolve wildcard grants against the introspected database including engine tables. Check grants for `public`, individual roles and combinations the app actually issues.
+5. **Session and rendering (2a, 11b, 12).** Confirm clean adoption with the real terminal at relevant widths, private signed-in responses (`private, no-store`) and anonymous-only static exports. Verify sign-in, revocation and reconnect. An HTTP sign-in sets the session cookie on the response and keeps the token out of script-visible state.
+6. **Boundaries and style (13–16).** Parse external input strictly. For a whole card passed to a function inspect the fields it accepts and actually uses. Check model schemas, prompt constraints and validation. Read the compiler-based style gate and its documented shim exceptions. Inspect the reasons behind shape allowances and any new function debt.
+7. **Versions and ownership (17–20).** Check append-only migrations, grammar history, snapshots, prior corpus files, stored upgrades and the verified source lock. Inspect DDL outside sequences, boot-time seeds and scheduled work outside Tide. For optional features check absent configurations, dependency edges and table ownership, including triggers and shared writes.
 
-**The app's own documents.** `AGENTS.md` and `PLAN.md` say how the app works. Read one of their claims against the code for every part you review. A document that describes a design the code has left is a finding — the next agent builds on it — and so is code kept alive only by the checks.
+## Release evidence
+
+Read [Releasing a change](OPERATIONS.md#releasing-a-change). Apply relevant rows to change reviews too.
+
+| Risk | Evidence to seek |
+|---|---|
+| Existing installations | Candidate tested against the deployed schema and representative old rows, mixed-version handling, recovery point and demonstrated restore or forward repair. |
+| Operations | Required production configuration, readiness checks, observable failures, oldest outstanding work and a known recovery procedure. |
+| Capacity | Representative data volume, query count and duration, reactive fan-out, payload size and resource use under the expected number of users. Compare with a baseline or explicit budget. |
+| Interaction | Critical journeys at relevant widths with the actual renderer, keyboard and focus, accessible names and state, slow responses, accidental repeat presses and reconnect. |
+| Assistant | Grounding and omission tests, caller-scoped context and actions, no unauthorized effects, confirmation where required, bounded attempts and cost, sensitive data retention and failure messages. Separate scripted contract tests from live quality evidence. |
 
 ## Report
 
-```
-Verdict: one paragraph — how far the app is from what nisc intends, and the one change that moves it most.
-Strong: …   Medium: …   Minor: …   Done right: …
-Each: [rule] file:line — evidence — cost.
-```
+Lead with the most consequential verified outcome. State the mode, revision and comparison, checks and limitations. Give the verdict only for the examined scope. If release evidence is insufficient, name what is missing. A narrower review cannot certify a release.
 
-Rank by cost: **strong** is the thesis or a security boundary (who sees what they should not), **medium** a rule broken locally (what goes stale, what cannot be checked), **minor** style. Say briefly what is done right. A change that makes the app less declarative, less validated, or less observable is wrong even if it works.
+Rank by consequence. Record the category separately, such as correctness, authorization, architecture, interaction or operations.
+
+| Severity | Consequence |
+|---|---|
+| Critical | Unauthorized disclosure or control, irreversible data loss or materially incorrect transactions. |
+| High | Wrong outcomes, lost obligations or a major workflow unavailable without intervention. |
+| Medium | Recoverable defects, architectural drift with a demonstrated cost or significant maintenance risk. |
+| Low | Local clarity, style or minor improvements. |
+
+Use **reproduced** for an observed result under stated conditions and **traced** for a consequence established from the code. Keep unresolved hypotheses in **open questions**. A confirmed mechanism and the probability of its production trigger can have different evidence.
+
+For each finding give severity, category, confidence, the applicable rule or product decision, file and line, triggering conditions, expected and actual outcome, evidence, impact, smallest correction and a regression check. Quote only the relevant fragment. Omit private payloads. Distinguish existing issues from changes introduced by this revision.
+
+Close with what holds, what remains unexamined and the most valuable next action. When there are no verified findings, say so plainly and still give the coverage and limits.

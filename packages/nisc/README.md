@@ -25,7 +25,9 @@ refuses a plan that is missing either the approval or this.
 
 It also carries the rules a nisc application is built by, for the versions it
 pins: [`AGENTS.md`](AGENTS.md) (the decision points, the rules, the order of
-work), [`REVIEW.md`](REVIEW.md) (what a review checks) and
+work), [`RECIPES.md`](RECIPES.md) (examples and project layout),
+[`OPERATIONS.md`](OPERATIONS.md) (coverage, recovery and verification),
+[`REVIEW.md`](REVIEW.md) (change, architecture and release reviews) and
 [`STYLE_GUIDE.md`](STYLE_GUIDE.md), with
 [`CHANGING_A_PACKAGE.md`](CHANGING_A_PACKAGE.md) for whoever changes a package. They are
 written for the coding agent building the app as much as for a person. An app

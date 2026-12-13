@@ -168,7 +168,9 @@ try {
       const named = agents.match(/node_modules\/@niscorp\/nisc\/AGENTS\.md/)?.[0];
       if (named === undefined) throw new Error('AGENTS.md does not say where the rules are');
       if (!existsSync(join(dir, named))) throw new Error(`${named} does not exist after install`);
-      if (!existsSync(join(dir, 'node_modules/@niscorp/nisc/STYLE_GUIDE.md'))) throw new Error('STYLE_GUIDE.md is not beside it');
+      for (const guide of ['STYLE_GUIDE.md', 'RECIPES.md', 'OPERATIONS.md']) {
+        if (!existsSync(join(dir, 'node_modules/@niscorp/nisc', guide))) throw new Error(`${guide} is not beside the rulebook`);
+      }
     });
     step(`${kind.name}: its reviewer agent reads a REVIEW.md that is installed`, () => {
       const reviewer = readFileSync(join(dir, '.claude', 'agents', 'nisc-reviewer.md'), 'utf8');

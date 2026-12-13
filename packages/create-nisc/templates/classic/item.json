@@ -13,6 +13,7 @@
     "open": [
       "The entities, and how they relate.",
       "Expected scale.",
+      "For a change with consequences, who may make it, what success promises and what must survive a restart.",
       "Who uses it: one person, or roles. More than one principal sketches its roles and charter now, not later.",
       "AI features: now, later, never. (Later still shapes D3.)",
       "Look and feel.",
@@ -25,7 +26,7 @@
       "**Kit** — the primitives, against a kitchen-sink action; lock the look before any feature.",
       "**Data layer** — per D2/D3: schema, seed, entries; one read end to end.",
       "**Actions** — domain by domain: list → detail → form.",
-      "**Writes** — per D4; one round trip: create → announce → re-read.",
+      "**Writes** — per D4. Verify the saved result and how another reader sees it. Exercise refusal and repeat.",
       "**Checks and polish** — a check per feature in `src/dev/`; empty states and transitions last."
     ]
   }

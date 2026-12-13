@@ -55,6 +55,7 @@
     "open": [
       "The entities, and how they relate — and what a person will ask about them.",
       "Expected scale.",
+      "For a change with consequences, who may make it, what success promises and what must survive a restart.",
       "Who uses it: one person, or roles. More than one principal sketches its roles and charter now, not later.",
       "Memory: what the app keeps of a person between messages (D8).",
       "Look and feel.",
@@ -69,7 +70,7 @@
       "**Actions** — your own, small: one purpose each, a description that says what it shows, an `input` schema for what the model fills in; the ones the model may show in `placeable`, each granted in the charter.",
       "**The assistant** — its paragraph in `src/server/compose/knowledge.ts`: who it is, and what it answers about.",
       "**Screens** — the ones a person will want in the dock, each its cards; the first the one the app opens on.",
-      "**Writes** — per D4; a form the model opens, filled in, saved by the person.",
+      "**Writes** — per D4. The model opens a filled form. Only the person saves it. Verify the saved result and exercise refusal and repeat.",
       "**Checks** — a check for each feature in `src/dev/`, beside `compose-check.ts`, which runs the loop offline; and `live-ask` cases for what people will ask, run against the real model before a change to an action's description or to the instructions is kept."
     ]
   }
