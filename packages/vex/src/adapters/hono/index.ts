@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context, Env } from 'hono';
-import type { QueryEngine } from '../../types.js';
+import type { CallerNow, QueryEngine } from '../../types.js';
 import type { ScopePolicy, ScopeValues } from '../../scope/scope.types.js';
 import type { MutationClient } from '../../mutations/engine.js';
 import { handleDiscovery, handleQuery, handleFingerprintPatch, handleFingerprintDelete, warnOfOpenManagement } from '../../handler.js';
@@ -99,11 +99,16 @@ export const vex = <E extends Env = Env>(config: VexHonoConfig<E>): Hono<E> => {
 
   app.get('/', async (c) => c.json(await handleDiscovery(await requestConfig(c))));
 
+  const scopeOf = async (c: Context<E>): Promise<ScopeValues> => (config.getScope ? await config.getScope(c) : {});
+
   app.post('/', async (c) => {
-    const scope = config.getScope ? await config.getScope(c) : {};
+    const scope = await scopeOf(c);
     const read = await jsonBodyOf(c);
     if (!read.parsed) return c.json(NOT_JSON, 400);
-    const result = await handleQuery(await requestConfig(c), read.body, scope, liveOf(c.env));
+    const live = liveOf(c.env);
+    // Scope before policy, as a request asks: a host may find out who is calling in the first.
+    const callerNow = async (): Promise<CallerNow> => ({ scope: await scopeOf(c), ...(await requestConfig(c)) });
+    const result = await handleQuery(await requestConfig(c), read.body, scope, live === undefined ? undefined : { ...live, callerNow });
     return c.json(result.body, result.status as 200);
   });
 

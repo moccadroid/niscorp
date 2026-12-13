@@ -36,8 +36,17 @@ export type RowsSource = {
   fetch: () => Promise<Row[]>;
 };
 
+// What a follower reads: rows under one key, and what is done with them.
+export type RowsReading = {
+  key: string;
+  source: RowsSource;
+  deliver: (rows: Row[]) => void;
+};
+
 export type RowsFollower = {
   deliver: (rows: Row[]) => void;
+  /** Asked once per TTL for what this follower reads now. Left out, it reads what it read first. */
+  again?: () => Promise<RowsReading>;
 };
 
 export type LiveRows = {
@@ -55,16 +64,21 @@ const DEFAULT_DEBOUNCE_MS = 10;
 const THRASH_WINDOW_MS = 60_000;
 const THRASH_FLOOR = 100;
 
-type Stored = { rows: Row[]; bytes: number; tables: readonly string[]; seen: readonly number[]; at: number };
-type Flight = { promise: Promise<Row[]>; tables: readonly string[]; seen: readonly number[] };
-type Follow = {
-  source: RowsSource;
-  followers: Set<RowsFollower>;
-  rowsHash: string;
-  issued: number;
+// `order` is when the fetch began, counted in fetches.
+type Fetched = { rows: Row[]; bytes: number; hash: string; tables: readonly string[]; seen: readonly number[]; order: number; at: number };
+type Flight = { promise: Promise<Fetched>; tables: readonly string[]; seen: readonly number[]; order: number };
+type Following = {
+  key: string;
+  again: () => Promise<RowsReading> | RowsReading;
+  // Absent while what this follower may read is not known: it gets nothing.
+  deliver: ((rows: Row[]) => void) | undefined;
+  // The hash of the rows delivered last, and the order of their fetch.
+  told: string | undefined;
   landed: number;
-  timer?: ReturnType<typeof setTimeout>;
+  asks: number;
+  answered: number;
 };
+type Follow = { source: RowsSource; followers: Set<Following>; timer?: ReturnType<typeof setInterval> };
 
 const unref = (timer: ReturnType<typeof setTimeout>): void => {
   if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
@@ -88,9 +102,11 @@ export const createLiveRows = (
     tables.every((table, i) => versionOf(table) === seen[i]);
 
   // Insertion order is recency: a hit is re-inserted, the oldest is first out.
-  const stored = new Map<string, Stored>();
+  const stored = new Map<string, Fetched>();
   let bytes = 0;
+  let fetches = 0;
   const flights = new Map<string, Flight>();
+  const fetchedOf = new WeakMap<Row[], Fetched>();
   const follows = new Map<string, Follow>();
   const followsByTable = new Map<string, Set<string>>();
 
@@ -120,16 +136,15 @@ export const createLiveRows = (
     }
   };
 
-  const store = (key: string, rows: Row[], tables: readonly string[], seen: readonly number[]): void => {
+  const store = (key: string, fetched: Fetched): void => {
     drop(key);
-    const size = (JSON.stringify(rows) ?? '').length;
-    if (size > maxEntryBytes) {
+    if (fetched.bytes > maxEntryBytes) {
       counts.oversized += 1;
-      emit({ type: 'rows.evict', reason: 'oversized', bytes: size });
+      emit({ type: 'rows.evict', reason: 'oversized', bytes: fetched.bytes });
       return;
     }
-    stored.set(key, { rows, bytes: size, tables, seen, at: now() });
-    bytes += size;
+    stored.set(key, fetched);
+    bytes += fetched.bytes;
     while (stored.size > maxEntries || bytes > maxBytes) {
       const oldest = stored.keys().next();
       if (oldest.done === true) break;
@@ -141,15 +156,16 @@ export const createLiveRows = (
     }
   };
 
-  const read = (key: string, source: RowsSource): Promise<Row[]> => {
+  // Rows of a fetch that began after `since` fetches had.
+  const fetchRows = (key: string, source: RowsSource, since: number): Promise<Fetched> => {
     const hit = stored.get(key);
     if (hit !== undefined) {
-      if (now() - hit.at < ttlMs && unchanged(hit.tables, hit.seen)) {
+      if (hit.order > since && now() - hit.at < ttlMs && unchanged(hit.tables, hit.seen)) {
         stored.delete(key);
         stored.set(key, hit);
         counts.hits += 1;
         thrash.hits += 1;
-        return Promise.resolve(hit.rows);
+        return Promise.resolve(hit);
       }
       drop(key);
     }
@@ -157,20 +173,54 @@ export const createLiveRows = (
     // Join a fetch already out, but only one that started after the last write
     // to these tables: an older one is about to return stale rows.
     const flight = flights.get(key);
-    if (flight !== undefined && unchanged(flight.tables, flight.seen)) return flight.promise;
+    if (flight !== undefined && flight.order > since && unchanged(flight.tables, flight.seen)) return flight.promise;
 
-    const seen = snapshot(source.tables);
+    fetches += 1;
+    const order = fetches;
+    const { tables } = source;
+    const seen = snapshot(tables);
     const promise = source.fetch().then((rows) => {
-      store(key, rows, source.tables, seen);
-      return rows;
+      const text = JSON.stringify(rows) ?? '';
+      const fetched: Fetched = { rows, bytes: text.length, hash: hashText(text), tables, seen, order, at: now() };
+      fetchedOf.set(rows, fetched);
+      store(key, fetched);
+      return fetched;
     });
-    const entry: Flight = { promise, tables: source.tables, seen };
+    const entry: Flight = { promise, tables, seen, order };
     flights.set(key, entry);
     const settle = (): void => {
       if (flights.get(key) === entry) flights.delete(key);
     };
     promise.then(settle, settle);
     return promise;
+  };
+
+  const read = async (key: string, source: RowsSource): Promise<Row[]> => (await fetchRows(key, source, 0)).rows;
+
+  const report = (err: unknown): void => emit({ type: 'rows.error', message: err instanceof Error ? err.message : String(err) });
+
+  const refetch = async (key: string, source: RowsSource, since: number): Promise<Fetched | undefined> => {
+    try {
+      const fetched = await fetchRows(key, source, since);
+      counts.refreshes += 1;
+      return fetched;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+
+  const hand = (follower: Following, fetched: Fetched): void => {
+    if (follower.deliver === undefined || fetched.order < follower.landed) return;
+    follower.landed = fetched.order;
+    if (fetched.hash === follower.told) return;
+    follower.told = undefined;
+    try {
+      follower.deliver(fetched.rows);
+      follower.told = fetched.hash;
+    } catch (err) {
+      report(err);
+    }
   };
 
   const dirty = new Set<string>();
@@ -183,59 +233,46 @@ export const createLiveRows = (
       flushTimer = undefined;
       const keys = [...dirty];
       dirty.clear();
-      for (const next of keys) void refresh(next, false);
+      for (const next of keys) void refresh(next);
     }, debounceMs);
     unref(flushTimer);
   };
 
-  // A lost invalidation (a write vex never saw, a signal from another process
-  // that never came) must not leave a follower stale for ever: each followed
-  // read is re-checked once per TTL, bypassing the cache.
-  const arm = (key: string, follow: Follow): void => {
-    if (follow.timer !== undefined) clearTimeout(follow.timer);
+  const refresh = async (key: string): Promise<void> => {
+    const follow = follows.get(key);
+    if (follow === undefined) return;
+    const fetched = await refetch(key, follow.source, 0);
+    if (fetched === undefined) return;
+    for (const follower of follow.followers) hand(follower, fetched);
+  };
+
+  const join = (follower: Following, source: RowsSource): void => {
+    const { key } = follower;
+    const existing = follows.get(key);
+    if (existing !== undefined) {
+      existing.followers.add(follower);
+      return;
+    }
+    const follow: Follow = { source, followers: new Set([follower]) };
+    follows.set(key, follow);
+    for (const table of source.tables) {
+      const keys = followsByTable.get(table) ?? new Set();
+      followsByTable.set(table, keys.add(key));
+    }
     if (!Number.isFinite(ttlMs)) return;
-    follow.timer = setTimeout(() => void refresh(key, true), ttlMs);
+    follow.timer = setInterval(() => recheck(follow), ttlMs);
     unref(follow.timer);
   };
 
-  const refresh = async (key: string, bypass: boolean): Promise<void> => {
-    const follow = follows.get(key);
-    if (follow === undefined) return;
-    follow.issued += 1;
-    const ticket = follow.issued;
-    if (bypass) drop(key);
-    let rows: Row[];
-    try {
-      rows = await read(key, follow.source);
-    } catch (err) {
-      emit({ type: 'rows.error', message: err instanceof Error ? err.message : String(err) });
-      if (follows.get(key) === follow) arm(key, follow);
-      return;
-    }
-    if (follows.get(key) !== follow || ticket < follow.landed) return;
-    follow.landed = ticket;
-    counts.refreshes += 1;
-    arm(key, follow);
-    const rowsHash = hashText(JSON.stringify(rows) ?? '');
-    if (rowsHash === follow.rowsHash) return;
-    follow.rowsHash = rowsHash;
-    for (const follower of [...follow.followers]) {
-      try {
-        follower.deliver(rows);
-      } catch (err) {
-        emit({ type: 'rows.error', message: err instanceof Error ? err.message : String(err) });
-      }
-    }
-  };
-
-  const unfollow = (key: string, follower: RowsFollower): void => {
+  const leave = (follower: Following): void => {
+    const { key } = follower;
     const follow = follows.get(key);
     if (follow === undefined) return;
     follow.followers.delete(follower);
     if (follow.followers.size > 0) return;
     follows.delete(key);
     dirty.delete(key);
-    if (follow.timer !== undefined) clearTimeout(follow.timer);
+    clearInterval(follow.timer);
     for (const table of follow.source.tables) {
       const keys = followsByTable.get(table);
       keys?.delete(key);
@@ -243,27 +280,74 @@ export const createLiveRows = (
     }
   };
 
-  const follow = (key: string, source: RowsSource, rows: Row[], follower: RowsFollower, signal: AbortSignal): void => {
-    if (signal.aborted) return;
-    let existing = follows.get(key);
-    if (existing === undefined) {
-      existing = { source, followers: new Set(), rowsHash: hashText(JSON.stringify(rows) ?? ''), issued: 0, landed: 0 };
-      follows.set(key, existing);
-      for (const table of source.tables) {
-        let keys = followsByTable.get(table);
-        if (keys === undefined) {
-          keys = new Set();
-          followsByTable.set(table, keys);
-        }
-        keys.add(key);
-      }
-      arm(key, existing);
+  // Once per TTL, whatever was written meanwhile: who is following may read
+  // something else by now (a day passed, a role was lost), and a write may have
+  // been lost (one vex never saw, one another process made).
+  const recheck = (follow: Follow): void => {
+    const since = fetches;
+    const refetched = new Map<string, Promise<Fetched | undefined>>();
+    for (const follower of follow.followers) void askAgain(follower, since, refetched);
+  };
+
+  const askAgain = async (follower: Following, since: number, refetched: Map<string, Promise<Fetched | undefined>>): Promise<void> => {
+    follower.asks += 1;
+    const ask = follower.asks;
+    let reading: RowsReading;
+    try {
+      reading = await follower.again();
+    } catch (err) {
+      if (ask < follower.answered) return;
+      follower.answered = ask;
+      follower.deliver = undefined;
+      report(err);
+      return;
     }
-    // A follower joining an existing follow leaves `rowsHash` alone: were its
-    // rows newer and the hash moved to them, the refresh already scheduled
-    // would find no change and the earlier followers would never hear.
-    existing.followers.add(follower);
-    signal.addEventListener('abort', () => unfollow(key, follower), { once: true });
+    if (ask < follower.answered) return;
+    follower.answered = ask;
+
+    const { key, source, deliver } = reading;
+    if (key !== follower.key) {
+      leave(follower);
+      follower.key = key;
+      follower.landed = 0;
+      join(follower, source);
+    }
+    if (deliver !== follower.deliver) {
+      follower.deliver = deliver;
+      follower.told = undefined;
+    }
+    const rows = refetched.get(key) ?? refetch(key, source, since);
+    refetched.set(key, rows);
+    const fetched = await rows;
+    if (fetched === undefined || follower.deliver === undefined || follower.key !== key) return;
+    hand(follower, fetched);
+    if (!unchanged(fetched.tables, fetched.seen)) schedule(key);
+  };
+
+  const end = (follower: Following): void => {
+    follower.answered = Infinity;
+    follower.deliver = undefined;
+    leave(follower);
+  };
+
+  let stopped = false;
+
+  const follow = (key: string, source: RowsSource, rows: Row[], { deliver, again }: RowsFollower, signal: AbortSignal): void => {
+    if (signal.aborted || stopped) return;
+    const fetched = fetchedOf.get(rows);
+    const follower: Following = {
+      key,
+      again: again ?? (() => ({ key, source, deliver })),
+      deliver,
+      told: fetched?.hash,
+      landed: fetched?.order ?? 0,
+      asks: 0,
+      answered: 0,
+    };
+    join(follower, source);
+    // A write that landed while these rows were read told nobody who was not following yet.
+    if (fetched === undefined || !unchanged(fetched.tables, fetched.seen)) schedule(key);
+    signal.addEventListener('abort', () => end(follower), { once: true });
   };
 
   const invalidate = (tables: readonly string[]): void => {
@@ -280,9 +364,10 @@ export const createLiveRows = (
   };
 
   const stop = (): void => {
+    stopped = true;
     if (flushTimer !== undefined) clearTimeout(flushTimer);
     flushTimer = undefined;
-    for (const entry of follows.values()) if (entry.timer !== undefined) clearTimeout(entry.timer);
+    for (const { followers } of follows.values()) for (const follower of followers) end(follower);
   };
 
   return { read, follow, invalidate, stats, stop };

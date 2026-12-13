@@ -230,4 +230,103 @@ describe('live rows — following', () => {
     expect(events).toContainEqual({ type: 'rows.error', message: 'database gone' });
     live.stop();
   });
+
+  it('a follower who joins with rows older than the others know is told the newer ones', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000 });
+    let value = 'old';
+    const slow = deferred<void>();
+    const answers = (until: Promise<void>): RowsSource => ({
+      tables: ['t'],
+      fetch: async () => {
+        const read = value;
+        await until;
+        return [{ value: read }];
+      },
+    });
+    const quick = answers(Promise.resolve());
+    const told: unknown[] = [];
+    live.follow('k', quick, await live.read('k', quick), { deliver: () => {} }, new AbortController().signal);
+    live.invalidate(['t']);
+    const joining = live.read('k', answers(slow.promise));
+    value = 'new';
+    live.invalidate(['t']);
+    await flush();
+    slow.resolve();
+    const rows = await joining;
+    expect(rows).toEqual([{ value: 'old' }]);
+    live.follow('k', quick, rows, { deliver: (next) => told.push(next) }, new AbortController().signal);
+    await flush();
+    expect(told).toEqual([[{ value: 'new' }]]);
+    live.stop();
+  });
+
+  it('the first follower of a read a write overtook is told what was written', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000 });
+    const before = deferred<Row[]>();
+    let calls = 0;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: () => {
+        calls += 1;
+        return calls === 1 ? before.promise : Promise.resolve([{ value: 'new' }]);
+      },
+    };
+    const reading = live.read('k', source);
+    live.invalidate(['t']);
+    before.resolve([{ value: 'old' }]);
+    const told: unknown[] = [];
+    live.follow('k', source, await reading, { deliver: (next) => told.push(next) }, new AbortController().signal);
+    await flush();
+    expect(told).toEqual([[{ value: 'new' }]]);
+    live.stop();
+  });
+
+  it('a delivery that threw is made again at the next re-check', async () => {
+    vi.useFakeTimers();
+    const events: LiveRowsEvent[] = [];
+    const live = createLiveRows({ ttlMs: 1_000 }, (event) => events.push(event));
+    let rows: Row[] = [{ n: 1 }];
+    const source = sourceOf(['t'], () => rows);
+    const told: Row[][] = [];
+    let busy = true;
+    const deliver = (next: Row[]): void => {
+      if (busy) throw new Error('not now');
+      told.push(next);
+    };
+    live.follow('k', source, await live.read('k', source), { deliver }, new AbortController().signal);
+    rows = [{ n: 2 }];
+    live.invalidate(['t']);
+    await flush();
+    expect(events).toContainEqual({ type: 'rows.error', message: 'not now' });
+    busy = false;
+    await flush(1_001);
+    expect(told).toEqual([[{ n: 2 }]]);
+    live.stop();
+  });
+
+  it('nothing is read after a stop, though a re-check was on its way', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000 });
+    let landing = deferred<Row[]>();
+    let calls = 0;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: () => {
+        calls += 1;
+        return landing.promise;
+      },
+    };
+    landing.resolve([{ n: 1 }]);
+    const first = await live.read('k', source);
+    live.follow('k', source, first, { deliver: () => {} }, new AbortController().signal);
+    landing = deferred<Row[]>();
+    await flush(1_001);
+    expect(calls).toBe(2);
+    live.stop();
+    landing.resolve([{ n: 2 }]);
+    await flush(10_000);
+    expect(calls).toBe(2);
+  });
 });

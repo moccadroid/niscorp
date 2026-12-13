@@ -498,11 +498,9 @@ question — "the current standings" is live, "the answer as asked" is not:
 ```
 
 `refresh` is a mode, not a flag: `'snapshot'` (the default, and what every read
-was before this existed — answered when asked, never again) or `'reactive'`. It
-will grow; `'clock'` — time as a source of change, for a read that depends on
-`today` — is the next state, and is not accepted until it is built, because a
-value the schema takes and the engine ignores would read as live and behave as
-a snapshot. Only a stored entry can be reactive (the mode is authored, never
+was before this existed — answered when asked, never again) or `'reactive'`.
+Time is a source of change of every reactive read, not a mode of its own: the
+re-check below asks for the scope again. Only a stored entry can be reactive (the mode is authored, never
 generated), and only one whose mapping is compiled, because a later answer must
 never wait on a model. It persists like `reach`: a column in the Postgres
 cache, validated on write, compared by the seed path.
@@ -523,8 +521,13 @@ is simply a read answered from the rows cache.
   first out; a result over `maxEntryBytes` is never stored. Evicting rows never
   breaks anything; it costs one query. It lives in process memory, per engine.
 - **follows** — key → the tables the query reads, how to run it again, and who
-  to tell. Bounded by what is followed, not by this module: a follow ends when
-  its last follower's signal aborts.
+  is following. Bounded by what is followed, not by this module: a follow ends
+  when its last follower's signal aborts.
+
+A follow keeps nothing about what was delivered. Each follower keeps its own:
+the rows it was told last, and how it maps them. Followers of one key join at
+different moments, move to another key one by one, and fail one by one, so what
+one of them knows says nothing about the others.
 
 **The key is the compiled SQL and its bound values.** Scope compiles into both
 — row rules into the SQL, scope values into the parameters — so two callers
@@ -554,13 +557,40 @@ a database trigger — are not invalidations; a host that makes them calls
 `engine.invalidate` itself, and the TTL heals the rest.
 
 **Followed reads refetch once per burst** (`debounceMs`, trailing) — thirty
-writes are one query — and are numbered, so a slow refetch landing after a
-newer one is dropped. Change is decided twice: once per key on the rows (the
-same rows → nobody is mapped), then per follower on its own mapped answer
-(canonical JSON, hashed), so a follower hears only when *its* answer changed.
-Every followed read is also re-checked once per TTL, bypassing the cache — a
-lost invalidation heals within one TTL. A refetch that fails keeps the last
-good answer and says so (`rows.error`).
+writes are one query — and fetches are numbered, so a slow refetch landing
+after a newer one is dropped. Change is decided twice for each follower: on the
+rows (the same rows as it was told → it is not mapped), then on its own mapped
+answer (canonical JSON, hashed), so a follower hears only when *its* answer
+changed. Both are noted after the delivery: one that threw is made again at the
+next refetch. Rows that a write overtook while they were read are refetched as
+soon as somebody follows them.
+
+**Every followed read is re-checked once per TTL**, however many writes there
+were meanwhile, and the re-check asks two things again:
+
+- **The rows**, bypassing the cache: a lost invalidation heals within one TTL.
+- **Who is following** (`callerNow`): the scope values and the policy as they
+  are by then. The statement is built, bound and keyed anew from the answer, so
+  the follower moves to the key of what it may read now, and its mapping reads
+  the new `$.scope`. This is how a read left open gets to the next day, and how
+  a lost role stops giving rows. Only the caller is asked again: the query and
+  its context stay those of the request, and no request is made again, so a
+  write that came the same way cannot be repeated.
+
+The re-check belongs to the key, not to the follower: everybody on one key is
+asked in one pass, and those who still agree share one query. A scope value that
+differs per person or per second is in the key, and costs one query per follower
+and minute. A write is not a reason to ask who is following: it refetches with
+the values asked for last.
+
+A refetch that fails keeps the last good answer and says so (`rows.error`).
+Where it is the caller that could not be asked, or may not read this any more,
+the follower is told nothing until a later re-check answers, not even after a
+write: what it may read is not known, and the last answer to that question is
+out of date.
+
+`engine.rows.stop()` ends every follow. Clearing the timers is not enough: a
+re-check on its way would go on.
 
 **Visibility.** `engine.rows.stats()` — entries, bytes, follows, followers,
 hits, misses, evictions, oversized, refreshes — and `rows.evict` /
@@ -570,8 +600,10 @@ holds.
 
 **Rules for authors.** A reactive entry should `sort` — an unordered read can
 come back in another order after a write and count as changed (harmless: one
-extra answer). It reads time from `$scope`, never context: the values bound
-when the read was made are the ones it refetches with.
+extra answer). It reads time from `$scope`, never context: context is the
+request's and stays what it was, scope is asked for again once per TTL. A bound
+time should be no finer than it needs to be (`today`, not `now`): everybody on
+the same value shares one query.
 
 ### Who "me" is (`behaviors`, `GenerationCaller.bindings`)
 
@@ -960,8 +992,6 @@ byte for byte, so nothing a cache already holds under one has moved.
 - ~~Intent-aware positive caching~~ — superseded: collisions did bite, and the
   answer is identity, not intent-matching. See **Cache v2 — fingerprints**.
 - Cross-process cache coherence for the tiered backend (an L1 TTL refresh).
-- `refresh: 'clock'` — time as a source of change: a reactive read whose bound
-  scope includes a clock value (`today`) refetches when that value next moves.
 - Cross-process invalidation for reactive reads — a host carries
   `engine.invalidate` between processes (moss's fabric); until then each
   process's TTL bounds the staleness.

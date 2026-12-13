@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { QueryEngine } from './types.js';
+import type { CallerNow, QueryEngine } from './types.js';
 import type { ScopePolicy, ScopeValues } from './scope/scope.types.js';
 import type { DatabaseSchema, EntitySchema } from './schemas/database.schema.js';
 import { QueryRequestSchema, dropNullIntentAndFingerprint } from './schemas/request.schema.js';
@@ -45,6 +45,7 @@ export type WriteEvent = { fingerprint: string; writes: WriteResult[]; scope: Sc
 export type VexLive = {
   signal: AbortSignal;
   onChange: (response: QueryResponse) => void;
+  callerNow?: () => Promise<CallerNow> | CallerNow;
 };
 
 // A delete is taken to change every table that references its own,
@@ -443,7 +444,7 @@ const runQuery = async (
       ...(config.locked === true ? { locked: true } : {}),
       ...(readPolicy !== undefined ? { scopePolicy: readPolicy } : {}),
       ...(entryReach !== undefined ? { policyForReach: () => readPolicy } : {}),
-      ...(live !== undefined ? { signal: live.signal, onChange: live.onChange } : {}),
+      ...(live !== undefined ? { signal: live.signal, onChange: live.onChange, callerNow: live.callerNow } : {}),
     });
     if (probe !== undefined) {
       probe.cacheHit = response.meta.cache.hit;

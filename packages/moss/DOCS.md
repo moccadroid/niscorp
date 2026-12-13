@@ -91,7 +91,11 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   an org). Moss always injects `{ userId }` (the principal; `'anonymous'` for
   nobody signed in); this contributes the rest, merged
   server-side and asked per request, so a value derived from the clock is
-  never kept for a session. Synchronous. `identity` is the record
+  never kept for a session. A `refresh: 'reactive'` read that stays open is
+  asked for again once a minute, with the scope and the roles of that moment: a
+  screen left open follows the clock a minute late at most, and what a role no
+  longer grants is delivered no more, at most that minute after the identity is
+  resolved again. Synchronous. `identity` is the record
   `identity.resolve` answered: absent for nobody signed in, and in an app with
   no `identity` seam. What `scope` answers is merged over that record's
   `scope`, the values that are kept for the session.

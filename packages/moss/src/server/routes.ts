@@ -33,7 +33,14 @@ export const mountRoutes = (server: Hono<Env>, { app, session, credentials, iden
     '/',
     data.routes<Env>({
       resources: app.resources,
-      scope: (c) => callerScope(identity.composeScope(c.get('principal'), c.get('resolved'))),
+      // Vex asks this again for a read that is still followed, and `caller` after
+      // it: roles and tenant are resolved anew for both, not kept from the request.
+      scope: async (c) => {
+        const principal = c.get('principal');
+        const resolved = await identity.resolve(principal);
+        c.set('resolved', resolved);
+        return callerScope(identity.composeScope(principal, resolved));
+      },
       caller: (c) => c.get('resolved'),
     }),
   );

@@ -248,7 +248,10 @@ type ExecuteOptions = {
   policyForReach?: (reach: string) => ScopePolicy | undefined | Promise<ScopePolicy | undefined>;  // the same principal's policy at a reach a replayed entry declares
   signal?: AbortSignal;       // with onChange: follow a `refresh: 'reactive'` entry until it aborts
   onChange?: (response: QueryResponse) => void;  // every later answer that differs from the last
+  callerNow?: () => CallerNow | Promise<CallerNow>;  // who is following by now; asked once per `rows.ttlMs`
 };
+
+type CallerNow = Pick<ExecuteOptions, 'scope' | 'scopePolicy' | 'policyForReach'>;
 ```
 
 There is no cache mode — the request body itself expresses
@@ -415,8 +418,8 @@ type QueryEngine = {
   over any of them is refetched (once per burst). The vex handler calls it after
   every committed mutation; a host calls it for writes vex did not make.
 - **`rows`** — the reactive rows cache: `stats()` (entries, bytes, follows,
-  followers, hits, misses, evictions, oversized, refreshes) and `stop()` (clears
-  its timers, for a host that outlives the engine).
+  followers, hits, misses, evictions, oversized, refreshes) and `stop()` (ends
+  every follow, for a host that outlives the engine).
 
 ---
 
@@ -1194,8 +1197,9 @@ not. A test's clock reaches it through the same seam. One request is one scope,
 so every statement of a batch writes the same instant. A host that supplies no
 `now` gets `missing_scope` for the entry, and nothing is written.
 
-- A reactive read refetches with the values it was first asked with, so it
-  compares with a day (`today`), never `now`.
+- A reactive read is bound anew with the scope of the moment once a minute. It
+  compares with a day (`today`), not `now`: everybody on one value shares one
+  query.
 - A replay the server runs on its own passes the scope itself: moss's
   `server.executeAs(role, fingerprint, context, { now })`. The replay a moss
   feature is handed for its own entries takes no scope, so a feature's entry
@@ -1711,8 +1715,21 @@ type `Refresh`).
   `onChange` until `signal` aborts. One without the other follows nothing, and
   both are ignored for a snapshot entry. Over HTTP there is no callback, so
   `handleQuery(config, body, scope, live?)` takes an in-process `VexLive`
-  (`{ signal, onChange }`), and the hono adapter reads one from the request's
-  env under `VEX_LIVE_ENV` (the third argument of `app.request`).
+  (`{ signal, onChange, callerNow? }`), and the hono adapter reads `signal` and
+  `onChange` from the request's env under `VEX_LIVE_ENV` (the third argument of
+  `app.request`) and answers `callerNow` itself, by asking `getScope`,
+  `getPolicy` and `getPolicyForReach` again, in that order. It asks from a
+  timer, outside the request: they read who is calling from the context they
+  are handed, not from an async context.
+- **Once a minute** (`ttlMs`) a followed read is made again for who is following
+  it by then: `callerNow` answers the scope and policy of now, the read runs
+  under that policy with those values, and its mapping reads them as `$.scope`.
+  So a list of today's lessons is tomorrow's after midnight, a minute late at
+  most. What `callerNow` leaves out stays as the call was given it; without
+  `callerNow` all of it does, and only the rows are read again. Where it throws,
+  or its policy refuses the read, `rows.error` says so and the follower keeps
+  its last answer: nothing is delivered, not after a write either, until a later
+  minute answers.
 - **Invalidation.** The handler calls
   `engine.invalidate(tablesChangedBy(writes, schema))` after every committed
   mutation; for a delete, `tablesChangedBy` adds every table that references a
@@ -1723,7 +1740,7 @@ type `Refresh`).
 
 ```typescript
 type LiveRowsConfig = {
-  ttlMs?: number;          // how long stored rows are trusted; default 60_000
+  ttlMs?: number;          // how long stored rows are trusted, and how often a followed read is made again; default 60_000
   maxEntries?: number;     // default 5_000
   maxBytes?: number;       // JSON length of stored results; default 64 MiB
   maxEntryBytes?: number;  // largest single result stored; default maxBytes / 10
@@ -1731,7 +1748,9 @@ type LiveRowsConfig = {
 };
 ```
 
-A reactive entry should `sort`, and reads time from `$scope`, never context.
+A reactive entry should `sort`, and reads time from `$scope`, never context:
+context stays what the request said. A delivery whose `onChange` throws is
+reported as `rows.error` and made again at the next refetch.
 Design: [DESIGN.md](./DESIGN.md) **Reactive reads**.
 
 ---
@@ -1973,7 +1992,7 @@ const onEvent = (e: VexEvent) => {
     case 'query.done':   /* totalMs */ break;
     case 'query.error':  /* code, message */ break;
     case 'rows.evict':   /* reason: 'capacity' | 'oversized', bytes */ break;
-    case 'rows.error':   /* message — a reactive refetch failed; the last good answer stands */ break;
+    case 'rows.error':   /* message — a reactive refetch or its delivery failed; the last good answer stands */ break;
     // llm.request / llm.response — only if you emit them from your LLM wrapper
   }
 };

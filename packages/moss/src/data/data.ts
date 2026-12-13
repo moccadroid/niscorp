@@ -52,7 +52,7 @@ type Caller = Pick<ResolvedIdentity, 'memoKey' | 'roles'>;
 
 export type DataRoutesConfig<E extends Env> = {
   resources?: Readonly<Record<string, readonly string[] | { entities: readonly string[] }>>;
-  scope: (c: Context<E>) => Record<string, unknown>;
+  scope: (c: Context<E>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   caller: (c: Context<E>) => Caller;
 };
 

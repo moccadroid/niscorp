@@ -23,7 +23,7 @@ export type VexRoutesDeps<E extends Env> = {
   engine: QueryEngine;
   db: MutationClient;
   resources?: Readonly<Record<string, readonly string[] | { entities: readonly string[] }>>;
-  scope: (c: Context<E>) => Record<string, unknown>;
+  scope: (c: Context<E>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   policy: (c: Context<E>) => ScopePolicy;
   policyAtReach: (c: Context<E>, reach: string) => ScopePolicy;
   onExecute?: (record: ExecuteRecord) => void;

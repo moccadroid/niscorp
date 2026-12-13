@@ -25,7 +25,7 @@ import { createLiveRows } from './live.js';
 import { viewMisfits } from './views.js';
 import { UpgradedColumnsSchema, columnUpgrades, mistypedColumns, unknownKinds, upgradeRows } from './upgraded-columns.js';
 import type { ColumnUpgrade, UpgradedRows } from './upgraded-columns.js';
-import type { RowsSource } from './live.js';
+import type { RowsReading } from './live.js';
 import type { Refresh } from '../cache/cache.types.js';
 import type { Row } from '../adapters/adapter.types.js';
 import { VexError, isVexError } from '../errors.js';
@@ -52,6 +52,8 @@ type PipelineResult = {
   upgrades: ColumnUpgrade[];
   engineLimit?: number;
 };
+
+type ReactiveAnswer = { result: JsonValue; upgraded: string[]; meta: QueryResponse['meta'] };
 
 const DEFAULT_MAX_NESTING_DEPTH = 2;
 const DEFAULT_LIMIT = 100;
@@ -568,49 +570,73 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     const reactiveIr = cached.cachedIr;
     if (cached.hit && cached.refresh === 'reactive' && (effectiveRequest.shape === undefined || reactiveIr !== undefined)) {
       const shape = effectiveRequest.shape;
-      const shapeRows = (stored: Row[]): { result: JsonValue; upgradeWarnings: string[] } => {
-        const { rows, warnings: upgradeWarnings } = upgradeOf(stored, upgrades);
-        const result = shape === undefined || reactiveIr === undefined ? (rows as unknown as JsonValue) : mapRows(rows, shape, reactiveIr, context, scope);
-        return { result, upgradeWarnings };
-      };
-      const params = await resolveParams(compiled.paramSlots, context, scope, embed);
-      // The compiled SQL and its bound values: scope is inside both, so two
-      // callers share rows exactly when they would get the same rows.
-      const key = canonicalHash([compiled.sql, params]);
-      const source: RowsSource = { tables: followedTables(discoverEntities(shaped), ensureSchema()), fetch: () => adapter.execute(compiled, params) };
-      const execStart = Date.now();
-      const rows = await live.read(key, source);
-      const executionMs = Date.now() - execStart;
-      emit({ type: 'query.rows', count: rows.length, executionMs });
-      const { result, upgradeWarnings } = shapeRows(rows);
-      const metaOf = (rowCount: number, upgraded: string[]): Omit<QueryResponse['meta'], 'timing'> => {
-        const cut = cutNote(engineLimit, shaped.limit, rowCount, shape, validRequest.fingerprint);
-        const said = [...warnings, ...upgraded, ...(cut === undefined ? [] : [cut])];
+      const { signal, onChange, callerNow } = options ?? {};
+      const hashOf = ({ result, upgraded }: ReactiveAnswer): string => canonicalHash([result, upgraded]);
+      let told: string | undefined;
+
+      const vectors = new Map<string, number[]>();
+      const embedOnce: typeof embed =
+        embed &&
+        (async (text, dimensions) => {
+          const key = canonicalHash([text, dimensions]);
+          const vector = vectors.get(key) ?? (await embed(text, dimensions));
+          vectors.set(key, vector);
+          return vector;
+        });
+
+      const readAs = async (caller: ScopeValues, ran: PipelineResult): Promise<RowsReading & { answer: (stored: Row[]) => ReactiveAnswer }> => {
+        requireScope(ran.compiled, caller);
+        const params = await resolveParams(ran.compiled.paramSlots, context, caller, embedOnce);
+        const answer = (stored: Row[]): ReactiveAnswer => {
+          const { rows, warnings: upgraded } = upgradeOf(stored, ran.upgrades);
+          const result = shape === undefined || reactiveIr === undefined ? (rows as unknown as JsonValue) : mapRows(rows, shape, reactiveIr, context, caller);
+          const cut = cutNote(ran.engineLimit, shaped.limit, stored.length, shape, validRequest.fingerprint);
+          const said = [...ran.warnings, ...upgraded, ...(cut === undefined ? [] : [cut])];
+          return {
+            result,
+            upgraded,
+            meta: {
+              cache: { hit: cached.hit, fingerprint: cached.fingerprint, intent: cached.intent ?? validRequest.intent },
+              context: buildContextContract(ran.compiled, optionalKeysOf(dsl)),
+              warnings: said.length > 0 ? said : undefined,
+            },
+          };
+        };
         return {
-          cache: {
-            hit: cached.hit,
-            fingerprint: cached.fingerprint,
-            intent: cached.intent ?? validRequest.intent,
+          // The compiled SQL and its bound values: scope is inside both, so two
+          // callers share rows exactly when they would get the same rows.
+          key: canonicalHash([ran.compiled.sql, params]),
+          source: { tables: followedTables(discoverEntities(shaped), ensureSchema()), fetch: () => adapter.execute(ran.compiled, params) },
+          answer,
+          deliver: (stored) => {
+            const next = answer(stored);
+            const hash = hashOf(next);
+            if (hash === told) return;
+            told = undefined;
+            onChange?.({ result: next.result, meta: next.meta });
+            told = hash;
           },
-          context: buildContextContract(compiled, optionalKeysOf(dsl)),
-          warnings: said.length > 0 ? said : undefined,
         };
       };
-      const { signal, onChange } = options ?? {};
+
+      const reading = await readAs(scope, { compiled, warnings, upgrades, engineLimit });
+      const execStart = Date.now();
+      const rows = await live.read(reading.key, reading.source);
+      const executionMs = Date.now() - execStart;
+      emit({ type: 'query.rows', count: rows.length, executionMs });
+      const first = reading.answer(rows);
       if (signal !== undefined && onChange !== undefined) {
-        let lastHash = canonicalHash([result, upgradeWarnings]);
-        live.follow(key, source, rows, {
-          deliver: (next) => {
-            const { result: nextResult, upgradeWarnings: nextUpgradeWarnings } = shapeRows(next);
-            const nextHash = canonicalHash([nextResult, nextUpgradeWarnings]);
-            if (nextHash === lastHash) return;
-            lastHash = nextHash;
-            onChange({ result: nextResult, meta: metaOf(next.length, nextUpgradeWarnings) });
-          },
-        }, signal);
+        told = hashOf(first);
+        const again = async (): Promise<RowsReading> => {
+          const caller = { ...options, ...(await callerNow?.()) };
+          const own = caller.scopePolicy ?? scopePolicy;
+          const policy = cached.reach === undefined ? own : await policyAtReach(cached.fingerprint, cached.reach, own, caller);
+          return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true));
+        };
+        live.follow(reading.key, reading.source, rows, { deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
       }
       emit({ type: 'query.done', totalMs: Date.now() - t0 });
-      return { result, meta: { ...metaOf(rows.length, upgradeWarnings), timing: { executionMs } } };
+      return { result: first.result, meta: { ...first.meta, timing: { executionMs } } };
     }
     const { result, storedRowCount, upgradeWarnings, executionMs, mappingMs, mappedIr, mappedConfig } = await executeAndMap(
       compiled, effectiveRequest, cached.cachedIr, context, scope, upgrades,

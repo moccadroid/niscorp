@@ -632,6 +632,14 @@ nova applies through the endpoint's own `response` and `target`; the shell
 re-renders and the change reaches every attached terminal like any data change.
 No app code, no channel, no reaction.
 
+Once a minute vex asks who is following again: the scope, then the policy. Moss
+resolves the principal's identity for that as it does for a request, and the app's
+`scope` seam answers anew, so an open read follows the clock and the roles of its
+reader. A principal named to `invalidateIdentity` does not wait for it: their
+shells are reset, and the follows end with them. Anybody else whose roles changed
+(an `invalidateTag`, or a row nobody told moss about) keeps their shell, and it is
+this that narrows what its open reads answer.
+
 The follow ends when the call's signal aborts (nova aborts it on unmount),
 when the last subscriber leaves (nova unsubscribes when a newer call to the
 same endpoint lands), or at once when nobody takes the response up — a server
