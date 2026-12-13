@@ -189,7 +189,7 @@ Eleven libraries, a command, a release that pins them together, and the thing th
 
 ## Built with it
 
-The reference apps in [`apps/lab`](apps/lab), each built by the rulebook and each proving something different. lyceum is the one to read; atrium, lyra and relay are older ([AGENTS.md](AGENTS.md), "Layout of an app"):
+The reference apps in [`apps/lab`](apps/lab), each built by the rulebook and each proving something different. lyceum is the one to read; atrium, lyra and relay are older ([RECIPES.md](packages/nisc/RECIPES.md#layout-of-an-app), "Layout of an app"):
 
 | App | What it is | What it proves |
 |---|---|---|

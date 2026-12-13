@@ -35,6 +35,12 @@ This section is not every change since 0.11.0: each package's `CHANGELOG.md` is.
 - You are affected if: the app passes its own `onError` to `createShell` and counts, shows, sends on or alerts on what it is given. Search for `onError:` beside `createShell(`.
 - What to do: nothing to keep it working. The report's `message` ends with Prism's, which can quote a piece of the data, so an `onError` that sends messages to a tracker should send `code` and the names in `context` instead where that data must not leave. Each new report is a value missing from a screen: open the `actionId`, find the `prop`, and fix the expression by its code. `E_BUDGET`: it does too much for the data it is given, so do that work in the query. `E_TYPE`: it was given something else than it expects, often `null` before a load answers; give the data a starting value, or guard it with `$if`. An `onError` that must not see these skips a `RENDER_ERROR` whose `context` has a `value`.
 
+### nisc: the review guide is organised differently, and parts of the rulebook moved
+- Before: `REVIEW.md` had one procedure, with "What to look for" and findings ranked strong, medium and minor. `AGENTS.md` carried the worked example, the package table, the Vex patterns and the project tree.
+- Now: `REVIEW.md` has three kinds of review (a change, the architecture, a release) and ranks findings critical, high, medium and low. The worked patterns are in `RECIPES.md`, and checking, failures and deployment in `OPERATIONS.md`, both beside `AGENTS.md`. The rules keep their numbers; 8a, 8b, 9b and 13a are new.
+- You are affected if: the app has its own `.claude/agents/nisc-reviewer.md` from an earlier `npm create nisc`, which names parts of `REVIEW.md` that are gone; or its `AGENTS.md` points to a section of the rulebook that moved.
+- What to do: make a new app beside it (`npm create nisc`) and copy its `.claude/agents/nisc-reviewer.md` over the app's, keeping anything the app added. Point the moved sections at `RECIPES.md` or `OPERATIONS.md`. Nothing changes at run time.
+
 ---
 
 # Upgrading to @niscorp/nisc 0.11.0

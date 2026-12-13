@@ -44,7 +44,7 @@ Begin with the invariant. For instance, an order can move from packing to ready 
 
 ### A regression to keep
 
-A job finds accounts due a reminder. A row records when the question first appeared in the app. A separate delivery record says whether mail is owed. Capture accepted messages in an isolated provider stand-in and inspect the persisted records as well.
+A job finds accounts due a reminder. A row records when each reminder became due. A separate delivery record says whether mail is owed. Capture accepted messages in an isolated provider stand-in and inspect the persisted records as well.
 
 | Exercise | Assert |
 |---|---|

@@ -28,7 +28,7 @@ Pick per need; every piece works standalone. Nova is the only mandatory one for 
 | `solid` | Streaming structured LLM output into UI. | — |
 | `haptic` | Reading data from web pages: `discover({ url, instruction })` (`/discovery`, a model run) writes a JSON artifact once, and `prepareArtifact(artifact).run({ url })` reads the page's current values from it later with no model. `/search` finds the pages first when there is only an instruction. An artifact can also be written by hand and checked with `prepared.inspect()` (its `ARTIFACTS.md`). Stored artifacts are upgraded through the `nisc.haptic` grammar (`/migrations`). | Scheduling the runs, storing the data, or deciding what happens with it — those are the caller's. |
 | `cli` | The `nisc` command. `dev`; `build` (bundle, then say how each path is served — a file, or a server, and why); `export` (the site as a folder; only ever the page as nobody sees it); `start` (the built terminal, pages drawn); `check`; `migrate` (the tables' pending migrations, applied only if the app's entries fit the result). One file, `nisc.config.ts`, says how the app boots and how a screen is drawn. | Configuration of anything derivable — which paths exist and what each needs is read off the app. |
-| `strata` | Versions: an app's tables as ledgered sequences; stored and submitted documents stamped and upgraded through grammar sequences; `strata upgrade` for artifacts in source (see "Versions"). | Editing a migration that has run — append one. |
+| `strata` | Versions: an app's tables as ledgered sequences; stored and submitted documents stamped and upgraded through grammar sequences; `strata upgrade` for artifacts in source (see [AGENTS.md](AGENTS.md), "Versions"). | Editing a migration that has run — append one. |
 
 ## A worked trio
 
@@ -191,10 +191,10 @@ This example uses moss and a Vex route mounted at `/api/todos/vex`. Register bot
   - an **object** shape → `$.result` is the single (first) row, `null` when none came back (read fields as `$.result.monthly`, never `[0, …]`).
 
   Formatting (money, dates) lives here, in shared helpers.
-- **Vex app reads are replay-only.** Moss serves its endpoints locked; a client-degrade app passes `{ locked: true }` itself. An unknown fingerprint (a missed prewarm, a discipline break) is a 500, never a silent LLM call. With no AI features, also wire no hooks: warm-only, enforced twice.
+- **Vex app reads are replay-only.** Moss serves its endpoints locked; a client-degrade app passes `{ locked: true }` itself. An unknown fingerprint (a missed prewarm, a discipline break) is a 404 (`cache_miss`), never a silent LLM call. With no AI features, also wire no hooks: warm-only, enforced twice.
 - **Live queries are the opt-in LLM path.** Wire `createQueryDsl` / `createShapeMapper` (`@niscorp/vex/agent`) as the engine's `generateDsl` / `mapToShape` hooks. A request without a fingerprint generates, caches, and mints one (`meta.cache.fingerprint`) — embed that to replay the proven query. App reads stay locked and never depend on this path; agents and ad-hoc features do.
 - **Freshness is the entry's.** `refresh: 'snapshot'` (the default) answers once; `refresh: 'reactive'` answers again when a write lands on a table the query reads. Declare it on reads that are on screen while others write — a roster, a count, a board. A reactive entry sorts, and reads time from `$scope`, never context: a day (`today`), never `now`, which stays at the moment it was first asked.
-- **Changed entries.** Keep shipped entries in the app's seed definitions. For generated reads use the installed Vex regeneration contract. Never edit cache rows by hand.
+- **Changed entries.** Keep shipped entries in the app's seed definitions. For generated reads send the fingerprint with the changed request: Vex regenerates and replaces the entry, and answers 409 for a protected one until it is unprotected. Never edit cache rows by hand.
 - **Scope is engine-side.** Access policy lives in the engine's `ScopePolicy` — compiled from the charter under moss — invisible to and unforgeable by query authors, human or LLM.
 
 ## Working patterns

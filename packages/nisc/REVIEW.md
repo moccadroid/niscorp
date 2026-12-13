@@ -2,6 +2,8 @@
 
 Establish what the app promises, who may do it, and what actually happens when the operation succeeds, fails or repeats. Review the architecture that protects those outcomes. Report the scope you verified and the boundaries you did not reach.
 
+Every review also answers one question: **does the app do what it does as data, or did code grow where data belongs?** An app can pass all of its own checks and still fail that, because they test what it does and not how. A change that makes the app less declarative, less validated or less observable is wrong even if it works.
+
 Read this guide, the app's `AGENTS.md`, the applicable decisions and open questions in `PLAN.md`, and the changed contracts. Rule numbers refer to the installed [AGENTS.md](AGENTS.md). Use [RECIPES.md](RECIPES.md) for patterns and [OPERATIONS.md](OPERATIONS.md) for failure cases and release evidence. Inspect the installed package's own docs for exact runtime behavior. Record discrepancies between the app, its decisions and the installed contract.
 
 ## Choose a review
@@ -51,6 +53,23 @@ console.log({ actions: cards.length, fragments: fragments.length, endpoints: slo
 "
 ```
 
+### Searches that say where to read
+
+These need only a search tool. A match is a place to read, never a finding by itself. Adapt the folders to the app.
+
+| What | Search | Read further when |
+|---|---|---|
+| Functions an action calls, against Vex replays | `\bfn: *'` and `url: *'/api/[a-z/]*vex'` in `src/app` | functions outnumber replays |
+| Entries with a mapping | `mapping:` in `src/app/vex` | there are none, while the server formats |
+| Formatting outside Prism | `Intl\.`, `toLocale` in `src/server`, `src/app`, `src/ui` | any |
+| A person's read served by a machine role | `executeAs` in `src/server`, inside `functions(session)` | the role it names reaches more than the person does |
+| A write through `executeAs` whose answer nobody looks at | `executeAs` in `src/server`, followed where it is handed on under another name | any: it answers `undefined` when refused and `[]` when an update matched no row |
+| A status change whose `where` does not name the old status | `op: *'update'` in `src/app/vex`, and the `where` of each that sets a status | any: two presses both count as the change |
+| A job that reads a list with a fallback to an empty one | `catch\(\[\]\)`, `\?\? \[\]` in `src/server` | any: one refused read turns the whole job into nothing, and it reports success |
+| Roles read in code | `session\.roles`, `principal\.roles` in `src/server` | outside where a principal is resolved |
+| The address and the DOM in the kit | `location\.`, `history\.`, `querySelector` in `src/ui` | outside a declared routing adapter |
+| Files read into data | `FileReader`, `readAsDataURL` in `src/ui` | any |
+
 For custom routes inspect the actual resource mounts. If only source searches are available, report them as matches. Shared builders can emit hundreds of endpoints from one literal. A ratio can suggest where to read, never prove a defect.
 
 ## Follow the work
@@ -79,8 +98,8 @@ Use the [worked failure cases](OPERATIONS.md#writes-and-delivery). Apply each qu
 Review the applicable rules even when behavior checks pass. For a change concentrate on touched boundaries. For a whole architecture review cover every applicable group.
 
 1. **Decisions.** Verify D1–D5 and changed choices have their tier (answered, delegated by name or derived). Check a live claim in each relevant document against the code. Distinguish approved departures, temporary workarounds, unexplained drift and obsolete exceptions. Check scope, protective test and reason to revisit each departure.
-2. **Data path (5–9).** Under Vex, prefer a seeded entry replayed under the caller’s policy. For each function, identify what the entry cannot do. Check policy, freshness and where the words come from when a function reshapes reads. Under plain D3 or D4 verify the equivalent contracts in the handler. For D1 client execution, make no claim of server enforcement from a browser charter.
-3. **Actions and kit (1–4a, 9, 9a, 11, 14).** Validate openers against the action's declared input and data keys. Only the kit and entry render. Check domain names in components and tones, role branches, styling from layouts, cross-component DOM access, shared coordination state and routing outside the adapter. Check for data fetches outside endpoints and files sent over the socket. Formatting and sentences made from data belong in Prism. Derive dates from the app's scoped clock.
+2. **Data path (5–9).** Under Vex, prefer a seeded entry replayed under the caller’s policy. A function is the way out for what an entry cannot do: mail, signing, files, push, a model, parsing an upload, what lives in the person's shell rather than in rows, a write that may touch only some columns, a refusal no row rule or mutation `where` can say. For each function, say which of these it is. One that replays entries and reshapes their rows is a read in disguise, and it costs three things: the person's own policy no longer decides what they see, a reactive entry behind it answers once and nothing follows it, and its words are built where Prism cannot check them. Under plain D3 or D4 verify the equivalent contracts in the handler. For D1 client execution, make no claim of server enforcement from a browser charter.
+3. **Actions and kit (1–4a, 9, 9a, 11, 14).** Validate openers against the action's declared input and data keys. Only the kit and entry render. Check domain names in components and tones, styling from layouts, cross-component DOM access, shared coordination state and routing outside the adapter. A layout that branches on a flag computed from the person's roles (`canChange`, `isStaff`) is a role branch: the difference belongs in an action only some are granted, or in a served variant. Check for data fetches outside endpoints and files sent over the socket. Formatting and sentences made from data belong in Prism. Derive dates from the app's scoped clock.
 4. **Manifest (7a, 7b, 10–11b).** Verify JSON purity and schema parsing on assembled artifacts. Distinguish module-load builders from runtime helpers. Inspect the installed manifest's allowed code seams, unused endpoint handlers, per-shell observers, generated artifacts and publication rights. Resolve wildcard grants against the introspected database including engine tables. Check grants for `public`, individual roles and combinations the app actually issues.
 5. **Session and rendering (2a, 11b, 12).** Confirm clean adoption with the real terminal at relevant widths, private signed-in responses (`private, no-store`) and anonymous-only static exports. Verify sign-in, revocation and reconnect. An HTTP sign-in sets the session cookie on the response and keeps the token out of script-visible state.
 6. **Boundaries and style (13–16).** Parse external input strictly. For a whole card passed to a function inspect the fields it accepts and actually uses. Check model schemas, prompt constraints and validation. Read the compiler-based style gate and its documented shim exceptions. Inspect the reasons behind shape allowances and any new function debt.
@@ -107,12 +126,12 @@ Rank by consequence. Record the category separately, such as correctness, author
 | Severity | Consequence |
 |---|---|
 | Critical | Unauthorized disclosure or control, irreversible data loss or materially incorrect transactions. |
-| High | Wrong outcomes, lost obligations or a major workflow unavailable without intervention. |
-| Medium | Recoverable defects, architectural drift with a demonstrated cost or significant maintenance risk. |
+| High | Wrong outcomes, lost obligations or a major workflow unavailable without intervention. Also code where data belongs: reads, policy or formatting moved out of entries and into functions. |
+| Medium | Recoverable defects, or another rule broken in one place: what goes stale, or what can no longer be checked. |
 | Low | Local clarity, style or minor improvements. |
 
 Use **reproduced** for an observed result under stated conditions and **traced** for a consequence established from the code. Keep unresolved hypotheses in **open questions**. A confirmed mechanism and the probability of its production trigger can have different evidence.
 
 For each finding give severity, category, confidence, the applicable rule or product decision, file and line, triggering conditions, expected and actual outcome, evidence, impact, smallest correction and a regression check. Quote only the relevant fragment. Omit private payloads. Distinguish existing issues from changes introduced by this revision.
 
-Close with what holds, what remains unexamined and the most valuable next action. When there are no verified findings, say so plainly and still give the coverage and limits.
+Close with what is done right, what remains unexamined and the most valuable next action. When there are no verified findings, say so plainly and still give the coverage and limits.

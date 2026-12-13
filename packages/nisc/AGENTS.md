@@ -8,7 +8,7 @@
 >
 > **Reviewing?** Start with [REVIEW.md](REVIEW.md). It covers a change, the architecture or a release. A check proves only the cases it exercises.
 >
-> [RECIPES.md](RECIPES.md) holds the worked example, package choices, generated artifacts, Vex patterns and project tree. Read the applicable section before using that pattern. For writes with consequences, complete reads, external systems and deployment, follow [OPERATIONS.md](OPERATIONS.md) as well.
+> [RECIPES.md](RECIPES.md) has the worked example, package choices, generated artifacts, Vex patterns and project tree. Read the applicable section before using that pattern. For writes with consequences, complete reads, external systems and deployment, follow [OPERATIONS.md](OPERATIONS.md) as well.
 
 For agents generating or reviewing a nisc application. This file states the application-level rules, and it presumes no app that came before it. It is not the whole specification:
 
@@ -77,7 +77,7 @@ Start with the behavior the user wants changed and what must keep working. Read 
 1. Trace one real path from the person's action, job or incoming request through the policy, rows and effects to what somebody sees. Find the other callers, including old clients, saved documents and jobs still in flight.
 2. State the outcome to preserve, the intended difference and who may cause it. For a defect, reproduce it first. Add a check that distinguishes the old and new outcomes.
 3. Change the owning artifacts and the smallest necessary seams. Coordinate changes to stored data with readers still running during a deploy (rules 17–20).
-4. Run the affected checks and the app's required gates. Review the change against [REVIEW.md](REVIEW.md), including the other end of every changed contract. Record changed decisions, retire obsolete exceptions and say what remains unverified.
+4. Run the affected checks and the app's required gates. Review the change against [REVIEW.md](REVIEW.md), including the other end of every changed contract. A change that makes the app less declarative, less validated or less observable is wrong even if it works. Record changed decisions, retire obsolete exceptions and say what remains unverified.
 
 An approved departure names the rule, the specific scope, who decided, why, the check protecting the underlying behavior and when to revisit it. An allowance in source alone is no approval. Do not spread an exception to a new case by analogy.
 
@@ -345,7 +345,7 @@ For a new app, follow these steps. If a scaffold already exists, confirm the cho
 6. **Writes** — per D4. Prove a round trip through the writer, persisted state and another reader. Exercise refusal, repeat and recovery wherever applicable.
 7. **Checks and polish** — a check per feature, including empty, pending and failed states. Verify the interactions people depend on.
 
-Each step ends with its relevant checks and a change review. Follow the app's cadence for the complete suite.
+Each step ends with its relevant checks passing and a change review. Follow the app's cadence for the complete suite.
 
 ## Verification
 
