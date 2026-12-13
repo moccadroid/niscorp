@@ -1,13 +1,13 @@
 import { it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
 import { seedCache } from '../../src/cache/seed.js';
 import { handleQuery } from '../../src/handler.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
-const db = new PGlite();
+const db = freshDatabase();
 const policy: ScopePolicy = { default: 'deny', entities: { tasks: { read: [{ match: 'tenant_id', to: 'tenantId' }] } } };
 const engine = createQueryEngine({ adapter: createPostgresAdapter({ pool: createPglitePool(db) }), scope: policy });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
@@ -11,6 +11,7 @@ import type { CacheBackend } from '../../src/cache/cache.types.js';
 import type { Query } from '../../src/schemas/query.schema.js';
 import type { QueryEngineConfig, QueryEngine } from '../../src/types.js';
 import type { QueryResponse } from '../../src/schemas/request.schema.js';
+import { freshDatabase } from '../fresh-database';
 
 const PEOPLE = 12;
 const shape = [{ id: 0 }];
@@ -23,7 +24,7 @@ const durableCache = async (db: PGlite): Promise<CacheBackend> => {
 };
 
 const world = async (config: QueryEngineConfig['config'] = { defaultLimit: 5, maxLimit: 8 }, generated: Query = all, durable = false) => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(`CREATE TABLE people (id serial PRIMARY KEY, name text NOT NULL); INSERT INTO people (name) SELECT 'P' || g FROM generate_series(1, ${PEOPLE}) AS g;`);
   const cache = durable ? await durableCache(db) : createMemoryCache();
   const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -10,8 +9,9 @@ import { vex as vexHono } from '../../src/adapters/hono/index.js';
 import { vex as vexExpress } from '../../src/adapters/express/index.js';
 import type { MutationClient } from '../../src/mutations/engine.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 const engine = createQueryEngine({ adapter: createPostgresAdapter({ pool }) });
 

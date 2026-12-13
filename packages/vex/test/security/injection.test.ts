@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -13,6 +12,7 @@ import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { MutationDefinition } from '../../src/mutations/schema.js';
 import type { Row } from '../../src/adapters/adapter.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE notes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, body TEXT, score INT);
@@ -34,7 +34,7 @@ const policy: ScopePolicy = {
 const scope = { tenantId: 'acme' };
 const SUBQUERY = '(SELECT secret FROM secrets LIMIT 1)';
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 const adapter = createPostgresAdapter({ pool });
 const engine = createQueryEngine({ adapter, scope: policy });

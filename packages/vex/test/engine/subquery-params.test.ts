@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
@@ -7,6 +6,7 @@ import { seedCache } from '../../src/cache/seed.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
 import type { Query } from '../../src/schemas/query.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const counted = (table: string, column: string, key: string): Query => ({
   from: [table],
@@ -45,7 +45,7 @@ const policy: ScopePolicy = {
 };
 
 describe('subqueries — each binds its own parameters', () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   const adapter = createPostgresAdapter({ pool: createPglitePool(db) });
   const shape = { customers: 0, orders: 0 };
 

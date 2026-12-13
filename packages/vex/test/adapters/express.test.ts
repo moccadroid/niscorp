@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { vex } from '../../src/adapters/express/index.js';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
@@ -11,6 +10,7 @@ import type { QueryEngine } from '../../src/types.js';
 import type { DatabaseAdapter, CompiledQuery, BoundParams, Row } from '../../src/adapters/adapter.types.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ResolvedQuery } from '../../src/engine/engine.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const TEST_SCHEMA: DatabaseSchema = {
   entities: [
@@ -194,7 +194,7 @@ describe('express adapter', () => {
 });
 
 describe('express adapter with per-request policy hooks', () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   const engine = createQueryEngine({ adapter: createPostgresAdapter({ pool: createPglitePool(db) }) });
   const behaviors = {
     tasks: {

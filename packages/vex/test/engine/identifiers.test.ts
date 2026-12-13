@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -10,6 +9,7 @@ import type { MutationDefinition } from '../../src/mutations/schema.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 // A table named by a reserved word, one with capitals, and columns with capitals:
 // each only reachable when the statement quotes it.
@@ -22,7 +22,7 @@ const DDL = `
 
 const open: ScopePolicy = { default: 'allow', entities: {} };
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 let engine: QueryEngine;
 let schema: DatabaseSchema;

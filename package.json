@@ -11,7 +11,7 @@
     "preinstall": "npx only-allow pnpm",
     "build": "turbo build",
     "dev": "turbo dev",
-    "test": "turbo test",
+    "test": "turbo test --concurrency=1",
     "typecheck": "turbo typecheck",
     "lint": "eslint --max-warnings 0 \"apps/lab/lyra/src/**/*.ts\" packages/moss/src packages/tide/src/store/postgres packages/tide/src/driver.ts \"packages/charter/src/**/*.ts\"",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",

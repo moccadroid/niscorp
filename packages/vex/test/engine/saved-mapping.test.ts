@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { compile, execute } from '@niscorp/prism';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import type { SignalClient } from '@niscorp/cortex';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
@@ -13,6 +13,7 @@ import type { CacheBackend } from '../../src/cache/cache.types.js';
 import type { Query } from '../../src/schemas/query.schema.js';
 import type { ScopeValues } from '../../src/scope/scope.types.js';
 import type { MapToShape } from '../../src/types.js';
+import { freshDatabase } from '../fresh-database';
 
 const named: Query = { from: ['people'], fields: ['people.id', 'people.name'], sort: [{ field: 'people.id', dir: 'asc' }] };
 const shape = [{ id: 0, name: '' }];
@@ -28,7 +29,7 @@ const asTheyAre: MapToShape = async (rows, wanted) => {
 };
 
 const world = async (cacheOf: (db: PGlite) => Promise<CacheBackend> = async () => createMemoryCache(), mapToShape: MapToShape = asTheyAre) => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(`CREATE TABLE people (id serial PRIMARY KEY, name text NOT NULL); INSERT INTO people (name) VALUES ('Ada'), ('Ben');`);
   const asked: { key: string; scope: ScopeValues | undefined }[] = [];
   const inner = await cacheOf(db);

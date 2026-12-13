@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
+import { freshDatabase } from '../fresh-database';
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('an engine that mints a fingerprint for every generated query', () => {
   it('remembers only the most recent fingerprints it warned about, so it does not grow without end', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     await db.exec(`CREATE TABLE notes (id TEXT PRIMARY KEY); INSERT INTO notes VALUES ('n1');`);
     const engine = createQueryEngine({
       adapter: createPostgresAdapter({ pool: createPglitePool(db) }),

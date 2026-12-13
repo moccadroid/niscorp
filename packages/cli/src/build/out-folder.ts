@@ -17,12 +17,12 @@ const describe = (error: unknown): string => {
   return typeof path === 'string' ? `${code} on ${path}` : code;
 };
 
-export const isWithin = (folder: string, path: string): boolean => {
+const isWithin = (folder: string, path: string): boolean => {
   const way = relative(folder, path);
   return way === '' || (way !== '..' && !way.startsWith(`..${sep}`) && !isAbsolute(way));
 };
 
-export const realOf = (path: string): string => {
+const realOf = (path: string): string => {
   try {
     return realpathSync.native(path);
   } catch (error) {
@@ -45,7 +45,7 @@ const absentThroughAFile = <T>(read: () => T): T | undefined => {
 const lstatOf = (path: string): Stats | undefined => absentThroughAFile(() => lstatSync(path, { throwIfNoEntry: false }));
 
 // The same entry, by the system's own id when both exist (a link is not followed, case is as the system treats it).
-export const isDefaultOut = (out: string, root: string): boolean => {
+const isDefaultOut = (out: string, root: string): boolean => {
   const defaultOut = join(root, 'out');
   const [given, own] = [out, defaultOut].map((path) => absentThroughAFile(() => lstatSync(path, { bigint: true, throwIfNoEntry: false })));
   if (given !== undefined && own !== undefined && given.ino !== 0n) return given.dev === own.dev && given.ino === own.ino;
@@ -218,14 +218,14 @@ const stageExport = (parent: string, out: string, dist: string, routes: readonly
 };
 
 // The fresh folder sits beside the export record, under node_modules, which git does not track. It only shows that every file can be made: out/ is emptied and copied from the build.
-export const writeDefaultFolder = (root: string, out: string, dist: string, routes: readonly { path: string; html: string }[]): void => {
+const writeDefaultFolder = (root: string, out: string, dist: string, routes: readonly { path: string; html: string }[]): void => {
   rmSync(stageExport(cacheOf(root), out, dist, routes), { recursive: true, force: true, maxRetries: 3 });
   rmSync(out, { recursive: true, force: true });
   cpSync(dist, out, { recursive: true });
   writeRoutes(out, routes);
 };
 
-export const writeNamedFolder = (root: string, out: string, dist: string, routes: readonly { path: string; html: string }[]): string[] => {
+const writeNamedFolder = (root: string, out: string, dist: string, routes: readonly { path: string; html: string }[]): string[] => {
   const folder = realOf(out);
   if (lstatOf(folder)?.isDirectory() === false) throw new Error(`nisc: --out ${out} is a file, not a folder. Nothing was written.`);
   mkdirSync(folder, { recursive: true });
@@ -237,4 +237,19 @@ export const writeNamedFolder = (root: string, out: string, dist: string, routes
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
+};
+
+export const refuseOut = (out: string, root: string, dist: string): void => {
+  const refusalOf = (folder: string, app: string, built: string): string | undefined =>
+    isWithin(folder, app) ? `the app's folder (${root}) or a folder above it` : isWithin(folder, built) || isWithin(built, folder) ? `the built app (${dist}), a folder inside it or one above it` : undefined;
+  const what = refusalOf(out, root, dist) ?? (isDefaultOut(out, root) ? undefined : refusalOf(realOf(out), realOf(root), realOf(dist)));
+  if (what === undefined) return;
+  throw new Error(`nisc: --out ${out} is ${what}, and an export writes over what is there. Nothing was written. Give the export a folder of its own: \`--out out\`.`);
+};
+
+// The default folder is replaced whole; a named one loses only what its last export wrote. Answers what there is to say about what was left.
+export const writeOut = (root: string, out: string, dist: string, routes: readonly { path: string; html: string }[]): string[] => {
+  if (!isDefaultOut(out, root)) return writeNamedFolder(root, out, dist, routes);
+  writeDefaultFolder(root, out, dist, routes);
+  return [];
 };

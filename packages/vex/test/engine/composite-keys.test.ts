@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { introspectPostgres } from '../../src/adapters/postgres/introspect.js';
@@ -9,6 +8,7 @@ import { executeQuery } from '../../src/engine/executor.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { Query } from '../../src/schemas/query.schema.js';
 import type { Row } from '../../src/adapters/adapter.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE accounts (id TEXT PRIMARY KEY);
@@ -61,7 +61,7 @@ const DDL = `
   UPDATE teams SET lead_id = 'm1';
 `;
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 const adapter = createPostgresAdapter({ pool });
 let schema: DatabaseSchema;

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { createUpgrader, type Sequence } from '@niscorp/strata';
 import { evaluate } from '@niscorp/prism';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
@@ -13,6 +13,7 @@ import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { QueryResponse } from '../../src/schemas/request.schema.js';
 import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
 import type { Query } from '../../src/schemas/query.schema.js';
+import { freshDatabase } from '../fresh-database';
 
 const ANSWERS: Sequence = {
   id: 'app.answers',
@@ -105,7 +106,7 @@ const policy: ScopePolicy = { default: 'allow', entities: {} };
 type World = { engine: QueryEngine; db: PGlite };
 
 const makeWorld = async (upgraded: boolean, columns: QueryEngineConfig['upgradedColumns'] = UPGRADED): Promise<World> => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(DDL);
   const adapter = createPostgresAdapter({ pool: createPglitePool(db) });
   const cache = createMemoryCache();
@@ -230,7 +231,7 @@ describe('reads that name an upgraded column in more than one way', () => {
   });
 
   it('checks and upgrades what the generator’s own test runs read', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     await db.exec(DDL);
     const upgrader = await createUpgrader([ANSWERS, THINGS], { transform: evaluate });
     const probes: unknown[] = [];
@@ -330,7 +331,7 @@ describe('an engine given no upgraded columns', () => {
 
 describe('an engine that cannot upgrade what it was told to', () => {
   it('is refused when it is created without an upgrader, or naming a kind or grammar the upgrader lacks', async () => {
-    const adapter = createPostgresAdapter({ pool: createPglitePool(new PGlite()) });
+    const adapter = createPostgresAdapter({ pool: createPglitePool(freshDatabase()) });
     expect(() => createQueryEngine({ adapter, upgradedColumns: UPGRADED })).toThrow(/no `upgrader`/);
     const upgrader = await createUpgrader([ANSWERS, THINGS], { transform: evaluate });
     expect(() =>
@@ -343,7 +344,7 @@ describe('an engine that cannot upgrade what it was told to', () => {
   });
 
   it('is refused at introspect when an upgraded column or its stamp is missing or not json', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     await db.exec(DDL);
     const upgrader = await createUpgrader([ANSWERS, THINGS], { transform: evaluate });
     const engine = createQueryEngine({

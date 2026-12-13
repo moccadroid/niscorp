@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -7,6 +6,7 @@ import { createMemoryCache } from '../../src/cache/memory.js';
 import { seedCache } from '../../src/cache/seed.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 // Each person may name a manager. Bea and Bia, in tenant B, name Ann, in tenant A.
 const DDL = `
@@ -16,7 +16,7 @@ const DDL = `
 
 const byTenant: ScopePolicy = { default: 'deny', entities: { people: { read: [{ match: 'tenant_id', to: 'tenantId' }] } } };
 
-const db = new PGlite();
+const db = freshDatabase();
 let engine: QueryEngine;
 
 beforeAll(async () => {

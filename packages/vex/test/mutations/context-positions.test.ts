@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { executeWrites } from '../../src/mutations/engine.js';
@@ -7,6 +6,7 @@ import { collectMutationContext } from '../../src/mutations/signature.js';
 import type { MutationDefinition } from '../../src/mutations/schema.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE people (
@@ -25,7 +25,7 @@ const def: MutationDefinition = {
   onConflict: { target: ['email'], set: { name: { $context: 'newName' } } },
 };
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 let schema: DatabaseSchema;
 

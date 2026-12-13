@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { createUpgrader, type Sequence } from '../src';
 import { migrate, readLedger, status, upgradeStore, type StrataPool, type StrataQuery } from '../src/postgres';
+import { freshDatabase } from './fresh-database';
 
 const freshPool = (): StrataPool & { db: PGlite } => {
-  const db = new PGlite();
+  const db = freshDatabase();
   return {
     db,
     query: (text, values) => db.query(text, values),
@@ -129,7 +130,7 @@ describe('migrate — the ledger', () => {
   });
 
   it('a run leaves no timeout of its own on the connection', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     const before = (await db.query<{ lock_timeout: string }>('SHOW lock_timeout')).rows[0];
     const statementBefore = (await db.query<{ statement_timeout: string }>('SHOW statement_timeout')).rows[0];
     await migrate(db, [cache], { lockTimeoutMs: 1234, statementTimeoutMs: 5678 });
@@ -163,7 +164,7 @@ describe('migrate — the ledger', () => {
   });
 
   it('a PGlite works as it is — its methods are called on it, never taken off it', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     expect((await migrate(db, [cache])).applied.map((m) => m.ref)).toEqual(['nisc.vex.cache/1', 'nisc.vex.cache/2']);
     expect((await migrate(db, [cache])).applied).toEqual([]);
     expect((await status(db, [cache])).pending).toEqual([]);
@@ -171,7 +172,7 @@ describe('migrate — the ledger', () => {
   });
 
   it('a transaction whose `query` needs its receiver works — a client handed through as it is', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     const clientOver = (inner: { query: StrataQuery }) => ({
       inner,
       query(this: { inner: { query: StrataQuery } }, text: string, values?: unknown[]) {

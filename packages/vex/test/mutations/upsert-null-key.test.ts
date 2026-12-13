@@ -1,5 +1,4 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -7,13 +6,14 @@ import { seedCache } from '../../src/cache/seed.js';
 import { handleQuery } from '../../src/handler.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const open: ScopePolicy = { default: 'allow', entities: {} };
 const engines: QueryEngine[] = [];
 afterEach(() => engines.splice(0).forEach((engine) => engine.rows.stop()));
 
 const world = async (column: string) => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(`CREATE TABLE t (${column}, title TEXT)`);
   const engine = createQueryEngine({ adapter: createPostgresAdapter({ pool: createPglitePool(db) }) });
   engines.push(engine);

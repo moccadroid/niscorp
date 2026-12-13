@@ -3,9 +3,9 @@ import { createPostgresCache } from '../../src/cache/postgres.js';
 import type { PgPool } from '../../src/cache/postgres.js';
 import type { CacheEntry, OkCacheEntry } from '../../src/cache/cache.types.js';
 import type { CompiledIr } from '@niscorp/prism';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { checksumOf } from '@niscorp/strata';
+import { freshDatabase } from '../fresh-database';
 
 type DbRow = {
   key: string;
@@ -290,7 +290,7 @@ describe('createPostgresCache — the table, through the ledger', () => {
     );
 
   it('init applies the table once and records it; a second init runs nothing', async () => {
-    const pool = createPglitePool(new PGlite());
+    const pool = createPglitePool(freshDatabase());
     const cache = createPostgresCache({ pool });
     await cache.init();
     await cache.init();
@@ -303,7 +303,7 @@ describe('createPostgresCache — the table, through the ledger', () => {
   });
 
   it('a table from before the later columns converges, and its rows survive', async () => {
-    const pool = createPglitePool(new PGlite());
+    const pool = createPglitePool(freshDatabase());
     await pool.query(`CREATE TABLE vex_cache (key text PRIMARY KEY, kind text NOT NULL DEFAULT 'ok', dsl jsonb, created_at timestamptz NOT NULL DEFAULT now())`);
     await pool.query(`INSERT INTO vex_cache (key) VALUES ('kept')`);
     await createPostgresCache({ pool }).init();
@@ -314,13 +314,13 @@ describe('createPostgresCache — the table, through the ledger', () => {
   // Every database with a vex cache has run and recorded this migration. Red
   // means it changed: put it back and append a new one.
   it('nisc.vex.cache/1 is unchanged', async () => {
-    const migration = createPostgresCache({ pool: createPglitePool(new PGlite()) }).sequence.migrations[0];
+    const migration = createPostgresCache({ pool: createPglitePool(freshDatabase()) }).sequence.migrations[0];
     expect(migration).toBeDefined();
     if (migration !== undefined) expect(await checksumOf(migration)).toBe('c2c5ca08a6a53b1de69f70c4cc36ec8b3910aee5f1145b99deb30191d225bf24');
   });
 
   it('touch writes last_used_at and leaves the rest of the row as stored', async () => {
-    const pool = createPglitePool(new PGlite());
+    const pool = createPglitePool(freshDatabase());
     const cache = createPostgresCache({ pool });
     await cache.init();
     await cache.set('k', { kind: 'ok', dsl: { from: ['users'], fields: ['users.id'] }, createdAt: Date.now(), protected: true });
@@ -332,7 +332,7 @@ describe('createPostgresCache — the table, through the ledger', () => {
   });
 
   it('a cache under another name is its own sequence', () => {
-    const pool = createPglitePool(new PGlite());
+    const pool = createPglitePool(freshDatabase());
     expect(createPostgresCache({ pool }).sequence.id).toBe('nisc.vex.cache');
     expect(createPostgresCache({ pool, schema: 'ops', table: 'Query_Cache' }).sequence.id).toBe('nisc.vex.cache.ops-query-cache');
   });

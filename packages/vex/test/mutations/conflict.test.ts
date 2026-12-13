@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { executeMutation } from '../../src/mutations/engine.js';
 import type { MutationClient } from '../../src/mutations/engine.js';
@@ -10,6 +9,7 @@ import { VexError } from '../../src/errors.js';
 import { VexScopeError } from '../../src/scope/apply.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const field = (name: string, normalizedType = 'string', primaryKey = false) => ({
   name,
@@ -246,7 +246,7 @@ describe('onConflict scope', () => {
   });
 
   it('a match on a conflict-target column bounds the DO UPDATE when the insert does not pin that column', async () => {
-    const db = new PGlite();
+    const db = freshDatabase();
     await db.exec(`
       CREATE TABLE memberships (id text PRIMARY KEY, studio_id text NOT NULL, person_id text NOT NULL, notes text, UNIQUE (studio_id, person_id));
       INSERT INTO memberships VALUES ('m_1', 'studio_1', 'p1', 'ours'), ('m_2', 'studio_2', 'p1', 'theirs');

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
@@ -14,6 +14,7 @@ import type { QueryEngine } from '../../src/types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { QueryResponse } from '../../src/schemas/request.schema.js';
 import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
+import { freshDatabase } from '../fresh-database';
 
 const TABLES = `
   CREATE TABLE teachers (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL);
@@ -44,7 +45,7 @@ const VIEWS = `
 `;
 
 const databaseWith = async (ddl: string): Promise<PGlite> => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(ddl);
   return db;
 };
@@ -151,7 +152,7 @@ describe('views, read as entities where they are listed', () => {
   });
 
   it('a function of an extension is used only where `viewExtensions` lists the extension', async () => {
-    const db = new PGlite({ extensions: { pg_trgm } });
+    const db = freshDatabase({ extensions: { pg_trgm } });
     await db.exec(`${TABLES}
       CREATE EXTENSION pg_trgm;
       CREATE VIEW fuzzy_teachers AS SELECT id, similarity(name, 'Ada') AS likeness FROM teachers;

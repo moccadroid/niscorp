@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
@@ -11,6 +11,7 @@ import type { DatabaseAdapter } from '../../src/adapters/adapter.types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { QueryResponse } from '../../src/schemas/request.schema.js';
 import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE houses (id TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -66,7 +67,7 @@ const policy: ScopePolicy = { default: 'allow', entities: {} };
 type World = { engine: QueryEngine; db: PGlite; queries: () => number };
 
 const makeWorld = async (): Promise<World> => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(DDL);
   const pool = createPglitePool(db);
   const inner = createPostgresAdapter({ pool });

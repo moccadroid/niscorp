@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
@@ -13,6 +12,7 @@ import { VexError } from '../../src/errors.js';
 import type { MutationClient } from '../../src/mutations/engine.js';
 import type { MutationDefinition } from '../../src/mutations/schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE lists (
@@ -63,7 +63,7 @@ const A = { tenantId: 'tenant-a' };
 const B = { tenantId: 'tenant-b' };
 
 const world = async () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(DDL);
   const pool = createPglitePool(db);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

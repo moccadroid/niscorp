@@ -3,24 +3,13 @@ import { distOf, loadProject, say } from '../project';
 import type { CommandOptions, NiscProject } from '../project';
 import { build } from './build';
 import type { BuildResult } from './build';
-import { isDefaultOut, isWithin, realOf, writeDefaultFolder, writeNamedFolder } from './out-folder';
+import { refuseOut, writeOut } from './out-folder';
 
 const write = (options: CommandOptions, project: NiscProject, out: string, routes: readonly { path: string; html: string }[]): void => {
-  const dist = distOf(options.root, project);
-  const isDefault = isDefaultOut(out, options.root);
-  if (isDefault) writeDefaultFolder(options.root, out, dist, routes);
-  const said = isDefault ? [] : writeNamedFolder(options.root, out, dist, routes);
+  const said = writeOut(options.root, out, distOf(options.root, project), routes);
   say(options)('');
   say(options)(`nisc: ${routes.length} paths written to ${out}`);
   for (const line of said) say(options)(line);
-};
-
-const refuseOut = (out: string, root: string, dist: string): void => {
-  const refusalOf = (folder: string, app: string, built: string): string | undefined =>
-    isWithin(folder, app) ? `the app's folder (${root}) or a folder above it` : isWithin(folder, built) || isWithin(built, folder) ? `the built app (${dist}), a folder inside it or one above it` : undefined;
-  const what = refusalOf(out, root, dist) ?? (isDefaultOut(out, root) ? undefined : refusalOf(realOf(out), realOf(root), realOf(dist)));
-  if (what === undefined) return;
-  throw new Error(`nisc: --out ${out} is ${what}, and an export writes over what is there. Nothing was written. Give the export a folder of its own: \`--out out\`.`);
 };
 
 export const exportSite = async (options: CommandOptions): Promise<{ written: boolean; result: BuildResult; out: string }> => {

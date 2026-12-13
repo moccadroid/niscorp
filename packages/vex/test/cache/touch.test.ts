@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
@@ -9,11 +8,12 @@ import { createQueryEngine } from '../../src/engine/runtime.js';
 import { handleQuery } from '../../src/handler.js';
 import type { CacheBackend, CacheEntry } from '../../src/cache/cache.types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const policy: ScopePolicy = { default: 'allow', entities: {} };
 
 const makeWorld = async () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   await db.exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL); INSERT INTO notes VALUES ('n1', 'hello');`);
   const memory = createMemoryCache();
   const stamps: string[] = [];
@@ -96,7 +96,7 @@ describe('a stamp writes lastUsedAt alone', () => {
     ['a read', 'notes/all', {}],
     ['a write', 'notes/edit', { id: 'n1', body: 'edited' }],
   ])('%s replay keeps a change another writer made after the replay read the entry', async (_, fingerprint, context) => {
-    const db = new PGlite();
+    const db = freshDatabase();
     await db.exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL); INSERT INTO notes VALUES ('n1', 'hello');`);
     const memory = createMemoryCache();
     await seedCache(memory, [

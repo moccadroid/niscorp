@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -11,6 +10,7 @@ import type { Query } from '../../src/schemas/query.schema.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { GenerateDsl, GenerationCaller } from '../../src/types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE notes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, body TEXT, due DATE);
@@ -33,7 +33,7 @@ const byTenant: ScopePolicy = {
   },
 };
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 const adapter = createPostgresAdapter({ pool });
 let schema: DatabaseSchema;

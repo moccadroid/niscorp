@@ -2,10 +2,10 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import type { SignalClient } from '@niscorp/cortex';
 import type { DatabaseAdapter, PgPool, Query, QueryEngine, QueryEngineConfig, ScopePolicy, ScopeValues, SeedEntry } from '../../src/index.js';
 import type { VexExpressResponse } from '../../src/adapters/express/index.js';
+import { freshDatabase } from '../fresh-database';
 
 // Reads `dist/` as it was last built. The turbo `test` task builds first;
 // `vitest` run directly does not.
@@ -99,7 +99,7 @@ const PAIRS = [
 ] as const;
 
 describe('the built entries, one class in several copies', () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   let core: Core;
   let esmCore: Core;
   let adapter: DatabaseAdapter;

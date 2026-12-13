@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { introspectPostgres } from '../../src/adapters/postgres/introspect.js';
 import { computeSchemaFingerprint } from '../../src/cache/hash.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE members (member_id TEXT PRIMARY KEY, name TEXT NOT NULL, gone TEXT);
@@ -14,7 +15,7 @@ const DDL = `
 describe('introspection reads comments as descriptions', () => {
   let db: PGlite;
   beforeAll(async () => {
-    db = new PGlite();
+    db = freshDatabase();
     await db.exec(DDL);
   });
   afterAll(async () => {

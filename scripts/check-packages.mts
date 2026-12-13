@@ -1,16 +1,20 @@
-import { execFileSync, execSync } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { builtinModules } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import ts from 'typescript';
+import { atOnce } from './at-once.mts';
 
 const root = resolve(import.meta.dirname, '..');
 
-// execFileSync cannot spawn a .cmd on Windows: a tool is its JS entry run by
+const [inShell, execute] = [promisify(exec), promisify(execFile)];
+
+// execFile cannot spawn a .cmd on Windows: a tool is its JS entry run by
 // this node, and pnpm goes through the shell there as one command string.
-type Spawn = (cwd: string) => string;
-const nodeRun = (args: readonly string[]): Spawn => (cwd) => execFileSync(process.execPath, args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+type Spawn = (cwd: string) => Promise<string>;
+const nodeRun = (args: readonly string[]): Spawn => async (cwd) => (await execute(process.execPath, args, { cwd })).stdout;
 const tool = (pkg: string, name: string, args: readonly string[]): Spawn => {
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'node_modules', pkg, 'package.json'), 'utf8'));
   const bins = isRecord(manifest) ? manifest['bin'] : undefined;
@@ -18,10 +22,8 @@ const tool = (pkg: string, name: string, args: readonly string[]): Spawn => {
   if (typeof entry !== 'string') throw new Error(`${pkg}: no bin named ${name}`);
   return nodeRun([join(root, 'node_modules', pkg, entry), ...args]);
 };
-const pnpm = (args: readonly string[]): Spawn => (cwd) =>
-  process.platform === 'win32'
-    ? execSync(['pnpm', ...args.map((arg) => `"${arg}"`)].join(' '), { cwd, stdio: 'pipe', encoding: 'utf8' })
-    : execFileSync('pnpm', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+const pnpm = (args: readonly string[]): Spawn => async (cwd) =>
+  (process.platform === 'win32' ? await inShell(['pnpm', ...args.map((arg) => `"${arg}"`)].join(' '), { cwd }) : await execute('pnpm', args, { cwd })).stdout;
 
 // ink is ESM-only with top-level await, so these subpaths cannot offer a
 // `require` condition.
@@ -77,15 +79,21 @@ const atLeast = (version: readonly number[], floor: readonly number[]): boolean 
   return true;
 };
 
+// What `run` is given waits for `settle`; its result stands where it was asked for.
+const waiting: (() => Promise<void>)[] = [];
 const run = (label: string, spawn: Spawn, cwd: string): void => {
-  try {
-    spawn(cwd);
-    results.push({ label, ok: true });
-  } catch (error) {
-    const detail = isRecord(error) ? `${String(error['stdout'] ?? '')}${String(error['stderr'] ?? '')}` : String(error);
-    results.push({ label, ok: false, detail: detail.trim() });
-  }
+  const result: (typeof results)[number] = { label, ok: false };
+  results.push(result);
+  waiting.push(async () => {
+    try {
+      await spawn(cwd);
+      result.ok = true;
+    } catch (error) {
+      result.detail = (isRecord(error) ? `${String(error['stdout'] ?? '')}${String(error['stderr'] ?? '')}` : String(error)).trim();
+    }
+  });
 };
+const settle = (): Promise<void> => atOnce(6, waiting.splice(0));
 
 const packagesDir = join(root, 'packages');
 const packages = readdirSync(packagesDir).map((name) => {
@@ -128,6 +136,7 @@ for (const { dir, manifest } of packages) {
     dir,
   );
 }
+await settle();
 
 // Static imports only: an `import()` is how a feature loads an optional peer
 // on demand.
@@ -184,12 +193,14 @@ for (const { dir, manifest } of packages) {
 const scratch = mkdtempSync(join(tmpdir(), 'nisc-pack-'));
 try {
   const tarballs: Record<string, string> = {};
-  for (const { dir, manifest } of packages) {
-    // `pnpm pack` is what rewrites `workspace:^` into a real range.
-    const out = pnpm(['pack', '--pack-destination', scratch])(dir);
-    const file = out.trim().split('\n').at(-1) ?? '';
-    tarballs[manifest.name] = `file:${file}`;
-  }
+  await atOnce(
+    6,
+    packages.map(({ dir, manifest }) => async () => {
+      // `pnpm pack` is what rewrites `workspace:^` into a real range.
+      const out = await pnpm(['pack', '--pack-destination', scratch])(dir);
+      tarballs[manifest.name] = `file:${out.trim().split('\n').at(-1) ?? ''}`;
+    }),
+  );
 
   const peers: Record<string, string> = {};
   for (const { manifest } of packages) {
@@ -216,6 +227,7 @@ try {
   // hides the undeclared import this check exists to catch.
   writeFileSync(join(scratch, '.npmrc'), 'hoist=false\n');
   run('install tarballs', pnpm(['install', '--ignore-workspace', '--reporter=silent']), scratch);
+  await settle();
 
   if (results.at(-1)?.ok === true) {
     for (const { manifest } of packages) {
@@ -262,6 +274,7 @@ try {
     probe(`second zod: nova palette`, `
       const { paletteEntryOf } = await import('@niscorp/nova');
       const out = paletteEntryOf('Probe', { propsSchema: schema });`);
+    await settle();
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });

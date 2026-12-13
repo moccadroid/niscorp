@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -9,6 +8,7 @@ import { computeSchemaFingerprint } from '../../src/cache/hash.js';
 import { executeWrites } from '../../src/mutations/engine.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { Query } from '../../src/schemas/query.schema.js';
+import { freshDatabase } from '../fresh-database';
 
 // The tables are only in `app`; the connection's search_path reads `public`.
 const DDL = `
@@ -28,7 +28,7 @@ const tagged: Query = {
   filter: { exists: { from: ['tags'], filter: { eq: ['tags.task_id', 'tasks.id'] } } },
 };
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 
 const engineOver = async (qualifyTables: boolean) => {

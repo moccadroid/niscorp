@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { executeWrites } from '../../src/mutations/engine.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE EXTENSION vector;
@@ -17,7 +17,7 @@ const DDL = `
 
 const policy: ScopePolicy = { default: 'deny', entities: { nodes: { public: true } } };
 
-const db = new PGlite({ extensions: { vector } });
+const db = freshDatabase({ extensions: { vector } });
 const pool = createPglitePool(db);
 let schema: DatabaseSchema;
 

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -10,6 +9,7 @@ import { VexError } from '../../src/errors.js';
 import type { Query } from '../../src/schemas/query.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
 import type { GenerateDsl, GenerationCaller } from '../../src/types.js';
+import { freshDatabase } from '../fresh-database';
 
 const BEHAVIORS: ScopeBehaviors = {
   people: { default: { insert: [{ set: 'id', to: 'userId' }] }, personal: { update: [{ match: 'id', to: 'userId' }] } },
@@ -56,7 +56,7 @@ describe('describeCaller', () => {
 });
 
 describe('a generation is told who its caller is', () => {
-  const db = new PGlite();
+  const db = freshDatabase();
   const pool = createPglitePool(db);
   const adapter = createPostgresAdapter({ pool });
   const reader: ScopePolicy = { default: 'deny', entities: { people: { read: [] } } };

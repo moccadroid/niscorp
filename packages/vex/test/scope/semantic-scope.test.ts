@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
@@ -7,6 +6,7 @@ import { createQueryEngine } from '../../src/engine/runtime.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
 import { seedCache } from '../../src/cache/seed.js';
 import type { QueryEngine } from '../../src/types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE EXTENSION vector;
@@ -17,7 +17,7 @@ const DDL = `
 const VECTORS: Record<string, number[]> = { cats: [1, 0], dogs: [0, 1] };
 const embed = async (text: string): Promise<number[]> => VECTORS[text] ?? [0, 0];
 
-const db = new PGlite({ extensions: { vector } });
+const db = freshDatabase({ extensions: { vector } });
 let engine: QueryEngine;
 
 beforeAll(async () => {

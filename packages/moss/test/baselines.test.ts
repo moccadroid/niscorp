@@ -54,7 +54,8 @@ describe('boot — every owner through one ledger', () => {
     const ledger = await readLedger(pool);
     expect(ledger.map((r) => `${r.sequence}/${r.n}`)).toEqual(['nisc.moss/1', 'nisc.moss/2', 'nisc.moss/3', 'nisc.moss/4', 'nisc.moss/5', 'nisc.moss/6', 'nisc.moss.sessions/1', 'nisc.vex.cache/1', 'nisc.vex.cache/2']);
 
-    await quietly(() => createServer(app, { pool, db: pool, session: 'sessions', migrations: 'verify' }));
+    const served = await quietly(() => createServer(app, { pool, db: pool, session: 'sessions', migrations: 'verify' }));
+    served.close();
     expect((await readLedger(pool)).length).toBe(9);
 
     // What a charter grants of the two tables of what was saved is kept to the caller's own rows, as moss's
@@ -190,6 +191,7 @@ describe('boot — every owner through one ledger', () => {
     const many = await cy.inForce();
     expect(many).toHaveLength(501);
     expect(new Set(many.map((version) => version.id)).size).toBe(501);
+    booted.close();
   });
 
   it('a boot that sets nothing only checks: a database nobody migrated is refused, with what to run — and nothing is created', async () => {
@@ -208,7 +210,8 @@ describe('boot — every owner through one ledger', () => {
     const pool = createPglitePool(freshDatabase());
     await pool.query(`CREATE TABLE integrations (id text PRIMARY KEY, url text NOT NULL, key_hash text, status text NOT NULL DEFAULT 'pending')`);
     await pool.query(`INSERT INTO integrations (id, url) VALUES ('acme', 'https://acme.example')`);
-    await quietly(() => createServer(app, { pool, db: pool, session: 'dev-open', migrations: 'apply' }));
+    const served = await quietly(() => createServer(app, { pool, db: pool, session: 'dev-open', migrations: 'apply' }));
+    served.close();
     const { rows } = await pool.query(`SELECT id, reach, phrasebook, extension FROM integrations`);
     expect(rows).toEqual([{ id: 'acme', reach: [], phrasebook: {}, extension: null }]);
   });

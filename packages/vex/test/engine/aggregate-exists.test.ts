@@ -1,11 +1,11 @@
 import { it, expect, beforeAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
 import type { Query } from '../../src/schemas/query.schema.js';
+import { freshDatabase } from '../fresh-database';
 
-const db = new PGlite();
+const db = freshDatabase();
 const adapter = createPostgresAdapter({ pool: createPglitePool(db) });
 const dsl: Query = {
   from: ['tasks'],

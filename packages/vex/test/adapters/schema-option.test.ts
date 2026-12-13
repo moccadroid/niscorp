@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -9,6 +8,7 @@ import { executeWrites } from '../../src/mutations/engine.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 // Both schemas have a `notes` table, and the connection's search_path reads `public`.
 const DDL = `
@@ -19,7 +19,7 @@ const DDL = `
 
 const open: ScopePolicy = { default: 'allow', entities: {} };
 
-const db = new PGlite();
+const db = freshDatabase();
 const pool = createPglitePool(db);
 let engine: QueryEngine;
 let schema: DatabaseSchema;

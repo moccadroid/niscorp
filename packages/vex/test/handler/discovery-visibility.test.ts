@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
@@ -9,6 +8,7 @@ import { handleDiscovery, handleQuery } from '../../src/handler.js';
 import { vex as vexHono } from '../../src/adapters/hono/index.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import { freshDatabase } from '../fresh-database';
 
 const DDL = `
   CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT);
@@ -19,7 +19,7 @@ const DDL = `
 
 const notesOnly: ScopePolicy = { default: 'deny', entities: { notes: { public: true } } };
 
-const db = new PGlite();
+const db = freshDatabase();
 const cache = createMemoryCache();
 let engine: QueryEngine;
 
