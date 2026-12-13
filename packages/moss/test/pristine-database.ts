@@ -11,12 +11,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const database of made.duringTest ?? []) {
-    if (database.closed) continue;
-    // A server that was just closed may have a read under way: this waits behind it.
-    await database.query('SELECT 1');
-    await database.close();
-  }
+  for (const database of made.duringTest ?? []) if (!database.closed) await database.close();
   delete made.duringTest;
 });
 
