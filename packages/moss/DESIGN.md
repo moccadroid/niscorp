@@ -638,7 +638,10 @@ resolves the principal's identity for that as it does for a request, and the app
 reader. A principal named to `invalidateIdentity` does not wait for it: their
 shells are reset, and the follows end with them. Anybody else whose roles changed
 (an `invalidateTag`, or a row nobody told moss about) keeps their shell, and it is
-this that narrows what its open reads answer.
+this that narrows what its open reads answer. For the row nobody told moss about
+that takes a `sessionRevalidateMs` above `0`: with none an identity is resolved
+once and kept for as long as it is asked for, which an open read does every
+minute.
 
 The follow ends when the call's signal aborts (nova aborts it on unmount),
 when the last subscriber leaves (nova unsubscribes when a newer call to the

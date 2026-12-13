@@ -306,6 +306,34 @@ describe('live rows — following', () => {
     live.stop();
   });
 
+  it('a read slower than the TTL is waited for, not made again beside itself', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 100 });
+    let out = 0;
+    let most = 0;
+    let value = 0;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: async () => {
+        out += 1;
+        most = Math.max(most, out);
+        value += 1;
+        const read = value;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        out -= 1;
+        return [{ value: read }];
+      },
+    };
+    const reading = live.read('k', source);
+    await flush(1_000);
+    const told: Row[][] = [];
+    live.follow('k', source, await reading, { deliver: (next) => told.push(next) }, new AbortController().signal);
+    await flush(3_500);
+    expect(most).toBe(1);
+    expect(told.length).toBeGreaterThanOrEqual(3);
+    live.stop();
+  });
+
   it('nothing is read after a stop, though a re-check was on its way', async () => {
     vi.useFakeTimers();
     const live = createLiveRows({ ttlMs: 1_000 });

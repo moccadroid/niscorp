@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Hono } from 'hono';
 import { VEX_LIVE_ENV, vex } from '../../src/adapters/hono/index.js';
@@ -54,7 +55,7 @@ const NOTHING: ScopePolicy = { default: 'deny', entities: {} };
 
 type Lesson = { id: string; name: string; day: string; house: string };
 
-type Person = { scope: () => ScopeValues | Promise<ScopeValues>; policy: ScopePolicy; atReach?: ScopePolicy };
+type Person = { scope: () => ScopeValues | Promise<ScopeValues>; policy: ScopePolicy | undefined; atReach?: ScopePolicy };
 
 let lessons: Lesson[];
 let people: Record<string, Person>;
@@ -100,7 +101,7 @@ beforeEach(async () => {
     embedded.push(said);
     return [1, 0];
   };
-  engine = createQueryEngine({ adapter, cache, embed, onEvent: (event) => events.push(event), rows: { ttlMs: MINUTE, debounceMs: 10 } });
+  engine = createQueryEngine({ adapter, cache, embed, scope: NOTHING, onEvent: (event) => events.push(event), rows: { ttlMs: MINUTE, debounceMs: 10 } });
   await engine.introspect();
   const personOf = (name: string | undefined): Person => people[name ?? ''] ?? { scope: () => ({}), policy: OPEN };
   app = vex({
@@ -227,6 +228,21 @@ describe('a followed read and who is following it', () => {
     expect(ben.changes).toEqual([[{ id: 'l1', name: 'Foil II' }, { id: 'l2', name: 'Epee' }]]);
   });
 
+  it('each is asked in the async context of their own request, though they share a query', async () => {
+    const calling = new AsyncLocalStorage<string>();
+    const houses: Record<string, string> = { ada: 'ember', ben: 'ember' };
+    const scope = (): ScopeValues => ({ house: houses[calling.getStore() ?? ''] });
+    people['ada'] = { scope, policy: HOUSE };
+    people['ben'] = { scope, policy: HOUSE };
+    const ada = await calling.run('ada', () => ask('ada', 'lessons/all'));
+    const ben = await calling.run('ben', () => ask('ben', 'lessons/all'));
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    houses['ada'] = 'tide';
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(ada.changes).toEqual([[{ id: 'l3', name: 'Sabre' }]]);
+    expect(ben.changes).toEqual([]);
+  });
+
   it('a hundred on one answer are one query a minute, also when they move to another day together', async () => {
     let today = 'mon';
     const everybody = Array.from({ length: 100 }, (_, i) => `p${i}`);
@@ -273,6 +289,17 @@ describe('a followed read whose follower may no longer read it', () => {
     people['ada'].policy = HOUSE;
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(open.changes).toEqual([[{ id: 'l1', name: 'Foil II' }, { id: 'l2', name: 'Epee' }]]);
+  });
+
+  it('a host that has no policy for them any more leaves them with the engine’s, as a request does', async () => {
+    people['ada'] = { scope: () => ({ house: 'ember' }), policy: HOUSE };
+    const open = await ask('ada', 'lessons/all');
+    people['ada'].policy = undefined;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    lessons[0] = { id: 'l1', name: 'Foil II', day: 'mon', house: 'ember' };
+    await write();
+    expect(open.changes).toEqual([]);
+    expect(errors()).toHaveLength(1);
   });
 
   it('an entry that declares a reach is asked again at that reach', async () => {

@@ -568,7 +568,9 @@ soon as somebody follows them.
 **Every followed read is re-checked once per TTL**, however many writes there
 were meanwhile, and the re-check asks two things again:
 
-- **The rows**, bypassing the cache: a lost invalidation heals within one TTL.
+- **The rows**, bypassing what is stored: a lost invalidation heals within one
+  TTL. A read of the key that is still out is joined, so a slow database has one
+  re-check of a key at a time.
 - **Who is following** (`callerNow`): the scope values and the policy as they
   are by then. The statement is built, bound and keyed anew from the answer, so
   the follower moves to the key of what it may read now, and its mapping reads
@@ -578,7 +580,8 @@ were meanwhile, and the re-check asks two things again:
   write that came the same way cannot be repeated.
 
 The re-check belongs to the key, not to the follower: everybody on one key is
-asked in one pass, and those who still agree share one query. A scope value that
+asked in one pass, each in the async context they followed from, and those who
+still agree share one query. A scope value that
 differs per person or per second is in the key, and costs one query per follower
 and minute. A write is not a reason to ask who is following: it refetches with
 the values asked for last.

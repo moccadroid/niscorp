@@ -66,10 +66,12 @@ const THRASH_FLOOR = 100;
 
 // `order` is when the fetch began, counted in fetches.
 type Fetched = { rows: Row[]; bytes: number; hash: string; tables: readonly string[]; seen: readonly number[]; order: number; at: number };
-type Flight = { promise: Promise<Fetched>; tables: readonly string[]; seen: readonly number[]; order: number };
+type Flight = { promise: Promise<Fetched>; tables: readonly string[]; seen: readonly number[] };
+type Recheck = { since: number; refetched: Map<string, Promise<Fetched | undefined>> };
 type Following = {
   key: string;
   again: () => Promise<RowsReading> | RowsReading;
+  recheck: (asked: Recheck) => void;
   // Absent while what this follower may read is not known: it gets nothing.
   deliver: ((rows: Row[]) => void) | undefined;
   // The hash of the rows delivered last, and the order of their fetch.
@@ -156,7 +158,7 @@ export const createLiveRows = (
     }
   };
 
-  // Rows of a fetch that began after `since` fetches had.
+  // Not the rows stored by the first `since` fetches.
   const fetchRows = (key: string, source: RowsSource, since: number): Promise<Fetched> => {
     const hit = stored.get(key);
     if (hit !== undefined) {
@@ -173,7 +175,7 @@ export const createLiveRows = (
     // Join a fetch already out, but only one that started after the last write
     // to these tables: an older one is about to return stale rows.
     const flight = flights.get(key);
-    if (flight !== undefined && flight.order > since && unchanged(flight.tables, flight.seen)) return flight.promise;
+    if (flight !== undefined && unchanged(flight.tables, flight.seen)) return flight.promise;
 
     fetches += 1;
     const order = fetches;
@@ -186,7 +188,7 @@ export const createLiveRows = (
       store(key, fetched);
       return fetched;
     });
-    const entry: Flight = { promise, tables, seen, order };
+    const entry: Flight = { promise, tables, seen };
     flights.set(key, entry);
     const settle = (): void => {
       if (flights.get(key) === entry) flights.delete(key);
@@ -284,12 +286,23 @@ export const createLiveRows = (
   // something else by now (a day passed, a role was lost), and a write may have
   // been lost (one vex never saw, one another process made).
   const recheck = (follow: Follow): void => {
-    const since = fetches;
-    const refetched = new Map<string, Promise<Fetched | undefined>>();
-    for (const follower of follow.followers) void askAgain(follower, since, refetched);
+    const asked: Recheck = { since: fetches, refetched: new Map() };
+    for (const follower of follow.followers) follower.recheck(asked);
   };
 
-  const askAgain = async (follower: Following, since: number, refetched: Map<string, Promise<Fetched | undefined>>): Promise<void> => {
+  // The timer of a key runs in the async context of whoever followed it first.
+  // This waits in the follower's own, and a host that reads there who is
+  // calling is answered about the right one.
+  const waitForRechecks = async (follower: Following): Promise<void> => {
+    for (;;) {
+      const asked = await new Promise<Recheck>((resolve) => {
+        follower.recheck = resolve;
+      });
+      void askAgain(follower, asked);
+    }
+  };
+
+  const askAgain = async (follower: Following, { since, refetched }: Recheck): Promise<void> => {
     follower.asks += 1;
     const ask = follower.asks;
     let reading: RowsReading;
@@ -338,6 +351,7 @@ export const createLiveRows = (
     const follower: Following = {
       key,
       again: again ?? (() => ({ key, source, deliver })),
+      recheck: () => {},
       deliver,
       told: fetched?.hash,
       landed: fetched?.order ?? 0,
@@ -345,6 +359,7 @@ export const createLiveRows = (
       answered: 0,
     };
     join(follower, source);
+    void waitForRechecks(follower);
     // A write that landed while these rows were read told nobody who was not following yet.
     if (fetched === undefined || !unchanged(fetched.tables, fetched.seen)) schedule(key);
     signal.addEventListener('abort', () => end(follower), { once: true });

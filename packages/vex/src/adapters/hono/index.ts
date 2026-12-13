@@ -107,7 +107,11 @@ export const vex = <E extends Env = Env>(config: VexHonoConfig<E>): Hono<E> => {
     if (!read.parsed) return c.json(NOT_JSON, 400);
     const live = liveOf(c.env);
     // Scope before policy, as a request asks: a host may find out who is calling in the first.
-    const callerNow = async (): Promise<CallerNow> => ({ scope: await scopeOf(c), ...(await requestConfig(c)) });
+    const callerNow = async (): Promise<CallerNow> => {
+      const scopeNow = await scopeOf(c);
+      const { scopePolicy, policyForReach } = await requestConfig(c);
+      return { scope: scopeNow, scopePolicy, policyForReach };
+    };
     const result = await handleQuery(await requestConfig(c), read.body, scope, live === undefined ? undefined : { ...live, callerNow });
     return c.json(result.body, result.status as 200);
   });

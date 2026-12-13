@@ -1718,9 +1718,8 @@ type `Refresh`).
   (`{ signal, onChange, callerNow? }`), and the hono adapter reads `signal` and
   `onChange` from the request's env under `VEX_LIVE_ENV` (the third argument of
   `app.request`) and answers `callerNow` itself, by asking `getScope`,
-  `getPolicy` and `getPolicyForReach` again, in that order. It asks from a
-  timer, outside the request: they read who is calling from the context they
-  are handed, not from an async context.
+  `getPolicy` and `getPolicyForReach` again, in that order. What they
+  answer then is what a request would get: no policy means the engine's own.
 - **Once a minute** (`ttlMs`) a followed read is made again for who is following
   it by then: `callerNow` answers the scope and policy of now, the read runs
   under that policy with those values, and its mapping reads them as `$.scope`.
