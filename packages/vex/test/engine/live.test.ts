@@ -231,6 +231,34 @@ describe('live rows — following', () => {
     live.stop();
   });
 
+  it('a failed re-query names every read still open on those rows, and the error’s code', async () => {
+    vi.useFakeTimers();
+    const events: LiveRowsEvent[] = [];
+    const live = createLiveRows({ ttlMs: Infinity }, (event) => events.push(event));
+    let fail = false;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: async () => {
+        if (fail) throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' });
+        return [{ n: 1 }];
+      },
+    };
+    const rows = await live.read('k', source);
+    const closed = new AbortController();
+    const open = new AbortController().signal;
+    live.follow('k', source, rows, { fingerprint: 'notes/desk', deliver: () => {} }, closed.signal);
+    live.follow('k', source, rows, { fingerprint: 'notes/wall', deliver: () => {} }, open);
+    live.follow('k', source, rows, { fingerprint: 'notes/wall', deliver: () => {} }, open);
+    live.follow('k', source, rows, { fingerprint: 'notes/hall', deliver: () => {} }, open);
+    closed.abort();
+    fail = true;
+    live.invalidate(['t']);
+    await flush();
+    const gone = { type: 'rows.error', message: 'gone', code: 'ECONNREFUSED' };
+    expect(events).toEqual([{ ...gone, fingerprint: 'notes/wall' }, { ...gone, fingerprint: 'notes/hall' }]);
+    live.stop();
+  });
+
   it('a follower who joins with rows older than the others know is told the newer ones', async () => {
     vi.useFakeTimers();
     const live = createLiveRows({ ttlMs: 1_000 });

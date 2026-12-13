@@ -1991,7 +1991,7 @@ const onEvent = (e: VexEvent) => {
     case 'query.done':   /* totalMs */ break;
     case 'query.error':  /* code, message */ break;
     case 'rows.evict':   /* reason: 'capacity' | 'oversized', bytes */ break;
-    case 'rows.error':   /* message — a reactive refetch or its delivery failed; the last good answer stands */ break;
+    case 'rows.error':   /* message, code, fingerprint — a followed read could not be asked for again, refetched or delivered; the last good answer stands */ break;
     // llm.request / llm.response — only if you emit them from your LLM wrapper
   }
 };

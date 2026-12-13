@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createPglitePool } from '@niscorp/vex/pglite';
 import { createMemoryCache } from '@niscorp/vex';
 import type { ColumnUpgrader } from '@niscorp/vex';
@@ -26,7 +26,7 @@ const upgrader: ColumnUpgrader = {
 };
 
 describe('the data layer — runtime.vexConfig', () => {
-  it('unset, the engine runs on its own defaults; given upgraded columns, it upgrades them and refuses one the database lacks; the app’s views are the one list', async () => {
+  it('unset, the engine runs on its own defaults; given upgraded columns, it upgrades them and refuses one the database lacks; the app’s views are the one list; an open read it cannot keep up to date is logged', async () => {
     const layer = await layerWith();
     expect(layer.engine.compile(members).sql).toMatch(/LIMIT 100$/);
     expect(layer.engine.compile({ ...members, limit: 5000 }).sql).toMatch(/LIMIT 1000$/);
@@ -49,6 +49,16 @@ describe('the data layer — runtime.vexConfig', () => {
     const upgradingView = await createDataLayer({ pool: layer.pool, cache: createMemoryCache(), views: ['member_cards'], upgradedColumns: { member_cards: { card: { stamp: 'grammar', kind: 'app.members/card' } } }, upgrader });
     await upgradingView.engine.cache.set('members/site-cards', cards);
     expect((await upgradingView.engine.execute({ fingerprint: 'members/site-cards', context: {} })).result).toEqual([{ card: { upgraded: { n: 1 } }, grammar: { 'app.members': 1 } }]);
+
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await layer.engine.cache.set('members/all', { kind: 'ok', dsl: members, refresh: 'reactive', requestHash: 'written-here', createdAt: 0 });
+    const open = new AbortController();
+    await layer.engine.execute({ fingerprint: 'members/all', context: {} }, { signal: open.signal, onChange: () => {} });
+    await layer.pool.query('ALTER TABLE members RENAME TO people');
+    layer.engine.invalidate(['members']);
+    await vi.waitFor(() => expect(logged.mock.calls).toEqual([['[moss/reads] an open read could not be kept up to date entry="members/all" code="42P01"']]));
+    open.abort();
+    logged.mockRestore();
   });
 
   it('set, its numbers are the engine\'s', async () => {

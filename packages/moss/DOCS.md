@@ -2436,6 +2436,27 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
 
   A shell logs a line once, however often it draws. After 100 different lines
   a shell logs no more. A reset builds another shell, which starts again.
+- **An open read that cannot be kept up to date is logged.** A
+  `refresh: 'reactive'` read is asked for again once a minute for each screen
+  that has it open, and after a write to a table it reads. When that fails, the
+  screen keeps what it shows, the read is tried again a minute later, and the
+  server log has a line:
+
+  ```
+  [moss/reads] an open read could not be kept up to date entry="notes/mine" code="scope_denied"
+  [moss/reads] an open read could not be kept up to date entry="notes/mine" code="ECONNREFUSED"
+  ```
+
+  It fails where its reader may no longer read it, where `scope` or
+  `identity.resolve` throws, where the database refuses or does not answer, or
+  where the entry's mapping fails on a row. The code is the error's own: vex's,
+  Prism's, the database's or the app's. A line without one means the error had
+  none, which is usual for an error your own `scope` or `identity.resolve`
+  throws, and for a database connection that timed out or was cut.
+
+  As in the line above, the text of the error and who was reading are left out.
+  The same line is written at most once an hour, however many screens it is true
+  of.
 - What `ShellHost.session(token, principal)` returns (a type that is not
   exported by name: `Awaited<ReturnType<ShellHost['session']>>`):
   `{ shell, attach, detach, resync, dispatch, publish, back, popTo, reset }`. The living nova `Shell`,

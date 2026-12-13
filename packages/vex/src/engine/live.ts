@@ -29,7 +29,7 @@ export type LiveRowsStats = {
 
 export type LiveRowsEvent =
   | { type: 'rows.evict'; reason: 'capacity' | 'oversized'; bytes: number }
-  | { type: 'rows.error'; message: string };
+  | { type: 'rows.error'; message: string; code?: string; fingerprint?: string };
 
 export type RowsSource = {
   tables: readonly string[];
@@ -44,6 +44,7 @@ export type RowsReading = {
 };
 
 export type RowsFollower = {
+  fingerprint?: string;
   deliver: (rows: Row[]) => void;
   /** Asked once per TTL for what this follower reads now. Left out, it reads what it read first. */
   again?: () => Promise<RowsReading>;
@@ -70,6 +71,7 @@ type Flight = { promise: Promise<Fetched>; tables: readonly string[]; seen: read
 type Recheck = { since: number; refetched: Map<string, Promise<Fetched | undefined>> };
 type Following = {
   key: string;
+  fingerprint: string | undefined;
   again: () => Promise<RowsReading> | RowsReading;
   recheck: (asked: Recheck) => void;
   // Absent while what this follower may read is not known: it gets nothing.
@@ -199,7 +201,13 @@ export const createLiveRows = (
 
   const read = async (key: string, source: RowsSource): Promise<Row[]> => (await fetchRows(key, source, 0)).rows;
 
-  const report = (err: unknown): void => emit({ type: 'rows.error', message: err instanceof Error ? err.message : String(err) });
+  const report = (err: unknown, fingerprint: string | undefined): void =>
+    emit({
+      type: 'rows.error',
+      message: err instanceof Error ? err.message : String(err),
+      ...(err instanceof Error && 'code' in err && typeof err.code === 'string' ? { code: err.code } : {}),
+      ...(fingerprint === undefined ? {} : { fingerprint }),
+    });
 
   const refetch = async (key: string, source: RowsSource, since: number): Promise<Fetched | undefined> => {
     try {
@@ -207,7 +215,8 @@ export const createLiveRows = (
       counts.refreshes += 1;
       return fetched;
     } catch (err) {
-      report(err);
+      const waiting = [...(follows.get(key)?.followers ?? [])];
+      for (const fingerprint of new Set(waiting.map((follower) => follower.fingerprint))) report(err, fingerprint);
       return undefined;
     }
   };
@@ -221,7 +230,7 @@ export const createLiveRows = (
       follower.deliver(fetched.rows);
       follower.told = fetched.hash;
     } catch (err) {
-      report(err);
+      report(err, follower.fingerprint);
     }
   };
 
@@ -312,7 +321,7 @@ export const createLiveRows = (
       if (ask < follower.answered) return;
       follower.answered = ask;
       follower.deliver = undefined;
-      report(err);
+      report(err, follower.fingerprint);
       return;
     }
     if (ask < follower.answered) return;
@@ -345,11 +354,12 @@ export const createLiveRows = (
 
   let stopped = false;
 
-  const follow = (key: string, source: RowsSource, rows: Row[], { deliver, again }: RowsFollower, signal: AbortSignal): void => {
+  const follow = (key: string, source: RowsSource, rows: Row[], { fingerprint, deliver, again }: RowsFollower, signal: AbortSignal): void => {
     if (signal.aborted || stopped) return;
     const fetched = fetchedOf.get(rows);
     const follower: Following = {
       key,
+      fingerprint,
       again: again ?? (() => ({ key, source, deliver })),
       recheck: () => {},
       deliver,

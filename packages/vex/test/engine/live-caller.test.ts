@@ -330,6 +330,7 @@ describe('a followed read whose follower may no longer read it', () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(open.changes).toEqual([]);
     expect(errors()).toEqual(['who is asking could not be found out']);
+    expect(events).toContainEqual({ type: 'rows.error', fingerprint: 'lessons/today', message: 'who is asking could not be found out' });
     reachable = true;
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(open.changes).toEqual([[{ id: 'l2', name: 'Epee' }, { id: 'l3', name: 'Sabre' }]]);

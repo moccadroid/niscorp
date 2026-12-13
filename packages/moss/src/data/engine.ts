@@ -1,5 +1,5 @@
 import { createPostgresAdapter, createPostgresCache, createQueryEngine, scopeGrants } from '@niscorp/vex';
-import type { CacheBackend, CacheEntry, ColumnUpgrader, DatabaseAdapter, DatabaseSchema, ExecuteRecord, PgPool, QueryEngine, QueryEngineConfig } from '@niscorp/vex';
+import type { CacheBackend, CacheEntry, ColumnUpgrader, DatabaseAdapter, DatabaseSchema, ExecuteRecord, PgPool, QueryEngine, QueryEngineConfig, VexEvent } from '@niscorp/vex';
 import { createUpgrader, type Sequence, type Upgrader } from '@niscorp/strata';
 import { NOVA_SEQUENCE } from '@niscorp/nova/migrations';
 import { evaluate } from '@niscorp/prism';
@@ -7,6 +7,23 @@ import { PRISM_SEQUENCE } from '@niscorp/prism/migrations';
 import { VEX_SEQUENCE } from '@niscorp/vex/migrations';
 import type { TelemetrySpan } from '../runtime';
 import type { ViewReads } from '../manifest';
+
+const SAID_AGAIN_AFTER_MS = 60 * 60 * 1000;
+
+// The text of an error can quote a row or name a person: the code is logged, and the text is not.
+export const createOpenReadLog = (): ((event: VexEvent) => void) => {
+  const saidAt = new Map<string, number>();
+  return (event) => {
+    if (event.type !== 'rows.error') return;
+    const { fingerprint, code } = event;
+    const named = Object.entries({ entry: fingerprint, code }).flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${JSON.stringify(value)}`]));
+    const line = named.join(' ');
+    const now = Date.now();
+    if (now - (saidAt.get(line) ?? -Infinity) < SAID_AGAIN_AFTER_MS) return;
+    saidAt.set(line, now);
+    console.error(`[moss/reads] an open read could not be kept up to date ${line}`);
+  };
+};
 
 export type EntriesAskedFirst = {
   get: (fingerprint: string, scope?: Record<string, unknown>) => Promise<CacheEntry | undefined>;
@@ -99,6 +116,7 @@ export const createDataLayer = async (deps: DataLayerDeps): Promise<DataLayer> =
   const engine = createQueryEngine({
     adapter,
     cache,
+    onEvent: createOpenReadLog(),
     ...(config !== undefined ? { config } : {}),
     ...(deps.upgradedColumns !== undefined && deps.upgrader !== undefined ? { upgradedColumns: deps.upgradedColumns, upgrader: deps.upgrader } : {}),
   });

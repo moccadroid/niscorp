@@ -633,7 +633,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           const policy = cached.reach === undefined ? own : await policyAtReach(cached.fingerprint, cached.reach, own, caller);
           return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true));
         };
-        live.follow(reading.key, reading.source, rows, { deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
+        live.follow(reading.key, reading.source, rows, { fingerprint: cached.fingerprint, deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
       }
       emit({ type: 'query.done', totalMs: Date.now() - t0 });
       return { result: first.result, meta: { ...first.meta, timing: { executionMs } } };
