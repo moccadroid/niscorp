@@ -44,6 +44,12 @@ This section is not every change since 0.11.0: each package's `CHANGELOG.md` is.
 - What it costs: an app with an `identity` seam is asked `identity.resolve` about once a minute for each signed-in person with an open reactive screen, where an idle screen asked nothing before. An entry that binds a time as fine as `now` costs one query a minute for each open screen; `today` is shared by everybody on it.
 - Also: a host that calls `engine.execute` with `onChange` itself passes `callerNow` to have this; without it, scope and policy stay as they were. `engine.rows.stop()` now ends every follow, where it only cleared the timers.
 
+### nisc: the review guide is organised differently, and parts of the rulebook moved
+- Before: `REVIEW.md` had one procedure, with "What to look for" and findings ranked strong, medium and minor. `AGENTS.md` carried the worked example, the package table, the Vex patterns and the project tree.
+- Now: `REVIEW.md` has three kinds of review (a change, the architecture, a release) and ranks findings critical, high, medium and low. The worked patterns are in `RECIPES.md`, and checking, failures and deployment in `OPERATIONS.md`, both beside `AGENTS.md`. The rules keep their numbers; 8a, 8b, 9b and 13a are new.
+- You are affected if: the app has its own `.claude/agents/nisc-reviewer.md` from an earlier `npm create nisc`, which names parts of `REVIEW.md` that are gone; or its `AGENTS.md` points to a section of the rulebook that moved.
+- What to do: make a new app beside it (`npm create nisc`) and copy its `.claude/agents/nisc-reviewer.md` over the app's, keeping anything the app added. Point the moved sections at `RECIPES.md` or `OPERATIONS.md`. Nothing changes at run time.
+
 ---
 
 # Upgrading to @niscorp/nisc 0.11.0
