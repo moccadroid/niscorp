@@ -80,6 +80,7 @@ export type IntentAnswersDeps = {
   cache: CacheBackend;
   behaviors?: ScopeBehaviors;
   vexConfig?: QueryEngineConfig['config'];
+  embed?: QueryEngineConfig['embed'];
   upgradedColumns?: QueryEngineConfig['upgradedColumns'];
   upgrader?: QueryEngineConfig['upgrader'];
 };
@@ -104,6 +105,7 @@ export const createIntentAnswers = (deps: IntentAnswersDeps): AnswerIntent => {
         mapToShape: writers.mapToShape,
         ...(deps.behaviors !== undefined ? { behaviors: deps.behaviors } : {}),
         ...(deps.vexConfig !== undefined ? { config: deps.vexConfig } : {}),
+        ...(deps.embed !== undefined ? { embed: deps.embed } : {}),
         ...(deps.upgradedColumns !== undefined && deps.upgrader !== undefined ? { upgradedColumns: deps.upgradedColumns, upgrader: deps.upgrader } : {}),
       });
       await engine.introspect();

@@ -883,6 +883,7 @@ type NiscRuntime = {
   db: MutationClient;              // writes
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
+  embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
   session: SessionVerifier | 'sessions' | 'dev-open';  // REQUIRED — no default
@@ -925,6 +926,66 @@ the `data` universe its charter is resolved over. It says nothing about moss's
 own reads and writes. The generation counter and a feature's own entries (the
 integrations' registry) read the tables that are theirs off the database
 whatever the list names, and know no other table.
+
+`embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
+function that turns a text into an embedding. A `semantic` filter sends the
+text it is asked with through it, with the number of dimensions of the column.
+Postgres (pgvector) leaves out the rows whose cosine similarity is below the
+filter's `minScore`, 0 unless it states one, and answers the rest nearest
+first, unless the entry has a `sort` of its own. The app supplies the function
+and moss ships no provider. With `text-embedding-3-small` at 512
+dimensions, on a table of embeddings beside the posts they are of:
+
+```typescript
+// The app's tables. The database needs the pgvector extension.
+const SEARCH: Sequence = {
+  id: 'studio.search',
+  migrations: [{
+    description: 'what the posts are about',
+    steps: [
+      { kind: 'sql', sql: 'CREATE EXTENSION IF NOT EXISTS vector' },
+      { kind: 'sql', sql: 'CREATE TABLE post_embeddings (post_id uuid PRIMARY KEY REFERENCES posts (id), embedding vector(512) NOT NULL)' },
+    ],
+  }],
+};
+
+// The app's entry: the caller's own posts, nearest to `q` first.
+const nearestPosts: SeedEntry = {
+  fingerprint: 'posts/nearest',
+  dsl: {
+    from: ['posts', 'post_embeddings'],
+    fields: ['posts.id', 'posts.title'],
+    filter: {
+      and: [
+        { semantic: { field: 'post_embeddings.embedding', query: { $context: 'q' } } },
+        { gte: ['posts.published_at', { $context: 'since' }] },
+      ],
+    },
+    limit: 10,
+  },
+};
+
+// The app's environment.
+const openai = createSignal('openai').model('text-embedding-3-small');
+const runtime: NiscRuntime = {
+  pool, db: pool, session: 'sessions', tables: [POSTS, SEARCH],
+  embed: (text, dimensions) => openai.embed(text, dimensions === undefined ? undefined : { dimensions }),
+};
+```
+
+- The row rules of `posts` narrow this read as they narrow any other: a post
+  the caller may not read is not answered, however near it is. A role that
+  reads it is granted both tables (`posts.read`, `post_embeddings.read`). A
+  rule is on its own table: a read of `post_embeddings` alone is kept to no
+  rule of `posts`, so give that table a rule too where its rows must not be
+  read by themselves.
+- `embed` is called for the text of a read. An embedding to store is made by
+  the app and written by an entry of its own: an `insertEach` takes it as an
+  array of numbers, an `insert` as pgvector's text form (`"[0.1,0.2]"`).
+- What `embed` throws is in the answer: the read fails with 500 and the error's
+  message. Throw one of the app's own where a provider's must not be seen.
+- Without `embed`, a read with a `semantic` filter answers 500 with `Semantic
+  parameter "q" requires an embed function`. Every other read is as it was.
 
 `answerReadableRows` is vex's option of that name on the `/api/vex` surfaces
 (vex DOCS, "Replay"). Without it a write answers every row it wrote, whole,

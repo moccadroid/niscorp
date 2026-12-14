@@ -1,4 +1,4 @@
-import { PGlite } from '@electric-sql/pglite';
+import { PGlite, type PGliteOptions } from '@electric-sql/pglite';
 import { afterEach, beforeEach, inject } from 'vitest';
 import { initialisedDirectory } from './initialised-database';
 
@@ -15,11 +15,11 @@ afterEach(async () => {
   delete made.duringTest;
 });
 
-export const pristineDatabases = (): (() => PGlite) => {
+export const pristineDatabases = (): ((options?: PGliteOptions) => PGlite) => {
   const cached: { directory?: Blob } = {};
-  return () => {
+  return (options = {}) => {
     cached.directory ??= initialisedDirectory(inject('initialisedDatabase'));
-    const database = new PGlite({ loadDataDir: cached.directory });
+    const database = new PGlite({ ...options, loadDataDir: cached.directory });
     made.duringTest?.push(database);
     return database;
   };
