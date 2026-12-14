@@ -135,7 +135,15 @@ queries. Top level (`QuerySchema`):
   optional when `aggregate` is present — a query needs at least one of the two).
 - `filter` — a recursive `FilterSchema` union.
 - `compute` — record of `alias → ComputeExpression` (arithmetic, `concat`,
-  `coalesce`, `case`).
+  `coalesce`, `case`, `similarity`). A `similarity` names a vector column and
+  takes its text from the one `semantic` filter on that column in the same
+  query. It is in `compute`, not an alias on the filter, because a filter
+  chooses rows and answers none: the same filter stands in a write, an `exists`
+  or a `case`, and an optional one is gone in a run that leaves it out. It is
+  the one expression that depends on the filter; repeating the column and the
+  text would let the two drift apart with no error. vex answers the number and
+  has no margin relative to the best row: which rows "the best" is taken of is
+  the app's to say.
 - `aggregate` — record of `alias → AggregateExpression` (`count`/`countDistinct`/
   `sum`/`avg`/`min`/`max`).
 - `groupBy`, `sort`, `limit`, `distinct`.
@@ -748,6 +756,7 @@ src/
     analyzer.ts                  analyze(resolved, config) → { warnings, errors }
     executor.ts                  executeQuery, buildContextContract, findMissingContext
     optional.ts                  pruneOptional, presenceOf — optional conditions
+    similarity.ts                the `semantic` filter a `similarity` takes its text from
     live.ts                      createLiveRows — the rows cache and follows behind refresh: 'reactive'
     engine.types.ts             ResolvedQuery and friends, AnalysisConfig, TestResult
     index.ts                     Barrel

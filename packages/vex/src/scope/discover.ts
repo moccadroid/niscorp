@@ -143,6 +143,8 @@ const collectFromCompute = (expr: ComputeExpression, out: Set<string>): void => 
     collectFromFieldOrValue(expr.case.else, out);
     return;
   }
+
+  if ('similarity' in expr) collectFromFieldOrValue(expr.similarity, out);
 };
 
 const collectFromAggregate = (expr: AggregateExpression, out: Set<string>): void => {

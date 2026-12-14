@@ -1,6 +1,7 @@
 import type { ResolvedQuery } from '../../engine/engine.types.js';
 import type { CompiledQuery, ParamSlot, ContextContract } from '../adapter.types.js';
-import { compileFilter, compileCompute, compileAggregate, compileJoinPairs, quoteIdent, sqlName, columnSql, tableSql } from './operators.js';
+import { compileFilter, compileCompute, embeddingParam, compileAggregate, compileJoinPairs, quoteIdent, sqlName, columnSql, tableSql } from './operators.js';
+import { semanticFiltersOn } from '../../engine/similarity.js';
 import { VexError } from '../../errors.js';
 import type { CompilationContext } from './operators.js';
 
@@ -16,6 +17,12 @@ export const compileQuery = (resolved: ResolvedQuery, namespace?: string): Compi
   return { sql, paramSlots, contextContract };
 };
 
+const similarityNames = (resolved: ResolvedQuery): Set<string> =>
+  new Set([
+    ...resolved.computes.filter(({ expression }) => 'similarity' in expression),
+    ...resolved.aggregates.filter(({ expression }) => Object.values(expression).some((of) => typeof of === 'object' && 'similarity' in of)),
+  ].map(({ name }) => name));
+
 // A subquery compiles into its parent's slots and counter, so each `$N` of the
 // statement is numbered once.
 const compileLevel = (resolved: ResolvedQuery, paramSlots: ParamSlot[], paramCounter: { value: number }, namespace: string | undefined): string => {
@@ -24,6 +31,8 @@ const compileLevel = (resolved: ResolvedQuery, paramSlots: ParamSlot[], paramCou
     aliasMap: resolved.aliasMap,
     paramSlots,
     paramCounter,
+    embeddingParams: new Map(),
+    ...(resolved.filter !== undefined ? { filter: resolved.filter.original } : {}),
     ...(resolved.existsMap !== undefined ? { existsMap: resolved.existsMap } : {}),
     ...(namespace !== undefined ? { namespace } : {}),
   };
@@ -105,18 +114,23 @@ const compileLevel = (resolved: ResolvedQuery, paramSlots: ParamSlot[], paramCou
     sqlParts.push(`GROUP BY ${groupByParts.join(', ')}`);
   }
 
+  const answersOneRow = resolved.aggregates.length > 0 && resolved.groupBy.length === 0;
+
   if (resolved.sort.length > 0) {
+    const similarities = similarityNames(resolved);
     const orderByParts = resolved.sort.map((s) => {
       if (typeof s.field === 'string') {
-        return `${quoteIdent(s.field)} ${s.dir === 'desc' ? 'DESC' : 'ASC'}`;
+        // Postgres sorts null first in DESC, ahead of the nearest row.
+        const nulls = s.dir === 'desc' && similarities.has(s.field) ? ' NULLS LAST' : '';
+        return `${quoteIdent(s.field)} ${s.dir === 'desc' ? 'DESC' : 'ASC'}${nulls}`;
       }
       return `${columnSql(s.field.alias, s.field.column)} ${s.dir === 'desc' ? 'DESC' : 'ASC'}`;
     });
     sqlParts.push(`ORDER BY ${orderByParts.join(', ')}`);
-  } else if (resolved.semantic !== undefined) {
-    const { field, contextPath } = resolved.semantic;
-    const position = paramSlots.findIndex((slot) => (slot.kind === 'semantic' || slot.embed === true) && slot.key === contextPath) + 1;
-    if (position > 0) sqlParts.push(`ORDER BY ${columnSql(field.alias, field.column)} <=> $${position} ASC`);
+  } else if (resolved.semantic !== undefined && resolved.filter !== undefined && !answersOneRow) {
+    const { field } = resolved.semantic;
+    const [filter] = semanticFiltersOn(resolved.filter.original, field.path);
+    if (filter !== undefined) sqlParts.push(`ORDER BY ${columnSql(field.alias, field.column)} <=> ${embeddingParam(filter, ctx)} ASC`);
   }
 
   if (resolved.limit !== undefined) {

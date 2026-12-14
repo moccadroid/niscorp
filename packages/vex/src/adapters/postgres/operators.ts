@@ -7,6 +7,8 @@ import type { FieldSchema } from '../../schemas/database.schema.js';
 import type { ResolvedExists, ResolvedJoin } from '../../engine/engine.types.js';
 import { RESERVED_CONTEXT_KEYS } from '../../schemas/request.schema.js';
 import { refuseOptional } from '../../engine/optional.js';
+import { semanticFiltersOn } from '../../engine/similarity.js';
+import type { SemanticFilter } from '../../engine/similarity.js';
 import { VexError } from '../../errors.js';
 import { isFieldPathShape } from '../../schemas/identifier.schema.js';
 
@@ -26,6 +28,8 @@ type CompilationContext = {
   paramSlots: ParamSlot[];
   paramCounter: { value: number };
   existsMap?: Map<object, ResolvedExists>;
+  filter?: Filter;
+  embeddingParams?: Map<SemanticFilter, string>;
   namespace?: string;
 };
 
@@ -157,6 +161,28 @@ const compileComparisonFilter = (
   return `${left} ${op} ${right}`;
 };
 
+// One parameter per filter, not per column: two conditions on a column may ask
+// for two texts.
+export const embeddingParam = (filter: SemanticFilter, ctx: CompilationContext): string => {
+  const bound = ctx.embeddingParams?.get(filter);
+  if (bound !== undefined) return bound;
+
+  const { field, query: queryRef } = filter.semantic;
+  if ('$context' in queryRef) assertNotReserved(queryRef.$context);
+
+  const dimensions = ctx.resolvedPaths.get(field)?.schema.vectorDimensions;
+
+  ctx.paramCounter.value += 1;
+  ctx.paramSlots.push(
+    '$context' in queryRef
+      ? { key: queryRef.$context, kind: 'semantic', type: 'string', dimensions }
+      : { key: queryRef.$scope, kind: 'scope', type: 'string', dimensions, embed: true },
+  );
+  const paramRef = `$${ctx.paramCounter.value}`;
+  ctx.embeddingParams?.set(filter, paramRef);
+  return paramRef;
+};
+
 export const compileFilter = (
   filter: Filter,
   ctx: CompilationContext,
@@ -284,23 +310,8 @@ export const compileFilter = (
 
   if ('semantic' in filter) {
     // pgvector's `<=>` is cosine distance.
-    const fieldPath = filter.semantic.field;
-    const col = columnOf(fieldPath, ctx);
-
-    const queryRef = filter.semantic.query;
-    if ('$context' in queryRef) assertNotReserved(queryRef.$context);
-
-    const res = ctx.resolvedPaths.get(fieldPath);
-    const dimensions = res?.schema.vectorDimensions;
-
-    ctx.paramCounter.value += 1;
-    ctx.paramSlots.push(
-      '$context' in queryRef
-        ? { key: queryRef.$context, kind: 'semantic', type: 'string', dimensions }
-        : { key: queryRef.$scope, kind: 'scope', type: 'string', dimensions, embed: true },
-    );
-
-    const paramRef = `$${ctx.paramCounter.value}`;
+    const col = columnOf(filter.semantic.field, ctx);
+    const paramRef = embeddingParam(filter, ctx);
     const minScore = numberLiteral(filter.semantic.minScore ?? 0);
     return `1 - (${col} <=> ${paramRef}) >= ${minScore}`;
   }
@@ -379,6 +390,13 @@ export const compileCompute = (
     });
     const elseVal = compileFieldOrValue(expr.case.else, ctx);
     return `CASE ${whenClauses.join(' ')} ELSE ${elseVal} END`;
+  }
+
+  if ('similarity' in expr) {
+    const [filter] = ctx.filter === undefined ? [] : semanticFiltersOn(ctx.filter, expr.similarity);
+    if (filter === undefined) return 'NULL::float8';
+    // The distance to an embedding of zeros is NaN, which Postgres ranks above every number.
+    return `NULLIF(1 - (${columnOf(expr.similarity, ctx)} <=> ${embeddingParam(filter, ctx)}), 'NaN')`;
   }
 
   return 'NULL';

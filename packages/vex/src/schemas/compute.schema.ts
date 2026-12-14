@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FieldOrValueSchema } from './value.schema.js';
 import { FilterSchema } from './filter.schema.js';
+import { FieldPathSchema } from './identifier.schema.js';
 
 const CaseWhenSchema = z
   .object({
@@ -25,7 +26,8 @@ export const ComputeExpressionSchema = z
         })
         .strict(),
     }).strict().describe('CASE WHEN conditional expression'),
+    z.object({ similarity: FieldPathSchema }).strict().describe('How near the row is to the text of the `semantic` filter on this vector column: cosine similarity, 1 is nearest. The `filter` of the same query must have exactly one `semantic` on that column; one inside an `exists` or a `case` does not count. With `groupBy` or `distinct`, state a `sort`.'),
   ])
-  .describe('Computed expression: arithmetic, string, or conditional');
+  .describe('Computed expression: arithmetic, string, conditional, or similarity');
 
 export type ComputeExpression = z.infer<typeof ComputeExpressionSchema>;

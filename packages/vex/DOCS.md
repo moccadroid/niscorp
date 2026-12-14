@@ -604,7 +604,8 @@ Record of `alias → expression`. The alias is the output key.
 ```
 
 Operators: `add`, `subtract`, `multiply`, `divide` (binary), `concat`,
-`coalesce` (≥ 2 args), `case` (`when[]` of `{ condition, then }` + `else`).
+`coalesce` (≥ 2 args), `case` (`when[]` of `{ condition, then }` + `else`),
+`similarity` (a vector column; see [Semantic search](#semantic-search)).
 
 ### Aggregates
 
@@ -697,7 +698,42 @@ At execution, the `query` ref's text is read from context (`$context`) or from
 the scope values the host supplies (`$scope`), embedded, and bound as the vector
 parameter. A missing `$scope` value is refused with `missing_scope`, as any
 other scope slot is. (Never select a vector column directly in `fields` — it
-is for `semantic` filters only.)
+is for `semantic` filters and `similarity` only.)
+
+**How near each row is.** `similarity` in `compute` answers the cosine
+similarity of a row (1 is nearest) to the text of the `semantic` filter on the
+same column:
+
+```json
+{
+  "from": ["photo"],
+  "fields": ["photo.id", "photo.title"],
+  "compute": { "nearness": { "similarity": "photo.embedding" } },
+  "filter": { "semantic": { "field": "photo.embedding", "query": { "$context": "q" }, "minScore": 0.2 } },
+  "limit": 60
+}
+```
+
+With it an app can keep only what is close to the best match, which a fixed
+`minScore` cannot say:
+
+```typescript
+const best = rows[0]?.nearness ?? 0;
+const shown = rows.filter((row) => row.nearness !== null && row.nearness >= best - 0.04);
+```
+
+- The query must have exactly one `semantic` filter on that column, or the
+  entry is refused with `invalid_dsl`. One inside an `exists` or a `case` is not
+  counted.
+- It is `null` for a row with no embedding or an embedding of zeros, and for
+  every row in a run that leaves an `optional` semantic filter out.
+- With no `sort` the rows come nearest first, as with any `semantic` filter, and
+  a vector index can serve that order. A `sort` on the `similarity` cannot use
+  the index; with `dir: "desc"` it puts `null` last, in the query that computes
+  it (not where an outer query sorts by a subquery's value).
+- `max: { "similarity": … }` is the nearest row of a group. Postgres refuses the
+  default order in a `distinct` query, and in a grouped one whose group does not
+  decide the embedding: give those a `sort` of their own.
 
 ---
 
