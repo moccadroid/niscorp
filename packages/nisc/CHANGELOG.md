@@ -1,5 +1,13 @@
 # @niscorp/nisc
 
+## 0.11.8
+
+### Patch Changes
+
+- Updated dependencies [a5cec09]
+  - @niscorp/vex@0.6.4
+  - @niscorp/loom@0.6.2
+
 ## 0.11.7
 
 ### Patch Changes
