@@ -1,5 +1,17 @@
 # @niscorp/nisc
 
+## 0.11.9
+
+### Patch Changes
+
+- Updated dependencies [1aa771b]
+- Updated dependencies [66f0eaa]
+- Updated dependencies [af26270]
+- Updated dependencies [d4ebdf9]
+- Updated dependencies [0b35eaa]
+  - @niscorp/moss@0.10.7
+  - @niscorp/vex@0.6.5
+
 ## 0.11.8
 
 ### Patch Changes
