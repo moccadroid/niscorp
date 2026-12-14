@@ -668,7 +668,14 @@ reads are reactive needs no channel to stay current. Channels stay for signals
 that are not data — a deck moving to its next slide mounts an action, which no
 data update can do. Not built yet: carrying invalidations between processes
 (the fabric would gain an `invalidate-tables` signal; until then each process's
-rows TTL bounds it) and pausing the follows of a shell with nothing attached.
+rows TTL bounds it).
+
+**Reads a shell makes at one moment look its session up once.** A screen that
+opens asks for a dozen things together, all with the one token of its shell, and
+each was a query for who that is. Those that start in the same turn of the event
+loop are given one answer. Nothing is remembered: the next read asks again. It is one
+shell's reads only. A new connection, a request from outside, a write without a
+signal and every other route ask for themselves.
 
 ## The document
 

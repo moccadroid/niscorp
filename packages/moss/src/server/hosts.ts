@@ -13,6 +13,8 @@ import type { NiscRuntime } from '../runtime';
 import { createShellHost } from '../shells';
 import type { ShellHost, ShellHostConfig } from '../shells';
 import type { Env, MossServer } from './moss-server';
+import { sharedLookups } from './routes';
+import type { SharedLookup } from './routes';
 
 export type ShellHostsDeps = {
   app: Pick<NiscApp, 'shell' | 'pages' | 'phrases' | 'functions' | 'onSession' | 'runs' | 'phraseKeys' | 'reconcilers'>;
@@ -151,38 +153,44 @@ const resultOf = async (response: Response): Promise<unknown> => {
 
 export const createInternalWire =
   (server: Hono<Env>) =>
-  (token: string | null, reads: Set<LiveRead> = new Set()): FetchFn =>
-  async (url, init) => {
-    const isVex = url.split('?')[0]?.endsWith('/vex') === true;
-    const headers = new Headers(init?.headers);
-    // Whichever spelling of the name the endpoint declared, the session's token replaces it.
-    if (token !== null) headers.set('authorization', `Bearer ${token}`);
-    const request = (live?: VexLive) =>
-      server.request(
-        url,
-        {
-          method: init?.method ?? 'GET',
-          headers,
-          ...(init?.body !== undefined ? { body: init.body } : {}),
-        },
-        live === undefined ? undefined : { [VEX_LIVE_ENV]: live },
-      );
-    // A vex read whose caller can say when to stop (a signal) may keep
-    // answering. The follower rides the in-process request's env, where no
-    // network request can put one.
-    const follower = isVex && init?.signal !== undefined ? createWireFollower({ signal: init.signal, request, resultOf, reads }) : undefined;
-    const res = await (follower === undefined ? request() : follower.ask());
-    if (!isVex || !res.ok) {
-      follower?.end();
-      return res;
-    }
-    const result = await resultOf(res);
-    follower?.handedOver(result);
-    return {
-      ok: res.ok,
-      status: res.status,
-      json: () => Promise.resolve(result),
-      text: () => Promise.resolve(JSON.stringify(result)),
-      ...(follower === undefined ? {} : { onChange: follower.onChange }),
+  (token: string | null, reads: Set<LiveRead> = new Set()): FetchFn => {
+    const lookup: SharedLookup = {};
+    return async (url, init) => {
+      const isVex = url.split('?')[0]?.endsWith('/vex') === true;
+      const headers = new Headers(init?.headers);
+      // Whichever spelling of the name the endpoint declared, the session's token replaces it.
+      if (token !== null) headers.set('authorization', `Bearer ${token}`);
+      const request = (live?: VexLive) => {
+        const env = live === undefined ? undefined : { [VEX_LIVE_ENV]: live };
+        // Without a token of the shell's own, each request may name another.
+        if (env !== undefined && token !== null) sharedLookups.set(env, lookup);
+        return server.request(
+          url,
+          {
+            method: init?.method ?? 'GET',
+            headers,
+            ...(init?.body !== undefined ? { body: init.body } : {}),
+          },
+          env,
+        );
+      };
+      // A vex read whose caller can say when to stop (a signal) may keep
+      // answering. The follower rides the in-process request's env, where no
+      // network request can put one.
+      const follower = isVex && init?.signal !== undefined ? createWireFollower({ signal: init.signal, request, resultOf, reads }) : undefined;
+      const res = await (follower === undefined ? request() : follower.ask());
+      if (!isVex || !res.ok) {
+        follower?.end();
+        return res;
+      }
+      const result = await resultOf(res);
+      follower?.handedOver(result);
+      return {
+        ok: res.ok,
+        status: res.status,
+        json: () => Promise.resolve(result),
+        text: () => Promise.resolve(JSON.stringify(result)),
+        ...(follower === undefined ? {} : { onChange: follower.onChange }),
+      };
     };
   };
