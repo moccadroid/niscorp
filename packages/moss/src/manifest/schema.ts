@@ -55,7 +55,7 @@ const shell = {
   inputs: seam.optional(),
 };
 const ShellManifestSchema = z.object(shell).strict();
-const PageManifestSchema = z.object({ ...shell, path: z.string(), params: z.string().optional() }).strict();
+const PageManifestSchema = z.object({ ...shell, path: z.string(), params: z.string().optional(), connect: z.literal('press').optional() }).strict();
 
 const entry = { fingerprint: z.string(), intent: z.string().optional(), reach: z.string().optional() };
 const ReadEntrySchema = z

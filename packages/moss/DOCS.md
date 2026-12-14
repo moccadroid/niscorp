@@ -316,6 +316,7 @@ a component's `propsSchema` is a zod object, so is a prop it has no place for.
 type PageManifest = ShellManifest & {
   path: string;      // "/about", "/docs/:slug" — literal segments and `:name` parameters
   params?: string;   // the canvas whose seed receives the path's parameters as input
+  connect?: 'press'; // connect when somebody first presses something, not as the page opens
 };
 ```
 
@@ -343,6 +344,26 @@ could both answer one path are refused at boot, as is a `params` canvas the page
 does not have, and a path that names one parameter twice (`/docs/:id/versions/:id`:
 the parameters are handed over by name). Any path no page answers is the app's.
 A page with no `params` hands its path's parameters to no canvas.
+
+**`connect: 'press'`** is for a page most people only read. A page that can
+still do something has a connection, and a shell of its own, for as long as it
+is open, also for somebody who never presses anything. With this, its terminal
+waits with both until the first press: what they read is the page as it was
+drawn, `status()` is `'static'`, and no place is taken in `anonymousShellMax`.
+The first press connects and is sent once the screen it was made on is there
+again; what is pressed or typed after it goes along in order. If that canvas has
+changed since the page was drawn, the press is not sent: the screen shows what
+is true now, and the press counts as dropped, as after any reconnect.
+
+- What is on the page does not change by itself until it connects: at the first
+  press, or when it comes back, shown again after it was hidden or online again
+  (`onResume`), as what it shows may be old by then. A page that has to change
+  while somebody only looks at it leaves `connect` out.
+- `publish`, `back` and `popTo` before the first press do nothing.
+- Its shell is whole before its first screen is sent (or two seconds old), so an
+  action that signs somebody in or out as it mounts does not belong on such a page.
+- A page that was not drawn whole in time connects as it opens, as does one the
+  server did not draw.
 
 Whether a page may be kept by a cache, or written to a file, is not a property
 of the page: see [who may keep a page](#who-may-keep-a-page).
@@ -1828,6 +1849,7 @@ type ShellSnapshot = {
   live: boolean;        // can anything on this screen still happen
   why: string[];        // one line per reason it is live
   drawnWith: string[];  // reads whose answers are already in the trees
+  connect?: 'press';    // put there by `renderDocument`, for a page that says so and was drawn whole
 };
 ```
 
@@ -1847,7 +1869,8 @@ the attached connections' baseline is untouched.
   300): the manifest's `seeds` pushed, and no instance still `initializing` —
   nova marks an instance `active` only after its mount hook has been awaited.
   Past the wait the screen goes out as it stands (`settled: false`), with
-  whatever is still loading drawn as loading.
+  whatever is still loading drawn as loading. A kept shell that sleeps is woken
+  first, for as long as a build may take.
 - `options.inputs` — input for canvas seeds, by canvas id, merged over the
   manifest's `inputs`. A page's path parameters arrive here.
 
@@ -2380,11 +2403,24 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   on its screens. What a read replays the engine asks the running manifest
   for too (see "Where the app's entries are kept", under `createServer`).
   A kept shell may sit unattached for
-  `runtime.shellIdleMs` (default 30 minutes; `0` disables the sweep). A shell
+  `runtime.shellIdleMs` (default 30 minutes; `0` disables the sweep).
+  **It sleeps meanwhile:** within two minutes of the last connection its live
+  reads stop asking, so a shell nobody looks at costs no queries. Whoever comes
+  back, and a document drawn from it, waits until those reads have been asked
+  again, so nobody is shown what was true when it fell asleep; what was typed
+  and opened is still there. Where a read is not answered, the shell is built
+  again; where that fails too, the connection is refused and the next one
+  tries again. A delivery (below) wakes it too, and is published after it has
+  read. App code that touches `session.shell` of somebody who left does not
+  wake it, and finds it as it was. `attach` a session as soon as `session`
+  answers it.
+  A shell
   that is not kept (nobody signed in; any shell of a page's host) ends when
   its last terminal leaves, and the host keeps nothing of a shell that has
   ended.
-  - `session(token, principal, options?)` — `options = { seed?, inputs? }`;
+  - `session(token, principal, options?)` — `options = { seed?, inputs?, waitMs? }`
+    (`waitMs`, how long it waits for the screens to be whole, only where the
+    shell is not kept);
     `snapshot` is described under [The document](#the-document), and what it
     answers is exported as `ShellSnapshot`.
     Two first arrivals for one principal in the same moment are handed one
@@ -2442,7 +2478,8 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
     principal. `server.shells` is the app's own host, which keeps one shell
     for a principal: that one. (A page's host keeps none and reaches the one
     it built for each of their connections.) `false` = they have no living
-    shell in this host; nothing is built. This host, in this process: it
+    shell in this host; nothing is built. To one that sleeps it is published
+    once its live reads have been asked again, or could not be. This host, in this process: it
     reaches no page's shell and no other process. To tell somebody's screens
     that something changed, wherever they live, a server calls `nudge`. The
     person's own terminal can publish the same channel with any payload, so
@@ -2499,7 +2536,8 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   a shell logs no more. A reset builds another shell, which starts again.
 - **An open read that cannot be kept up to date is logged.** A
   `refresh: 'reactive'` read is asked for again once a minute for each screen
-  that has it open, and after a write to a table it reads. When that fails, the
+  that has it open, and after a write that can have changed it (none of this
+  while the shell sleeps). When that fails, the
   screen keeps what it shows, the read is tried again a minute later, and the
   server log has a line:
 
@@ -3413,7 +3451,7 @@ goes around moss: see [`FunctionSession`](#functionsession).
   token for the server to draw the page from, and the page is now drawn from
   the browser's own cookie.
 - `readDocumentSnapshot(doc?): DocumentSnapshot | undefined` — the snapshot a
-  server-drawn page carries (`{ frame, trees, principal, seed?, path?, live? }`),
+  server-drawn page carries (`{ frame, trees, principal, seed?, path?, live?, connect? }`),
   or `undefined` for a page that carries none. Never throws. `principal` is a
   boolean — whether the page was drawn for somebody — never who.
 - `initial` — pass what `readDocumentSnapshot()` returned. The wire starts from
@@ -3421,12 +3459,13 @@ goes around moss: see [`FunctionSession`](#functionsession).
   the first frames off the socket confirm it. It is used only when it was drawn
   for who this terminal is — signed in and with a token, or neither;
   anything else is somebody else's screen and the wire starts empty. Its `seed`
-  is named on the first connect only. Its `path` is named on every connect
-  (`config.path` overrides it; a page that was not drawn on the server passes
+  is named until a connection is served, and by none after that. Its `path` is
+  named on every connect (`config.path` overrides it; a page that was not drawn on the server passes
   `location.pathname` there).
 - **A page with nothing left to happen opens no socket.** When `initial.live`
   is `false`, the wire does not connect and `status()` is `'static'`. `reset()`,
-  or a token arriving, connects after all.
+  or a token arriving, connects after all. So does the first `dispatch` where
+  `initial.connect` is `'press'` ([`PageManifest`](#pagemanifest--apppages)).
 - `Wire` — `{ subscribe, snapshot, status, droppedEvents?, dispatch(canvas,
   event), publish, reset, back, popTo(canvas, instance), dispose }`.
   `snapshot()` is a `WireSnapshot`, `{ frame, trees }`, where `trees` is a map
@@ -3658,8 +3697,8 @@ Requires the optional `react`/`react-dom` peers.
   adopts. Its own entry, so a browser bundle never carries `react-dom/server`.
   `snapshot` is `{ frame, trees, live? }` — what `shells.snapshot` answers is
   one. It is drawn with the status the page's terminal starts in: `'static'`
-  when `live` is `false` (no socket is opened for that page), `'connecting'`
-  otherwise. So a kit component that draws the status draws the same thing on
+  when `live` is `false` (no socket is opened for that page) or `connect` is
+  `'press'` (none is opened yet), `'connecting'` otherwise. So a kit component that draws the status draws the same thing on
   both sides. The same applies to the Vue entry below.
 
 **What a kit owes a server-drawn page.** The first pass in the browser must

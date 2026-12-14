@@ -1,5 +1,6 @@
 import type { ActionDefinition, ActionFragment, FunctionHandler, LayoutNode, Shell } from '@niscorp/nova';
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
+import type { LiveRead } from '../data';
 import type { Emit } from '../runtime';
 import type { DraftState } from './draft';
 import type { ShellComposition, ShellConnection, ShellHostConfig, ShellOpening } from './types';
@@ -55,6 +56,11 @@ export type Live = {
   ended: boolean;
   builtAt: number;
   idleSince: number | null;
+  reads: Set<LiveRead>;
+  // Since when nobody is connected and nothing woke it: for how long decides when it falls asleep (`sleep.ts`).
+  awakeSince: number;
+  asleep: boolean;
+  waking?: Promise<void>;
   seeded: Promise<void>;
 };
 

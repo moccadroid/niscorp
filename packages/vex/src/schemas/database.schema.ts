@@ -43,9 +43,23 @@ export const EntitySchemaSchema = z.object({
   view: z.object({ reads: z.array(z.string()), outside: z.array(z.string()).optional() }).optional(),
 });
 
+const WriteOpSchema = z.enum(['insert', 'update', 'delete']);
+
+// What a write to a table does besides what its statement says.
+export const WriteEffectsSchema = z.object({
+  // May change rows other than the ones the statement answers with: a trigger, a cascade.
+  spreads: z.array(WriteOpSchema),
+  // The columns a trigger may give another value before the row is written.
+  rewrites: z.object({ insert: z.array(z.string()), update: z.array(z.string()) }),
+  // Columns in which two texts can be spelled differently and count as one.
+  loose: z.array(z.string()),
+});
+
 export const DatabaseSchemaSchema = z.object({
   entities: z.array(EntitySchemaSchema),
   namespace: z.string().optional(),
+  // By table. An adapter that leaves it out has every reactive read of a written table asked again.
+  effects: z.record(z.string(), WriteEffectsSchema).optional(),
 });
 
 export type NormalizedType = z.infer<typeof NormalizedTypeSchema>;
@@ -53,4 +67,6 @@ export type FieldSchema = z.infer<typeof FieldSchemaSchema>;
 export type RelationSchema = z.infer<typeof RelationSchemaSchema>;
 export type IndexSchema = z.infer<typeof IndexSchemaSchema>;
 export type EntitySchema = z.infer<typeof EntitySchemaSchema>;
+export type WriteOp = z.infer<typeof WriteOpSchema>;
+export type WriteEffects = z.infer<typeof WriteEffectsSchema>;
 export type DatabaseSchema = z.infer<typeof DatabaseSchemaSchema>;

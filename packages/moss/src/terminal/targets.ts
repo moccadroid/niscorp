@@ -29,7 +29,7 @@ export const sendFrom = (api: TerminalApi, interactive: TtyInteractive, event: N
   return true;
 };
 
-export type DrawnSnapshot = { frame: RenderNode[]; trees: Record<string, RenderNode[]>; live?: boolean };
+export type DrawnSnapshot = { frame: RenderNode[]; trees: Record<string, RenderNode[]>; live?: boolean; connect?: 'press' };
 
 const nothing = (): void => undefined;
 
@@ -39,7 +39,7 @@ export const drawnApi = (snapshot: DrawnSnapshot): TerminalApi => ({
   dispatch: nothing,
   publish: nothing,
   // The status the page's wire starts in, so a kit that draws it draws the same on both sides.
-  status: () => (snapshot.live === false ? 'static' : 'connecting'),
+  status: () => (snapshot.live === false || snapshot.connect === 'press' ? 'static' : 'connecting'),
 });
 
 // Adopted only with a frame to match: a wire that did not start from the page's snapshot has

@@ -62,7 +62,7 @@ describe('unified wire — one shape, kind dispatch', () => {
   it('a committed write invalidates the tables it changed', async () => {
     const { engine, client, invalidate } = await makeWorld();
     await handleQuery({ engine, locked: true, mutations: { client, policy } }, { fingerprint: 'tasks/setDone', context: { id: 'task_1', done: true } }, { userId: 'usr_1' });
-    expect(invalidate).toHaveBeenCalledWith(['tasks']);
+    expect(invalidate.mock.calls.map(([tables]) => tables)).toEqual([['tasks']]);
   });
 
   it('routes a query fingerprint to the read engine', async () => {

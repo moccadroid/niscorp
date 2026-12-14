@@ -1,5 +1,6 @@
 import type { Row } from '../adapters/adapter.types.js';
 import { hashText } from '../utils/canonical.js';
+import type { Place } from './affects.js';
 
 // Stored rows are a cache: evicting one costs a query and breaks nothing. A
 // follow is not one, and ends only when its last follower's signal aborts, so
@@ -33,6 +34,7 @@ export type LiveRowsEvent =
 
 export type RowsSource = {
   tables: readonly string[];
+  places?: readonly Place[];
   fetch: () => Promise<Row[]>;
 };
 
@@ -53,7 +55,8 @@ export type RowsFollower = {
 export type LiveRows = {
   read: (key: string, source: RowsSource) => Promise<Row[]>;
   follow: (key: string, source: RowsSource, rows: Row[], follower: RowsFollower, signal: AbortSignal) => void;
-  invalidate: (tables: readonly string[]) => void;
+  /** `concerned` says which of the followed reads of these tables are asked again. Left out, all of them. */
+  invalidate: (tables: readonly string[], concerned?: (places: readonly Place[] | undefined) => boolean) => void;
   stats: () => LiveRowsStats;
   stop: () => void;
 };
@@ -375,10 +378,10 @@ export const createLiveRows = (
     signal.addEventListener('abort', () => end(follower), { once: true });
   };
 
-  const invalidate = (tables: readonly string[]): void => {
+  const invalidate: LiveRows['invalidate'] = (tables, concerned = () => true) => {
     for (const table of tables) versions.set(table, versionOf(table) + 1);
-    for (const table of tables) {
-      for (const key of followsByTable.get(table) ?? []) schedule(key);
+    for (const key of new Set(tables.flatMap((table) => [...(followsByTable.get(table) ?? [])]))) {
+      if (concerned(follows.get(key)?.source.places)) schedule(key);
     }
   };
 

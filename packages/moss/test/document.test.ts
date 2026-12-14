@@ -9,6 +9,7 @@ import { createPageRouter, exportDocuments, renderDocument } from '../src/docume
 import { documentHeaders, embedSnapshot } from '../src/documents/document';
 import { tokenFromCookie } from '../src/identity/session-cookie';
 import { readDocumentSnapshot } from '../src/client';
+import { drawnApi } from '../src/terminal/targets';
 
 const words: ActionDefinition = { id: 'words', data: { title: 'Hello', slug: '' }, layout: { component: 'Text', children: '$.title' } };
 const counter: ActionDefinition = { id: 'counter', data: { n: 0 }, layout: { component: 'Button', ref: 'bump', children: '$.n' }, triggers: [{ event: 'ui:click', ref: 'bump', do: [{ increment: 'n' }] }] };
@@ -38,8 +39,10 @@ const docs: PageManifest = {
   canvases: [{ id: 'main', initial: 'words' }, { id: 'who', initial: 'chip' }],
   inputs: ({ principal }): Record<string, Record<string, unknown>> => (principal === null ? {} : { who: { name: 'Max' } }),
 };
+const week: PageManifest = { path: '/week', connect: 'press', canvases: [{ id: 'main', initial: 'counter' }] };
+const about: PageManifest = { path: '/about', connect: 'press', canvases: [{ id: 'main', initial: 'words' }] };
 const posts: PageManifest = { path: '/posts/:slug', params: 'main', canvases: [{ id: 'main', initial: 'post' }] };
-const app = { charter: {}, assignments: {}, actions: { words, counter, chip, post }, shell: { canvases: [{ id: 'main', initial: 'counter' }] }, pages: { docs, posts } } as unknown as NiscApp;
+const app = { charter: {}, assignments: {}, actions: { words, counter, chip, post }, shell: { canvases: [{ id: 'main', initial: 'counter' }] }, pages: { docs, posts, week, about } } as unknown as NiscApp;
 
 const serverOf = (): MossServer => {
   const context: HostSetup = {
@@ -52,14 +55,16 @@ const serverOf = (): MossServer => {
   const hosts = new Map([
     ['docs', standHost(hostConfig({ ...context, manifest: docs, kept: false }))],
     ['posts', standHost(hostConfig({ ...context, manifest: posts, kept: false }))],
+    ['week', standHost(hostConfig({ ...context, manifest: week, kept: false }))],
+    ['about', standHost(hostConfig({ ...context, manifest: about, kept: false }))],
   ]);
-  const router = createPageRouter({ docs, posts });
+  const router = createPageRouter({ docs, posts, week, about });
   return {
     shells,
     principalOf: async (token: string) => (token === 'good' ? 'usr_max' : null),
     page: (path: string) => {
       const matched = router.match(path);
-      return matched === undefined ? undefined : { name: matched.name, host: hosts.get(matched.name), inputs: { main: matched.params } };
+      return matched === undefined ? undefined : { name: matched.name, host: hosts.get(matched.name), inputs: { main: matched.params }, connect: { docs, posts, week, about }[matched.name as 'week']?.connect };
     },
   } as unknown as MossServer;
 };
@@ -127,6 +132,18 @@ describe('renderDocument', () => {
     expect(page.html).toContain('<div id="root">docs</div>');
     expect(page.live).toBe(false);
     expect(parsed(page.html)).toMatchObject({ path: '/docs/intro', live: false, principal: false });
+  });
+
+  it('a page that connects on the first press says so, drawn whole; drawn half, or with nothing left to happen, it does not', async () => {
+    const at = async (path: string, waitMs?: number) => {
+      const statuses: unknown[] = [];
+      const page = await renderDocument({ server: serverOf(), template: TEMPLATE, request: { path }, ...(waitMs === undefined ? {} : { waitMs }), draw: (snapshot) => { statuses.push(drawnApi(snapshot).status?.()); return 'x'; } });
+      return { connect: parsed(page.html)?.connect, settled: page.settled, drawnAs: statuses[0] };
+    };
+    expect(await at('/week')).toEqual({ connect: 'press', settled: true, drawnAs: 'static' });
+    expect(await at('/week', 0)).toEqual({ connect: undefined, settled: false, drawnAs: 'connecting' });
+    expect(await at('/about')).toEqual({ connect: undefined, settled: true, drawnAs: 'static' });
+    expect(await at('/')).toMatchObject({ connect: undefined, drawnAs: 'connecting' });
   });
 
   it('somebody asking for a page: it is drawn for them, is theirs alone — and still keeps no shell', async () => {

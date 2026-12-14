@@ -54,11 +54,27 @@ export type AuthenticationDeps = {
   resolve: Identity['resolve'];
 };
 
+// What one shell's reads of one moment share: a screen that opens asks a dozen
+// things at once, all as the same person. It is found by the env of the
+// in-process request, so no network request has one. It is gone before the next
+// moment, so a lookup that never answers stops no read after it.
+export type SharedLookup = { out?: Promise<string | null> };
+export const sharedLookups = new WeakMap<object, SharedLookup>();
+
+const lookUp = (session: SessionVerifier, token: string, shared: SharedLookup | undefined): ReturnType<SessionVerifier> => {
+  if (shared === undefined) return session(token);
+  if (shared.out === undefined) {
+    shared.out = Promise.resolve(token).then(session);
+    setImmediate(() => delete shared.out);
+  }
+  return shared.out;
+};
+
 type Found = { principal: string | null; resolved: Env['Variables']['resolved'] } | { refused: { status: 401 | 403; error: string; message: string } };
 
 const INVALID_TOKEN = { refused: { status: 401, error: 'invalid_token', message: 'The session token did not resolve to a principal.' } } as const;
 
-const authenticateRequest = async (deps: AuthenticationDeps, header: string | undefined, request: Request): Promise<Found> => {
+const authenticateRequest = async (deps: AuthenticationDeps, header: string | undefined, request: Request, shared: SharedLookup | undefined): Promise<Found> => {
   if (header === undefined) return { principal: null, resolved: await deps.resolve(null) };
   const token = header.replace(/^bearer +/i, '');
   const credential = deps.credentials.find(({ prefix }) => token.startsWith(prefix));
@@ -67,7 +83,7 @@ const authenticateRequest = async (deps: AuthenticationDeps, header: string | un
     if ('refused' in answer) return answer;
     return { principal: answer.principal, resolved: await deps.resolve(answer.principal) };
   }
-  const principal = await deps.session(token);
+  const principal = await lookUp(deps.session, token, shared);
   if (principal === null) return INVALID_TOKEN;
   return { principal, resolved: await deps.resolve(principal) };
 };
@@ -77,7 +93,7 @@ export const authentication =
   async (c, next) => {
     let found: Found;
     try {
-      found = await authenticateRequest(deps, c.req.header('Authorization'), c.req.raw);
+      found = await authenticateRequest(deps, c.req.header('Authorization'), c.req.raw, c.env instanceof Object ? sharedLookups.get(c.env) : undefined);
     } catch (error) {
       // A throw is the server's own trouble, not a failed sign-in: a 401 would
       // tell a client to throw its session away. None of the error's text is

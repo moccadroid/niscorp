@@ -9,6 +9,7 @@ import type { VexEventHandler } from './events.js';
 import type { CompiledIr, JsonValue } from '@niscorp/prism';
 import type { LiveRowsConfig, LiveRowsStats } from './engine/live.js';
 import type { ScopeBehaviors } from './scope/grants.js';
+import type { WriteResult } from './mutations/engine.js';
 import type { ColumnUpgrader, UpgradedColumns } from './engine/upgraded-columns.js';
 
 export type GenerationCaller = {
@@ -75,7 +76,8 @@ export type QueryEngine = {
   cache: CacheBackend;
   // The policy given to `createQueryEngine`: a call that passes none runs under it.
   readonly scopePolicy?: ScopePolicy;
-  invalidate: (tables: readonly string[]) => void;
+  // `writes`, where they are all that changed these tables: a reactive read none of them can have changed is not asked again.
+  invalidate: (tables: readonly string[], writes?: readonly WriteResult[]) => void;
   rows: { stats: () => LiveRowsStats; stop: () => void };
 };
 
@@ -88,6 +90,8 @@ export type ExecuteOptions = {
   /** `signal` and `onChange` go together; both are ignored for a snapshot read. */
   signal?: AbortSignal;
   onChange?: (response: QueryResponse) => void;
+  /** Called before the first answer is returned, where later ones can follow it: never for a snapshot read. */
+  onFollow?: () => void;
   /** Who is following by now, asked once per `rows.ttlMs`. What it leaves out stays as this call was given it. */
   callerNow?: () => Promise<CallerNow> | CallerNow;
 };

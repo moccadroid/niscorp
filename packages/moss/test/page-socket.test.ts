@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { ActionDefinition } from '@niscorp/nova';
 import type { ShellHost } from '../src/shells';
 import { hostConfig, standHost } from './shell-host-double';
@@ -84,6 +84,56 @@ describe('the socket — a path decides which shell', () => {
     const sent = await connect(accept, '/socket?protocol=2&seed=act-1%22%3E');
     expect(actionOn(sent)).not.toContain('act-act-1');
     expect(actionOn(sent)).toMatch(/"instanceId":"act-[0-9a-f-]{36}"/);
+  });
+});
+
+describe('the socket — a page that connects on the first press', () => {
+  const titled: ActionDefinition = {
+    id: 'titled',
+    data: { title: 'loading' },
+    endpoints: { load: { url: '/title', method: 'GET', target: 'title' } },
+    lifecycle: { mount: [{ call: 'load' }] },
+    layout: { component: 'Text', children: '$.title' },
+  };
+  const opened = (connect: 'press' | undefined, answerAfterMs: number) => {
+    const host = standHost(
+      hostConfig({
+        app: { ...app, actions: { titled } } as unknown as NiscApp,
+        manifest: { canvases: [{ id: 'main', initial: 'titled' }] },
+        kept: false,
+        resolve: async () => ({ roles: ['public'], scope: {}, catalog: { ids: ['titled'], hash: 'h' }, variants: new Map() }),
+        wire: () => async () => {
+          await new Promise((resolve) => setTimeout(resolve, answerAfterMs));
+          return { ok: true, status: 200, json: async () => 'whole', text: async () => '"whole"' };
+        },
+      }),
+    );
+    const accept = createSocket({ session: () => null, catalog: () => ({ ids: [], hash: 'h' }), page: () => ({ host, inputs: {}, ...(connect === undefined ? {} : { connect }) }), revalidateMs: 0 });
+    const sent: Record<string, unknown>[] = [];
+    void accept('/socket?protocol=2&path=%2Fslow', { send: (text) => void sent.push(JSON.parse(text) as Record<string, unknown>), close: () => {}, onMessage: () => {}, onClose: () => {} });
+    return { first: () => actionOn(sent), stop: host.stop };
+  };
+
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('is sent its screen once it is whole, so a press made on the drawn one finds the same', async () => {
+    const press = opened('press', 50);
+    const atOnce = opened(undefined, 50);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(press.first()).toContain('whole');
+    expect(atOnce.first()).toContain('loading');
+    press.stop();
+    atOnce.stop();
+  });
+
+  it('…or as it is after two seconds, where something does not answer', async () => {
+    const press = opened('press', 60_000);
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(press.first()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(press.first()).toContain('loading');
+    press.stop();
   });
 });
 

@@ -11,6 +11,7 @@ import { VexError } from '../errors.js';
 import { isFieldPathShape } from '../schemas/identifier.schema.js';
 import { resolveParams } from '../utils/context.js';
 import { requireScope } from '../engine/executor.js';
+import { rowsBefore } from './before.js';
 import { MutationDefinitionSchema } from './schema.js';
 import type { Mutation, MutationDefinition, CoreMutation, ResolvedMutation, ResolvedOnConflict, MutationValue, LookupValue, ReturnedRef, ItemRef } from './schema.js';
 import { collectMutationContext, requiredContextKeys, returnedIn } from './signature.js';
@@ -542,7 +543,7 @@ const pinnedRules = (m: ResolvedMutation, policy: ScopePolicy): ScopeMatch[] => 
   return gate.rules.flatMap((r) => ('match' in r && !stamped.has(r.match) ? [r] : []));
 };
 
-export type WriteResult = { table: string; op: 'insert' | 'update' | 'delete'; rows: Row[]; readable?: Row[] };
+export type WriteResult = { table: string; op: 'insert' | 'update' | 'delete'; rows: Row[]; readable?: Row[]; /** What is known of the rows as they stood before. Left out where other rows may have changed too. */ before?: Row[] };
 
 // A plain insert answers the row it created: nothing in it is anybody else's.
 const readableRules = (m: ResolvedMutation, policy: ScopePolicy): Readable => {
@@ -588,6 +589,7 @@ export const executeWrites = async (client: MutationClient, def: MutationDefinit
       ...(moved === undefined ? {} : { moved: { ...moved, reads: readsOf(moved) } }),
       table: m.table,
       op: (m.op === 'insertEach' ? 'insert' : m.op) as WriteResult['op'],
+      before: rowsBefore(m, mctx),
     };
   });
 
@@ -632,8 +634,9 @@ export const executeWrites = async (client: MutationClient, def: MutationDefinit
         if (broken !== undefined) throw movedRefusal(c.table, broken);
       }
       const res = await q.query(c.sql, await bindParams(c, results));
+      const result = (rows: Row[]): WriteResult => ({ table: c.table, op: c.op, rows, ...(c.before === undefined ? {} : { before: c.before(rows) }) });
       if (!c.marked) {
-        results.push({ table: c.table, op: c.op, rows: res.rows as Row[] });
+        results.push(result(res.rows as Row[]));
         continue;
       }
       const rows: Row[] = [];
@@ -642,7 +645,7 @@ export const executeWrites = async (client: MutationClient, def: MutationDefinit
         rows.push(row);
         if (seen === true) readable.push(row);
       }
-      results.push({ table: c.table, op: c.op, rows, readable });
+      results.push({ ...result(rows), readable });
     }
     return results;
   };

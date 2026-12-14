@@ -16,7 +16,7 @@ export type MossServer = Hono<Env> & {
   visitorOf?: ReadVisitor;
   shells?: ShellHost;
   principalOf: (token: string) => Promise<string | null>;
-  page: (path: string) => { name: string; host: ShellHost; inputs: Record<string, Record<string, unknown>> } | undefined;
+  page: (path: string) => { name: string; host: ShellHost; inputs: Record<string, Record<string, unknown>>; connect?: 'press' } | undefined;
   pages: readonly { name: string; path: string }[];
   // Builds nobody's shell once and drops it, and refuses as the boot does where the
   // functions it was given are wrong. The app calls it once it has the server and

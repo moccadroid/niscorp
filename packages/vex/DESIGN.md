@@ -519,7 +519,9 @@ differs goes to `onChange` until `signal` aborts. Over HTTP there is no
 callback, so `handleQuery` takes an optional in-process `VexLive`, and the
 hono adapter reads one from the request's env — the third argument of hono's
 `app.request`, which only an in-process caller can set. A read nobody follows
-is simply a read answered from the rows cache.
+is simply a read answered from the rows cache. `onFollow` says which of them
+are followed: a host that ends its follows while nobody looks must know which
+calls it may make again (never a write).
 
 **The rows cache** (`engine/live.ts`) holds two things apart:
 
@@ -552,17 +554,63 @@ after it carry the versions from before, so they are stale the moment they
 land, and a new read does not join that fetch.
 
 **Who invalidates: the handler, after every committed mutation** —
-`engine.invalidate(tablesChangedBy(writes, schema))`. It sits there, and not in
+`engine.invalidate(tablesChangedBy(writes, schema), writes)`. It sits there, and not in
 any host's observer, because this is the one door every vex write passes: an
 HTTP request, a host's in-process machinery write, a reflex's effect. A read
 that heard about only some writes would be live only sometimes, which is worse
 than a snapshot that says what it is. `tablesChangedBy` adds, for a delete,
 every table that references a deleted one, transitively — a cascade changes
-rows vex never wrote, and the introspected schema carries the reference but
-not its rule, so a delete is assumed to reach them all (over-telling costs a
+rows vex never wrote, and a relation carries the reference but not its rule,
+so a delete is assumed to reach them all (over-telling costs a
 refetch; under-telling leaves a screen stale). Writes vex never sees — raw SQL,
 a database trigger — are not invalidations; a host that makes them calls
 `engine.invalidate` itself, and the TTL heals the rest.
+
+**A followed read is not asked again by a write that cannot have changed it**
+(`engine/affects.ts`). Most tables carry everybody's rows, and most followed
+reads are one person's: told by table alone, every check-in asked every open
+app for its own check-ins again. The same write now asks only whose row it was.
+
+A read takes a row in only where its table stands in the query: in `from`, in a
+join, in a subquery, in an `exists`. Each such place has conditions of the form
+`column = value`, the row rules among them, and takes in no row that fails one.
+So where every row of a write fails a condition in every place of the read, as
+it was before the write and as it is after it, the answer is what it was.
+Nothing else is reasoned about: no ranges, no lists, no condition inside an
+`or` or a `not`, none that travels over a join.
+
+Everything rests on what is known of the write, and what is not known asks:
+
+- **After**, the row is what `RETURNING` answers. **Before**, a delete answers
+  the row itself, an insert had none, an update says it where its own `WHERE`
+  fixes the column, and an insert that updates on a conflict says it for the
+  columns it conflicts on, unless the update or a trigger changes them, or the
+  write gave them no value (a generated column).
+- **A write that may change other rows than it answers with** asks every read of
+  every table the batch wrote: a foreign key passes it on (`CASCADE`, `SET
+  NULL`, `SET DEFAULT`), or a trigger may write. A trigger's body is read for
+  that: only plpgsql, and only one that names no writing statement and no
+  function or view from outside `pg_catalog` is taken to write nothing. A body
+  that could be misread is not read: one with a quoted name, a letter beyond
+  ASCII or a dollar-quoted text counts as one that writes. The same reading says
+  which columns a `BEFORE` trigger may change. A table with rewrite rules,
+  partitions or children counts as one that writes too. The adapter asks this at
+  introspection (`DatabaseSchema.effects`); one that leaves it out gets every
+  read asked, as before.
+- **A view** is asked by every write to the tables under it: its conditions are
+  not read.
+- **Values are compared as text** for `text`, `uuid`, `integer`, `smallint` and
+  `boolean`, where equal in Postgres means the same text, and for no other type.
+  Text under a nondeterministic collation, the column's or a unique index's, is
+  not compared.
+
+What this gives up: a row changed by something vex never saw used to show up
+early when an unrelated write to the same table happened to ask. It now waits
+for the re-check, which is what was promised. The same goes for what Postgres
+does not let vex see from a write: a function of the app's behind a column
+default, a row security policy, an operator, a cast or a trigger's `WHEN` that
+writes to other rows of a table, a built-in that runs a text as SQL
+(`query_to_xml`), and a trigger added after the introspection.
 
 **Followed reads refetch once per burst** (`debounceMs`, trailing) — thirty
 writes are one query — and fetches are numbered, so a slow refetch landing
@@ -758,6 +806,7 @@ src/
     optional.ts                  pruneOptional, presenceOf — optional conditions
     similarity.ts                the `semantic` filter a `similarity` takes its text from
     live.ts                      createLiveRows — the rows cache and follows behind refresh: 'reactive'
+    affects.ts                   mayChange, placesOf — which followed reads a write can have changed
     engine.types.ts             ResolvedQuery and friends, AnalysisConfig, TestResult
     index.ts                     Barrel
 
@@ -766,6 +815,7 @@ src/
     postgres/
       postgres.adapter.ts        createPostgresAdapter
       introspect.ts              schema discovery from pg_catalog
+      effects.ts                 what a write to a table changes besides its row: triggers, cascades
       compile.ts                 ResolvedQuery → parameterized SQL
       operators.ts               per-operator SQL generation; how a table, alias or column name is written
       statement-timeout.ts       how a read's time limit is enforced
@@ -781,6 +831,7 @@ src/
     schema.ts                    MutationSchema (closed grammar), MutationDefinitionSchema
     engine.ts                    executeWrites, executeMutation — desugar/scope/validate/compile/execute
     signature.ts                 collectMutationContext, collectQueryContext, mutationEffect, lintMutation
+    before.ts                    what a statement says of its rows as they stood before it
     index.ts                     Barrel
 
   cache/
@@ -1007,8 +1058,6 @@ byte for byte, so nothing a cache already holds under one has moved.
 - Cross-process invalidation for reactive reads — a host carries
   `engine.invalidate` between processes (moss's fabric); until then each
   process's TTL bounds the staleness.
-- Row-level pruning — for a single-table reactive read, test a written row
-  against the scoped filter and skip the refetch. An optimisation, not a design.
 - Adapter-owned vector serialization — the pgvector `[...]` literal is currently
   formed in the generic binding step; a second adapter would move it behind the
   adapter.

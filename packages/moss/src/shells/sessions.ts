@@ -128,6 +128,7 @@ export const sessionOn = (host: HostState, cell: Cell, ephemeral: boolean, reset
     live.deltaReady.delete(connection);
     if (live.connections.size > 0) return;
     live.idleSince = Date.now();
+    live.awakeSince = live.idleSince;
     if (!ephemeral) return;
     endShell(host, live);
     live.shell.dispose();
