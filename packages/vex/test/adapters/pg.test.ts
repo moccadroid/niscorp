@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { EventEmitter } from 'node:events';
 import pg from 'pg';
 import { createPgPool, RAW_DATE_PARSERS } from '../../src/adapters/pg/index.js';
 
@@ -59,6 +60,53 @@ describe('the node-postgres pool shim', () => {
     ).rejects.toBe(failure);
     expect(texts(onClient)).toEqual(['BEGIN', 'SELECT 1', 'ROLLBACK']);
     expect(released).toHaveLength(1);
+  });
+
+  const poolOf = (answer: (text: string) => void) => {
+    const client = Object.assign(new EventEmitter(), {
+      query: async ({ text }: Sent) => {
+        answer(text);
+        return { rows: [], fields: FIELDS };
+      },
+      release: (destroy?: boolean) => {
+        released.push(destroy === true ? 'thrown away' : 'given back');
+      },
+    });
+    const released: string[] = [];
+    return { client, released, pool: { query: client.query, connect: async () => client } };
+  };
+
+  it('throws the client away when the rollback fails too, and tells the first failure', async () => {
+    const timedOut = new Error('Query read timeout');
+    const { pool, released } = poolOf((text) => {
+      if (text === 'SELECT 1') throw timedOut;
+      if (text === 'ROLLBACK') throw new Error('the rollback timed out too');
+    });
+    await expect(createPgPool(pool).transaction?.((tx) => tx.query('SELECT 1'))).rejects.toBe(timedOut);
+    expect(released).toEqual(['thrown away']);
+  });
+
+  it('gives the client back when the rollback was answered', async () => {
+    const { pool, released } = poolOf((text) => {
+      if (text === 'SELECT 1') throw new Error('refused');
+    });
+    await expect(createPgPool(pool).transaction?.((tx) => tx.query('SELECT 1'))).rejects.toThrow('refused');
+    expect(released).toEqual(['given back']);
+  });
+
+  it('fails the transaction, and not the process, when the connection is lost between two statements', async () => {
+    let lost = false;
+    const { client, pool, released } = poolOf(() => {
+      if (lost) throw new Error('not queryable');
+    });
+    await expect(
+      createPgPool(pool).transaction?.(async () => {
+        lost = true;
+        client.emit('error', new Error('Connection terminated unexpectedly'));
+      }),
+    ).rejects.toThrow('not queryable');
+    expect(released).toEqual(['thrown away']);
+    expect(client.listenerCount('error')).toBe(0);
   });
 
   it('reads DATE and TIMESTAMPTZ raw with the parsers, in and out of a transaction, and every other type as pg does', async () => {

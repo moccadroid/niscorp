@@ -14,7 +14,15 @@ type Queryable = {
   query: (config: QueryConfig) => Promise<{ rows: Record<string, unknown>[]; fields: Array<{ name: string; dataTypeID: number }> }>;
 };
 
-type NodePostgresPool = Queryable & { connect: () => Promise<Queryable & { release: () => void }> };
+type NodePostgresClient = Queryable & {
+  release: (destroy?: boolean) => void;
+  on?: (event: 'error', listener: () => void) => unknown;
+  off?: (event: 'error', listener: () => void) => unknown;
+};
+
+type NodePostgresPool = Queryable & { connect: () => Promise<NodePostgresClient> };
+
+const ignore = (): void => {};
 
 const queryOn = (target: Queryable, parsers: TypeParsers | undefined): PgQuery => {
   // A query's own `types` replaces pg's lookup entirely, so every OID the
@@ -33,16 +41,23 @@ export const createPgPool = (pool: NodePostgresPool, parsers?: TypeParsers): PgP
   query: queryOn(pool, parsers),
   transaction: async (fn) => {
     const client = await pool.connect();
+    // Node ends the process on an `error` event nobody listens to. The next query on a lost connection fails anyway.
+    client.on?.('error', ignore);
+    let broken = false;
     try {
       await client.query({ text: 'BEGIN' });
       const result = await fn({ query: queryOn(client, parsers) });
       await client.query({ text: 'COMMIT' });
       return result;
     } catch (error) {
-      await client.query({ text: 'ROLLBACK' });
+      await client.query({ text: 'ROLLBACK' }).catch(() => {
+        broken = true;
+      });
       throw error;
     } finally {
-      client.release();
+      client.off?.('error', ignore);
+      // Given back with its transaction still open, the next caller's writes would run inside it and never be saved.
+      client.release(broken);
     }
   },
 });

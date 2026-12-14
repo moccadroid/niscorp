@@ -1719,7 +1719,8 @@ PGlite database as the `PgPool` the Postgres adapter and cache take (with
 `transaction`). `@niscorp/vex/pg` exports `createPgPool(pool, parsers?)`, the
 same for a node-postgres `pg.Pool`: its `transaction` checks one client out of
 the pool, runs `BEGIN`, the callback and `COMMIT` on it (`ROLLBACK` and rethrow
-when the callback throws), and releases it. Both export `RAW_DATE_PARSERS`,
+when the callback throws), and releases it. A client whose `ROLLBACK` fails as
+well is closed, not reused. Both export `RAW_DATE_PARSERS`,
 which returns `DATE`/`TIMESTAMPTZ` columns as raw strings. Pass the parsers to
 the adapter's pool; give the Postgres cache a pool without them — it reads its
 own timestamp columns as `Date`s:
