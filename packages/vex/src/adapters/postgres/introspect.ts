@@ -7,6 +7,7 @@ import type {
   NormalizedType,
 } from '../../schemas/database.schema.js';
 import type { IntrospectOptions } from '../adapter.types.js';
+import { EFFECTS_QUERY, CALLED_QUERY, effectsOf } from './effects.js';
 
 export type PgQuery = (
   text: string,
@@ -252,13 +253,15 @@ export const introspectPostgres = async (
   const views = [...(options?.views ?? [])];
   const viewExtensions = [...(options?.viewExtensions ?? [])];
 
-  const [tablesResult, columnsResult, keysResult, indexesResult, rowCountsResult, viewReadsResult] = await Promise.all([
+  const [tablesResult, columnsResult, keysResult, indexesResult, rowCountsResult, viewReadsResult, effectsResult, calledResult] = await Promise.all([
     pool.query(TABLES_QUERY, [schemaName, views]),
     pool.query(COLUMNS_QUERY, [schemaName]),
     pool.query(CONSTRAINTS_QUERY, [schemaName]),
     pool.query(INDEXES_QUERY, [schemaName]),
     pool.query(ROW_COUNTS_QUERY, [schemaName]),
     views.length === 0 ? { rows: [] } : pool.query(VIEW_READS_QUERY, [schemaName, viewExtensions]),
+    pool.query(EFFECTS_QUERY, [schemaName]),
+    pool.query(CALLED_QUERY),
   ]);
 
   const viewReads = new Map<string, ViewUnder[]>();
@@ -433,7 +436,7 @@ export const introspectPostgres = async (
     };
   });
 
-  return { entities };
+  return { entities, effects: effectsOf(effectsResult.rows, new Set(calledResult.rows.map((row) => row['name'] as string))) };
 };
 
 const mapIndexType = (pgType: string): IndexSchema['type'] => {

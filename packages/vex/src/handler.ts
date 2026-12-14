@@ -15,6 +15,7 @@ import type { QueryResponse } from './schemas/request.schema.js';
 import { isVexError } from './errors.js';
 import { depthRefusal, exceedsDepth } from '@niscorp/strata';
 import { canReadTable } from './scope/apply.js';
+import { tablesChangedBy } from './engine/affects.js';
 import { discoverEntities } from './scope/discover.js';
 import { pruneOptional } from './engine/optional.js';
 import type { Query } from './schemas/query.schema.js';
@@ -47,31 +48,6 @@ export type VexLive = {
   onChange: (response: QueryResponse) => void;
   onFollow?: () => void;
   callerNow?: () => Promise<CallerNow> | CallerNow;
-};
-
-// A delete is taken to change every table that references its own,
-// transitively: ON DELETE CASCADE or SET NULL changes rows vex never wrote,
-// and the introspected schema carries the reference but not its rule.
-export const tablesChangedBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
-  const changed = new Set<string>();
-  const referencing = (table: string): string[] =>
-    (schema?.entities.find((entity) => entity.name === table)?.relations ?? [])
-      .filter((relation) => relation.type !== 'belongsTo')
-      .map((relation) => relation.entity);
-  for (const write of writes) {
-    if (write.rows.length === 0) continue;
-    changed.add(write.table);
-    if (write.op !== 'delete') continue;
-    const pending = [write.table];
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      for (const table of referencing(next)) {
-        if (changed.has(table)) continue;
-        changed.add(table);
-        pending.push(table);
-      }
-    }
-  }
-  return [...changed];
 };
 
 export type ExecuteRecord = {
@@ -416,7 +392,7 @@ const runQuery = async (
           ...(config.mutations.answerReadableRows === true ? { answerReadableRows: true } : {}),
         });
         const rows = writes.flatMap((w) => w.readable ?? w.rows);
-        engine.invalidate(tablesChangedBy(writes, schema));
+        engine.invalidate(tablesChangedBy(writes, schema), writes);
         // The write is committed: a throwing observer must not fail the response.
         if (config.mutations.onWrite !== undefined) {
           try {

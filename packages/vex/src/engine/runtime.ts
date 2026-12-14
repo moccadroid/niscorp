@@ -22,6 +22,9 @@ import { isEntryFresh, isTouchDue, fireAndForget, touchEntry } from '../cache/ut
 import { buildValidationContext, resolveParams } from '../utils/context.js';
 import { canonicalHash } from '../utils/canonical.js';
 import { createLiveRows } from './live.js';
+import { bindPlaces, mayChange, placesOf } from './affects.js';
+import type { Place } from './affects.js';
+import type { FieldOrValue } from '../schemas/value.schema.js';
 import { viewMisfits } from './views.js';
 import { UpgradedColumnsSchema, columnUpgrades, mistypedColumns, unknownKinds, upgradeRows } from './upgraded-columns.js';
 import type { ColumnUpgrade, UpgradedRows } from './upgraded-columns.js';
@@ -47,6 +50,7 @@ export const applySortContext = (dsl: Query, context: Record<string, unknown>): 
 };
 
 type PipelineResult = {
+  places: Place<FieldOrValue>[];
   compiled: CompiledQuery;
   warnings: string[];
   upgrades: ColumnUpgrade[];
@@ -216,7 +220,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
 
     const compiled = adapter.compile(resolved);
 
-    return { compiled, warnings: analysis.warnings, upgrades: columnUpgrades(processedDsl, upgradedColumns), ...(engineLimit !== undefined ? { engineLimit } : {}) };
+    return { compiled, places: placesOf(resolved, schema), warnings: analysis.warnings, upgrades: columnUpgrades(processedDsl, upgradedColumns), ...(engineLimit !== undefined ? { engineLimit } : {}) };
   };
 
   const cutSaid = new Set<string>();
@@ -382,7 +386,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       throw new VexError('agent_failed', 'No query generation function available and no cached query found');
     }
 
-    const fullSchema = ensureSchema();
+    const { effects: _, ...fullSchema } = ensureSchema();
     const agentSchema = {
       ...fullSchema,
       entities: fullSchema.entities.filter(
@@ -538,7 +542,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
 
     const presence = presenceOf(validRequest.context);
     const shaped = pruneOptional(applySortContext(dsl, validRequest.context), presence);
-    const { compiled, warnings, upgrades, engineLimit } = runPipeline(shaped, activePolicy, cached.seeded === true);
+    const { compiled, places, warnings, upgrades, engineLimit } = runPipeline(shaped, activePolicy, cached.seeded === true);
     noteVariant(cached.fingerprint, presenceSignature(dsl, presence), warnings);
     emit({ type: 'query.sql', sql: compiled.sql, warnings });
 
@@ -606,7 +610,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           // The compiled SQL and its bound values: scope is inside both, so two
           // callers share rows exactly when they would get the same rows.
           key: canonicalHash([ran.compiled.sql, params]),
-          source: { tables: followedTables(discoverEntities(shaped), ensureSchema()), fetch: () => adapter.execute(ran.compiled, params) },
+          source: { tables: followedTables(discoverEntities(shaped), ensureSchema()), places: bindPlaces(ran.places, context, caller), fetch: () => adapter.execute(ran.compiled, params) },
           answer,
           deliver: (stored) => {
             const next = answer(stored);
@@ -619,7 +623,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
         };
       };
 
-      const reading = await readAs(scope, { compiled, warnings, upgrades, engineLimit });
+      const reading = await readAs(scope, { compiled, places, warnings, upgrades, engineLimit });
       const execStart = Date.now();
       const rows = await live.read(reading.key, reading.source);
       const executionMs = Date.now() - execStart;
@@ -698,7 +702,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     getSchema,
     cache,
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
-    invalidate: live.invalidate,
+    invalidate: (tables, writes) => live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places)),
     rows: { stats: live.stats, stop: live.stop },
   };
 };

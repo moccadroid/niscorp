@@ -97,7 +97,7 @@ describe('without answerReadableRows', () => {
     );
     expect(statements).toEqual([{ sql: 'UPDATE tasks SET title = $1 WHERE (tasks.id = $2 AND tasks.tenant_id = $3) RETURNING *', params: ['as today', 't2', 'A'] }]);
     expect(out.body).toMatchObject({ result: { id: 't2', owner_id: 'u2', title: 'as today' } });
-    expect(seen.map((event) => event.writes)).toEqual([[{ table: 'tasks', op: 'update', rows: [expect.objectContaining({ id: 't2' })] }]]);
+    expect(seen.map((event) => event.writes)).toMatchObject([[{ table: 'tasks', op: 'update', rows: [{ id: 't2' }] }]]);
   });
 });
 

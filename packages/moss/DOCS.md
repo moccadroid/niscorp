@@ -2512,7 +2512,8 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   a shell logs no more. A reset builds another shell, which starts again.
 - **An open read that cannot be kept up to date is logged.** A
   `refresh: 'reactive'` read is asked for again once a minute for each screen
-  that has it open, and after a write to a table it reads. When that fails, the
+  that has it open, and after a write that can have changed it (none of this
+  while the shell sleeps). When that fails, the
   screen keeps what it shows, the read is tried again a minute later, and the
   server log has a line:
 

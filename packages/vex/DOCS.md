@@ -389,7 +389,7 @@ type QueryEngine = {
   getSchema: () => DatabaseSchema | undefined;
   cache: CacheBackend;
   readonly scopePolicy?: ScopePolicy;
-  invalidate: (tables: readonly string[]) => void;
+  invalidate: (tables: readonly string[], writes?: readonly WriteResult[]) => void;
   rows: { stats: () => LiveRowsStats; stop: () => void };
 };
 ```
@@ -415,9 +415,11 @@ type QueryEngine = {
 - **`scopePolicy`** — the policy given to `createQueryEngine` (`scope`), absent
   when none was. A call that passes no policy of its own runs under it, and
   discovery lists under it when the handler has none.
-- **`invalidate(tables)`** — these tables were written: every reactive read
-  over any of them is refetched (once per burst). The vex handler calls it after
-  every committed mutation; a host calls it for writes vex did not make.
+- **`invalidate(tables, writes?)`** — these tables were written: every reactive
+  read over any of them is refetched (once per burst). The vex handler calls it
+  after every committed mutation, with the `writes` `executeWrites` answered, and
+  then a read none of them can have changed is left alone. A host calls it with
+  the tables for writes vex did not make.
 - **`rows`** — the reactive rows cache: `stats()` (entries, bytes, follows,
   followers, hits, misses, evictions, oversized, refreshes) and `stop()` (ends
   every follow, for a host that outlives the engine).
@@ -1769,10 +1771,21 @@ type `Refresh`).
   its last answer: nothing is delivered, not after a write either, until a later
   minute answers.
 - **Invalidation.** The handler calls
-  `engine.invalidate(tablesChangedBy(writes, schema))` after every committed
+  `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every committed
   mutation; for a delete, `tablesChangedBy` adds every table that references a
   deleted one. Writes vex never sees are the host's to announce with
   `engine.invalidate`. A read of a [view](#views) follows the tables under it.
+- **What a write leaves alone.** A followed read with a condition
+  `column = value` (its own, or a row rule) is not made again by a write whose
+  rows all have another value there, before and after it. So give a read of one
+  person's rows that person's column, and write `where` or `onConflict` with it:
+  an update by `id` alone does not say whose row it was. This goes for `text`,
+  `uuid`, `integer`, `smallint` and `boolean` columns. Not for a
+  [view](#views), nor for a table where a write may change other rows: one whose
+  foreign keys pass the write on, one with partitions, children or rewrite rules,
+  or one with a trigger that writes, names a function or view of yours, or is not
+  plain plpgsql (a quoted name or a letter beyond ASCII in its body is enough).
+  There every read of the table is made again.
 - **The rows cache** is per engine, in process memory, sized by
   `QueryEngineConfig.rows`:
 

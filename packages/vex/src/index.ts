@@ -42,7 +42,8 @@ export type { Mutation, MutationDefinition, CoreMutation, ResolvedMutation, Reso
 
 export { buildValidationContext, resolveParams } from './utils/context.js';
 
-export { handleDiscovery, handleQuery, handleFingerprintPatch, handleFingerprintDelete, tablesChangedBy } from './handler.js';
+export { handleDiscovery, handleQuery, handleFingerprintPatch, handleFingerprintDelete } from './handler.js';
+export { tablesChangedBy } from './engine/affects.js';
 export type { VexHandlerConfig, DiscoveryResponse, DiscoveryFingerprint, QueryResult, WriteEvent, ExecuteRecord, VexLive } from './handler.js';
 
 export type { VexEvent, VexEventHandler } from './events.js';
