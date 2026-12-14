@@ -10,6 +10,7 @@ export type NiscRuntime = {
   db: MutationClient;
   cache?: CacheBackend;
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'> | undefined;
+  embed?: QueryEngineConfig['embed'];
   answerReadableRows?: boolean;
   checkMovedRows?: boolean;
   session: SessionVerifier | 'sessions' | 'dev-open';

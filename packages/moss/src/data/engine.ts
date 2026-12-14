@@ -88,6 +88,7 @@ export type DataLayerDeps = {
   pool: PgPool;
   cache?: CacheBackend;
   vexConfig?: QueryEngineConfig['config'];
+  embed?: QueryEngineConfig['embed'];
   views?: readonly string[];
   viewExtensions?: readonly string[];
   upgradedColumns?: QueryEngineConfig['upgradedColumns'];
@@ -118,6 +119,7 @@ export const createDataLayer = async (deps: DataLayerDeps): Promise<DataLayer> =
     cache,
     onEvent: createOpenReadLog(),
     ...(config !== undefined ? { config } : {}),
+    ...(deps.embed !== undefined ? { embed: deps.embed } : {}),
     ...(deps.upgradedColumns !== undefined && deps.upgrader !== undefined ? { upgradedColumns: deps.upgradedColumns, upgrader: deps.upgrader } : {}),
   });
   const schema = await engine.introspect();

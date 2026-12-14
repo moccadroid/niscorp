@@ -29,6 +29,7 @@ export type DataConfig = {
   db: MutationClient;
   cache?: CacheBackend;
   vexConfig?: QueryEngineConfig['config'];
+  embed?: QueryEngineConfig['embed'];
   views?: NiscApp['views'];
   viewExtensions?: NiscApp['viewExtensions'];
   migrations?: 'apply' | 'verify';
@@ -119,7 +120,7 @@ const prepareEngine = async (config: DataConfig): Promise<PreparedEngine> => {
   };
 };
 
-const lazyIntentAnswers = (prepared: PreparedEngine, config: Pick<DataConfig, 'behaviors' | 'vexConfig' | 'upgradedColumns'>): (() => AnswerIntent) => {
+const lazyIntentAnswers = (prepared: PreparedEngine, config: Pick<DataConfig, 'behaviors' | 'vexConfig' | 'embed' | 'upgradedColumns'>): (() => AnswerIntent) => {
   const { engine } = prepared;
   let answers: AnswerIntent | undefined;
   const answering = (): AnswerIntent => {
@@ -132,6 +133,7 @@ const lazyIntentAnswers = (prepared: PreparedEngine, config: Pick<DataConfig, 'b
       cache: engine.cache,
       ...(config.behaviors !== undefined ? { behaviors: config.behaviors } : {}),
       ...(config.vexConfig !== undefined ? { vexConfig: config.vexConfig } : {}),
+      ...(config.embed !== undefined ? { embed: config.embed } : {}),
       ...(config.upgradedColumns !== undefined ? { upgradedColumns: config.upgradedColumns, upgrader: prepared.grammars } : {}),
     });
     return answers;
@@ -180,7 +182,7 @@ const createUpgradeStore =
 
 export const createDataWith = (
   prepared: PreparedEngine,
-  config: Pick<DataConfig, 'db' | 'charter' | 'behaviors' | 'rowRules' | 'telemetry' | 'vexConfig' | 'featureTables' | 'upgradedColumns' | 'answerReadableRows' | 'checkMovedRows'>,
+  config: Pick<DataConfig, 'db' | 'charter' | 'behaviors' | 'rowRules' | 'telemetry' | 'vexConfig' | 'embed' | 'featureTables' | 'upgradedColumns' | 'answerReadableRows' | 'checkMovedRows'>,
 ): Data => {
   refuseUpgradedOwnedTables(config);
   const { grammars, engine, grants, views } = prepared;

@@ -57,6 +57,7 @@ const buildData = (app: NiscApp, runtime: NiscRuntime): Promise<Data> =>
     db: runtime.db,
     cache: runtime.cache,
     vexConfig: runtime.vexConfig,
+    embed: runtime.embed,
     views: app.views,
     viewExtensions: app.viewExtensions,
     migrations: runtime.migrations,
