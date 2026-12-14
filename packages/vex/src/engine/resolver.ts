@@ -614,7 +614,10 @@ const resolveComputePaths = (
       resolveFieldOrValue(when.then);
     }
     resolveFieldOrValue(expr.case.else);
+    return;
   }
+
+  if ('similarity' in expr) resolveFieldOrValue(expr.similarity);
 };
 
 const resolveAggregatePaths = (

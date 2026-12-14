@@ -1,6 +1,7 @@
 import type { Query, Source } from '../schemas/query.schema.js';
 import type { Filter } from '../schemas/filter.schema.js';
 import { VexError } from '../errors.js';
+import { assertSimilarities } from './similarity.js';
 
 const gateKeys = (key: string | string[]): string[] => (Array.isArray(key) ? key : [key]);
 
@@ -86,6 +87,8 @@ const prune = (filter: Filter, present: ReadonlySet<string> | 'all', insideExist
 /** Scope is injected after this, so a filter pruned away entirely still never
  *  means every tenant. */
 export const pruneOptional = (dsl: Query, present: ReadonlySet<string> | 'all'): Query => {
+  assertSimilarities(dsl);
+
   const from: Source[] = dsl.from.map((source) =>
     typeof source === 'string' ? source : { as: source.as, query: pruneOptional(source.query, present) },
   );

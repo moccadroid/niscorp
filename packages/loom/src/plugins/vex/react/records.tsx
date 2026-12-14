@@ -101,7 +101,7 @@ const AggregateValue: FC<{ value: unknown; onChange: (value: unknown) => void; c
 
 const ARITHMETIC = new Set(['add', 'subtract', 'multiply', 'divide']);
 const LISTS = new Set(['concat', 'coalesce']);
-const COMPUTE_OPS = ['add', 'subtract', 'multiply', 'divide', 'concat', 'coalesce', 'case'];
+const COMPUTE_OPS = ['add', 'subtract', 'multiply', 'divide', 'concat', 'coalesce', 'case', 'similarity'];
 
 const ComputeValue: FC<{ value: unknown; onChange: (value: unknown) => void; catalog: Catalog }> = ({ value, onChange, catalog }) => {
   const columns = useScopedColumns(catalog);
@@ -112,6 +112,8 @@ const ComputeValue: FC<{ value: unknown; onChange: (value: unknown) => void; cat
   const switchOp = (next: string): void => {
     if (next === 'case') {
       onChange({ case: { when: [{ condition: { eq: ['', ''] }, then: '' }], else: '' } });
+    } else if (next === 'similarity') {
+      onChange({ similarity: '' });
     } else if (ARITHMETIC.has(next)) {
       onChange({ [next]: [operands[0] ?? '', operands[1] ?? ''] });
     } else {
@@ -137,6 +139,9 @@ const ComputeValue: FC<{ value: unknown; onChange: (value: unknown) => void; cat
         <div style={{ flex: 1, minWidth: 200 }}>
           <JsonEditor value={record.case} onChange={(next) => onChange({ case: next })} />
         </div>
+      ) : null}
+      {op === 'similarity' ? (
+        <Combo value={typeof record.similarity === 'string' ? record.similarity : ''} placeholder="entity.field" options={columns} onPick={(next) => onChange({ similarity: next })} style={{ flex: 1, minWidth: 0 }} />
       ) : null}
     </div>
   );

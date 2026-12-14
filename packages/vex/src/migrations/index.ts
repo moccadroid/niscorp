@@ -7,7 +7,14 @@ import { QuerySchema } from '../schemas/query.schema.js';
 export const VEX_SEQUENCE: Sequence = {
   id: 'nisc.vex',
   documents: { entry: { embeds: { mapping: 'nisc.prism/config' } } },
-  migrations: [],
+  migrations: [
+    {
+      // No steps: an addition rewrites no stored entry, but a reader at 0 must
+      // refuse an entry that uses it.
+      description: 'The compute expression `similarity`: how near a row is to the text of the `semantic` filter on a vector column',
+      steps: [],
+    },
+  ],
 };
 
 // Read by the grammar check, which snapshots it and fails when it changes
