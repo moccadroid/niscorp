@@ -34,6 +34,8 @@ export const DocumentSnapshotSchema = z.strictObject({
   path: z.string().optional(),
   // False when nothing on the screen can still happen. Absent reads as live.
   live: z.boolean().optional(),
+  // Drawn whole, so its terminal may wait with connecting until it is pressed.
+  connect: z.literal('press').optional(),
 });
 export type DocumentSnapshot = z.infer<typeof DocumentSnapshotSchema>;
 

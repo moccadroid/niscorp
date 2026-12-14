@@ -22,7 +22,7 @@ export type SocketConfig = {
   session: (token: string) => string | null | Promise<string | null>;
   catalog: (principal: string | null) => PrincipalCatalog | Promise<PrincipalCatalog>;
   shells?: SessionSource;
-  page?: (path: string) => { host: SessionSource; inputs: Record<string, Record<string, unknown>> } | undefined;
+  page?: (path: string) => { host: SessionSource; inputs: Record<string, Record<string, unknown>>; connect?: 'press' } | undefined;
   anonymousShellMax?: number;
   anonymousShellMaxPerIp?: number;
   readVisitor?: ReadVisitor;
@@ -137,13 +137,18 @@ const spanOf = (emit: Emit | undefined): Span | undefined => {
   return (name, status, hasPrincipal) => emit({ name, startUnixNano: clock.startUnixNano, endUnixNano: clock.endUnixNano(), status, attributes: { hasPrincipal } });
 };
 
+// A press waits in the terminal for the screen it was made on, for five seconds
+// at most. It compares the first one it is sent, so that one has to be whole.
+const PRESSED_WAIT_MS = 2000;
+
 type Opening = (token: string | null, principal: string | null) => Promise<ShellSession>;
 const openingOf = (config: Pick<SocketConfig, 'shells' | 'page'>, { seed, path }: UpgradeParameters, visitor: Visitor | null): Opening | undefined => {
   const route = path === undefined ? undefined : config.page?.(path);
   const host = route?.host ?? config.shells;
   if (host === undefined) return undefined;
 
-  return (token, principal) => host.session(token, principal, { ...(seed === undefined ? {} : { seed }), ...(route === undefined ? {} : { inputs: route.inputs }), visitor });
+  const ofPage = route === undefined ? {} : { inputs: route.inputs, ...(route.connect === 'press' ? { waitMs: PRESSED_WAIT_MS } : {}) };
+  return (token, principal) => host.session(token, principal, { ...(seed === undefined ? {} : { seed }), ...ofPage, visitor });
 };
 
 const AT_CAPACITY: ServerMessage = { type: 'error', code: 'at_capacity', message: 'This server is serving as many terminals with nobody signed in as it is set to. Try again in a moment.' };

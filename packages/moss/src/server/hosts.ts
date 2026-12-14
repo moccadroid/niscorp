@@ -122,7 +122,7 @@ export const buildShellHosts = (deps: ShellHostsDeps): Hosts => {
       const host = pageHosts.get(matched.name)?.host;
       const manifest = pageManifests[matched.name];
       if (host === undefined || manifest === undefined) return undefined;
-      return { name: matched.name, host, inputs: manifest.params === undefined ? {} : { [manifest.params]: matched.params } };
+      return { name: matched.name, host, inputs: manifest.params === undefined ? {} : { [manifest.params]: matched.params }, ...(manifest.connect === undefined ? {} : { connect: manifest.connect }) };
     },
     pages: Object.entries(pageManifests).map(([name, manifest]) => ({ name, path: manifest.path })),
     buildForNobody: async () => {

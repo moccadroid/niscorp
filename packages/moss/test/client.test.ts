@@ -1130,6 +1130,85 @@ describe('the wire — a press made while it cannot send', () => {
   });
 });
 
+describe('the wire — a drawn page that connects on the first press', () => {
+  const row = (value: string) => [{ type: 'text' as const, value }];
+  const press = (ref: string) => ({ type: 'ui:click', ref }) as never;
+  const drawn = { frame: row('frame'), trees: { main: row('page'), side: row('menu') }, principal: false, live: true, seed: 'abcdef0123', path: '/week', connect: 'press' as const };
+  const events = (socket: FakeSocket) => socket.envelopes().filter((e) => e['type'] === 'event');
+  const open = () => createWire({ url: URL, env: env(), initial: drawn });
+
+  it('opens no socket until it is pressed, then names the seed and path it was drawn with', () => {
+    const wire = open();
+    vi.advanceTimersByTime(600_000);
+    wire.publish('news');
+    wire.back();
+    expect(wire.status()).toBe('static');
+    expect(FakeSocket.instances).toHaveLength(0);
+    wire.dispatch('main', press('next'));
+    expect(wire.status()).toBe('connecting');
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(FakeSocket.last().url).toContain('seed=abcdef0123');
+    expect(FakeSocket.last().url).toContain('path=%2Fweek');
+  });
+
+  it('sends that press, and the ones after it, in order, once its canvas is back as it was drawn', () => {
+    const wire = open();
+    wire.dispatch('main', press('next'));
+    wire.dispatch('main', press('again'));
+    const socket = FakeSocket.last();
+    socket.serve();
+    socket.emit({ type: 'render', canvas: 'side', tree: row('another menu') });
+    expect(events(socket)).toEqual([]);
+    socket.emit({ type: 'render', canvas: 'main', tree: row('page') });
+    expect(events(socket).map((e) => e['event'])).toEqual([press('next'), press('again')]);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('names the seed again where the first connection was never served, so the press is still for the same screen', () => {
+    const wire = open();
+    wire.dispatch('main', press('next'));
+    FakeSocket.last().serverClose(CLOSE_AT_CAPACITY);
+    vi.advanceTimersByTime(2000);
+    const socket = FakeSocket.last();
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(socket.url).toContain('seed=abcdef0123');
+    socket.serve();
+    socket.emit({ type: 'render', canvas: 'main', tree: row('page') });
+    expect(events(socket).map((e) => e['event'])).toEqual([press('next')]);
+    socket.serverClose(1006);
+    vi.advanceTimersByTime(2000);
+    expect(FakeSocket.last().url).not.toContain('seed=');
+  });
+
+  it('a screen that comes back as it was drawn draws nothing, and what changes after it is drawn', () => {
+    const wire = open();
+    wire.dispatch('main', press('next'));
+    const before = wire.snapshot();
+    const socket = FakeSocket.last();
+    socket.open();
+    socket.emit({ type: 'frame', tree: row('frame') });
+    socket.emit({ type: 'render', canvas: 'main', tree: row('page') });
+    expect(wire.snapshot()).toBe(before);
+    socket.emit({ type: 'render', canvas: 'main', tree: row('next') });
+    expect(wire.snapshot().trees.get('main')).toEqual(row('next'));
+    socket.emit({ type: 'render', canvas: 'main', tree: row('page') });
+    expect(wire.snapshot().trees.get('main')).toEqual(row('page'));
+  });
+
+  it('connects when the page comes back to the screen, as what it shows may be old by then', () => {
+    open();
+    pageComesBack();
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('a page with nothing left to happen does neither', () => {
+    const wire = createWire({ url: URL, env: env(), initial: { ...drawn, live: false, connect: undefined } });
+    wire.dispatch('main', press('next'));
+    pageComesBack();
+    expect(FakeSocket.instances).toHaveLength(0);
+  });
+});
+
 describe('the wire — when the page comes back', () => {
   it('a closed connection is made again at once, not after the backoff', () => {
     createWire({ url: URL, env: env() });

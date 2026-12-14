@@ -99,12 +99,15 @@ export type ShellSnapshot = {
   live: boolean;
   why: string[];
   drawnWith: string[];
+  connect?: 'press';
 };
 
 export type ShellOpening = {
   seed?: string;
   inputs?: Record<string, Record<string, unknown>>;
   visitor?: Visitor | null;
+  // How long the session waits for its screens to be whole before it is handed out.
+  waitMs?: number;
 };
 
 export type ShellHost = {

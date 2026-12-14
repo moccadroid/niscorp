@@ -792,6 +792,16 @@ that is live gets a shell for as long as its connection lasts — per connection
 never per person. The one thing counted live without being read is code: a `fn:`
 endpoint that something calls.
 
+**A page for readers connects on the first press.** A live page costs a shell
+for everybody who has it open, and most of them only read. Whether a page has to
+change under somebody who does nothing is not in the definitions: an action that
+waits for a channel may matter or not. So the page says it (`connect: 'press'`).
+The terminal starts as on a page that is not live, and the first press goes the
+way of one made while a connection is down: kept, sent when the screen it was
+made on is back, dropped when that screen moved. That compares the first trees a
+connection is sent, so for these pages the shell waits until it is whole; for
+others it does not, as a screen that loads is better seen loading.
+
 `onSession` does not run for a page. That is not an economy: session code is
 arbitrary, and a host that ran it could no longer say what a page can do. It is
 the app's, and the app's shell is always live.

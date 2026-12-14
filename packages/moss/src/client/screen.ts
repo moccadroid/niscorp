@@ -20,6 +20,8 @@ const rebuiltFrame = (base: string, ops: readonly DeltaOp[], hash: number): { te
   }
 };
 
+const isSame = (a: RenderNode[] | undefined, b: RenderNode[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 export type Screen = {
   snapshot: () => WireSnapshot;
   frame: (tree: RenderNode[], text: string) => void;
@@ -34,8 +36,9 @@ export const createScreen = (config: {
   delta: boolean;
   changed: () => void;
 }): Screen => {
-  const { initial } = config;
-  let snapshot: WireSnapshot = initial === undefined ? EMPTY : { frame: initial.frame, trees: new Map(Object.entries(initial.trees)) };
+  // Of a page the server drew there is no text as it arrived: what comes first is compared with its trees.
+  let drawn = config.initial;
+  let snapshot: WireSnapshot = drawn === undefined ? EMPTY : { frame: drawn.frame, trees: new Map(Object.entries(drawn.trees)) };
   // Each canvas's last render message, byte for byte as it arrived: what the next delta is written against.
   const bases = new Map<string, string>();
   // What is on screen, as the text it arrived as. Unlike the bases it outlives a reconnect: a
@@ -47,15 +50,19 @@ export const createScreen = (config: {
     config.changed();
   };
   const showTree = (canvas: string, tree: RenderNode[], text: string): void => {
-    if (shown.get(canvas) === text) return;
+    const before = shown.get(canvas);
+    if (before === text) return;
     shown.set(canvas, text);
+    if (before === undefined && isSame(drawn?.trees[canvas], tree)) return;
     show({ ...snapshot, trees: new Map(snapshot.trees).set(canvas, tree) });
   };
   return {
     snapshot: () => snapshot,
     frame: (tree, text) => {
-      if (shownFrame === text) return;
+      const before = shownFrame;
+      if (before === text) return;
       shownFrame = text;
+      if (before === undefined && isSame(drawn?.frame, tree)) return;
       show({ ...snapshot, frame: tree });
     },
     render: (canvas, tree, text) => {
@@ -76,6 +83,7 @@ export const createScreen = (config: {
     blank: () => {
       shown.clear();
       shownFrame = undefined;
+      drawn = undefined;
       show(EMPTY);
     },
     forgetBases: () => bases.clear(),

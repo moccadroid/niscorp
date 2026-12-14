@@ -18,7 +18,7 @@ type DrawnRequest = {
 export type DocumentSource = {
   principalOf: (token: string) => Promise<string | null>;
   visitorOf?: (request: DrawnRequest) => ShellOpening['visitor'];
-  page: (path: string) => { name: string; host: DocumentHost; inputs: Record<string, Record<string, unknown>> } | undefined;
+  page: (path: string) => { name: string; host: DocumentHost; inputs: Record<string, Record<string, unknown>>; connect?: 'press' } | undefined;
   shells?: DocumentHost;
 };
 
@@ -52,8 +52,16 @@ export type DrawnDocument = {
 const DEFAULT_ROOT = '<div id="root"></div>';
 
 export const embedSnapshot = (snapshot: ShellSnapshot, principal: string | null, path?: string): string => {
-  const { frame, trees, seed, live } = snapshot;
-  const carried: DocumentSnapshot = { frame, trees, principal: principal !== null, live, ...(seed !== undefined ? { seed } : {}), ...(path !== undefined ? { path } : {}) };
+  const { frame, trees, seed, live, connect } = snapshot;
+  const carried: DocumentSnapshot = {
+    frame,
+    trees,
+    principal: principal !== null,
+    live,
+    ...(seed !== undefined ? { seed } : {}),
+    ...(path !== undefined ? { path } : {}),
+    ...(connect !== undefined ? { connect } : {}),
+  };
   const text = JSON.stringify(carried)
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
@@ -96,11 +104,13 @@ export const renderDocument = async (config: DocumentConfig): Promise<DrawnDocum
     const host = route?.host ?? server.shells;
     if (host === undefined) return undrawn;
 
-    const snapshot = await host.snapshot(principal === null ? null : token, principal, {
+    const drawn = await host.snapshot(principal === null ? null : token, principal, {
       visitor: server.visitorOf?.(request) ?? null,
       ...(config.waitMs !== undefined ? { waitMs: config.waitMs } : {}),
       ...(route !== undefined ? { inputs: route.inputs } : {}),
     });
+    // One drawn half connects as it opens: what is missing is on its way.
+    const snapshot: ShellSnapshot = route?.connect === 'press' && drawn.live && drawn.settled ? { ...drawn, connect: 'press' } : drawn;
     const screen = await draw(snapshot);
     const attributes = Object.entries(config.htmlAttributes?.(snapshot) ?? {})
       .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)

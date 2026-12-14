@@ -198,6 +198,9 @@ export type PageManifest = ShellManifest & {
   path: string;
   // The id of the canvas whose seed receives the path's parameters as input.
   params?: string;
+  // Left out, a page that can still do something connects as it opens. `press`:
+  // only when somebody first presses something on it.
+  connect?: 'press';
 };
 
 export const defineApp = (app: NiscApp): NiscApp => app;

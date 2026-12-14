@@ -205,7 +205,7 @@ const QUIET_MS = 25_000;
 const PING_ANSWER_MS = 10_000;
 
 const createConnection = ({ config, env, credential, screen, delta, initial, notify }: ConnectionDeps): Connection => {
-  // Named on the first connect only: a later one (a retry, another principal) is not the page's own shell.
+  // The page's own shell, named until a connection is served: after that, and for another principal, there is another.
   let seed = initial?.seed;
   const path = config.path ?? config.initial?.path;
   let status: WireStatus = 'connecting';
@@ -264,7 +264,6 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     screen.forgetBases();
     kept.fresh();
     const ws = env.socket({ url: addressOf(config.url ?? env.defaultUrl(), { credential, delta, seed, path }), offered: credential.offered() });
-    seed = undefined;
     socket = ws;
     const refuse = (): void => {
       incompatible = true;
@@ -273,6 +272,7 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     // Open at the first frame, not at the open: the server sends it once it listens, and a server
     // that refuses a connection opens it first, so every refusal would be retried at once.
     const served = (): void => {
+      seed = undefined;
       retry.forget();
       opened();
     };
@@ -326,12 +326,13 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
 
   const resumed = (): void => {
     if (disposed) return;
-    if (status === 'closed') {
+    if (status === 'closed' || waitsForPress()) {
       replace();
       return;
     }
     if (live()) check();
   };
+  const waitsForPress = (): boolean => status === 'static' && initial?.connect === 'press';
   const stopResuming = env.onResume?.(resumed);
 
   const closed = (code: number): void => {
@@ -358,11 +359,12 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     kept.drop();
     credential.become(token, sealed);
     retry.forget();
+    seed = undefined;
     screen.blank();
     connect();
   };
 
-  if (initial?.live === false) status = 'static';
+  if (initial?.live === false || initial?.connect === 'press') status = 'static';
   else connect();
 
   return {
@@ -370,6 +372,11 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     status: () => status,
     droppedEvents: kept.dropped,
     dispatch: (canvas, event) => {
+      if (waitsForPress() && !disposed) {
+        kept.keep(canvas, event);
+        connect();
+        return;
+      }
       if (disposed || status === 'static' || status === 'incompatible') return;
       if (!live()) {
         kept.keep(canvas, event);

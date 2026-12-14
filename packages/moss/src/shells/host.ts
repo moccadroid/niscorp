@@ -356,7 +356,9 @@ export const createShellHost = (config: ShellHostConfig): OwnedShellHost => {
   const handedOut: ShellHost = {
     session: async (token, principal, options) => {
       if (principal === null || !host.kept) {
-        return sessionOn(host, await open(host, { token, principal, ...(options !== undefined ? { opening: options } : {}) }, false), true, reset);
+        const cell = await open(host, { token, principal, ...(options !== undefined ? { opening: options } : {}) }, false);
+        if (options?.waitMs !== undefined) await settle(cell.live, options.waitMs);
+        return sessionOn(host, cell, true, reset);
       }
       return sessionOn(host, await keptCell(host, token, principal), false, reset);
     },
