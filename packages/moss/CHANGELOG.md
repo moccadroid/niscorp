@@ -1,5 +1,27 @@
 # @niscorp/moss
 
+## 0.10.7
+
+### Patch Changes
+
+- 1aa771b: A page can say that it connects when somebody first presses something on it, not as it opens: `connect: 'press'` on its `PageManifest`. Until then whoever reads it has no connection and no shell on the server, and `status()` is `'static'`. The first press connects and is sent once the screen it was made on is there again. A page that comes back, shown again after it was hidden or online again, connects too. Until it connects such a page does not change by itself, so a page that has to change while somebody only looks at it leaves the option out.
+
+  A connection that is never served no longer costs a page the seed it was drawn with: the next one names it again, so a press made on the drawn page is still sent.
+
+  A screen that comes back exactly as the server drew it is no longer drawn a second time by the browser.
+
+  **What to change:** nothing. To use it, put `connect: 'press'` on the pages most people only read.
+
+- 66f0eaa: Reads a shell makes at the same moment look its session up once. A screen that opened a dozen reads asked `session` a dozen times for the same token, with `session: 'sessions'` a query each. Reads that start together now take one answer. Nothing is remembered after it, so the next read asks again, and a connection or a request from outside always asks for itself.
+
+  **What to change:** nothing.
+
+- af26270: A shell nobody is connected to sleeps. Within two minutes of the last connection its live reads stop asking. Before, each was asked again every minute, and after every write, until the shell was dropped after `shellIdleMs` (30 minutes by default). Whoever comes back waits until the reads have been asked again and sees what is true now in the first frame, with what they had typed and opened still there. Where a read is refused, as it is once the session they left with has ended, the shell is built anew. The same goes for a page drawn by the server, and for `shells.deliver`.
+
+  vex: `onFollow` in `ExecuteOptions` and `VexLive` is called where a read will keep answering, before its first answer is returned.
+
+  **What to change:** nothing, unless app code uses the session of somebody who has left: it finds `session.shell` as it was when the shell fell asleep, and a live read it opened over `session.wire` pauses with the others. `shells.deliver` wakes it. A test that plays somebody with the app open for longer than a minute has to connect them: `session.attach({ send: () => undefined, close: () => undefined })`.
+
 ## 0.10.6
 
 ### Patch Changes

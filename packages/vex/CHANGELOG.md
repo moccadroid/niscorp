@@ -1,5 +1,29 @@
 # @niscorp/vex
 
+## 0.6.5
+
+### Patch Changes
+
+- af26270: A shell nobody is connected to sleeps. Within two minutes of the last connection its live reads stop asking. Before, each was asked again every minute, and after every write, until the shell was dropped after `shellIdleMs` (30 minutes by default). Whoever comes back waits until the reads have been asked again and sees what is true now in the first frame, with what they had typed and opened still there. Where a read is refused, as it is once the session they left with has ended, the shell is built anew. The same goes for a page drawn by the server, and for `shells.deliver`.
+
+  vex: `onFollow` in `ExecuteOptions` and `VexLive` is called where a read will keep answering, before its first answer is returned.
+
+  **What to change:** nothing, unless app code uses the session of somebody who has left: it finds `session.shell` as it was when the shell fell asleep, and a live read it opened over `session.wire` pauses with the others. `shells.deliver` wakes it. A test that plays somebody with the app open for longer than a minute has to connect them: `session.attach({ send: () => undefined, close: () => undefined })`.
+
+- d4ebdf9: A save through `createPgPool` (`@niscorp/vex/pg`) can no longer be lost after a database timeout. When a transaction failed and its `ROLLBACK` failed too (both do where the database stops answering and the pool has a `query_timeout`), the connection went back to the pool with its transaction still open. The next save ran inside it, was answered as saved, and never was. Such a connection is now closed, and the error told is the first one, not the rollback's.
+
+  A connection lost in the middle of a transaction fails that transaction. Before, it ended the process where the app did not listen for `error` on each client itself.
+
+  **What to change:** nothing.
+
+- 0b35eaa: A write no longer asks every followed read of its table again, only the ones it can have changed. A read with a condition `column = value`, its own or a row rule, is left alone by a write whose rows all have another value there, before it and after it. One person's save in a table that has everybody's rows used to ask everybody's open screens again.
+
+  Where a write may change other rows than its own, every read of the table is asked as before: a foreign key passes the write on, the table has partitions, children or rewrite rules, a trigger writes, names a function or view of yours or is not plain plpgsql, or the read goes through a view. The introspection now asks Postgres for this (`DatabaseSchema.effects`). An adapter of your own that does not answer it keeps today's behaviour.
+
+  `engine.invalidate` takes the writes as a second argument, and `WriteResult` has `before`: what is known of the rows as they stood before the write.
+
+  **What to change:** nothing. A row changed by something vex never sees still shows up at the once-a-minute check, but no longer earlier because somebody else wrote to the same table: if you write to the database by other means, call `engine.invalidate(tables)`. To save the most, give an update the person's column in its `where`, not only the row's `id`. If you wrap `engine.invalidate`, pass both arguments on.
+
 ## 0.6.4
 
 ### Patch Changes
