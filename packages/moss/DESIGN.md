@@ -584,6 +584,19 @@ deliberately no absolute cap, because that would discard the state of somebody
 who is working. There is no TTL on the session behind it; a shell going away is
 not a person being signed out.
 
+**Sleep.** A shell is kept for what its person typed and opened, not to be
+current while nobody looks. Each live read costs a query a minute, so thirty
+idle minutes cost far more than the visit did. A minute after the last
+connection the follows end; `keptCell` is the one door to a kept shell, for a
+connection and for a document, and asks every one of them again before it hands
+the shell over. They are asked as the whole request they were, so access and
+the day are those of now. It is not enough to start them and attach: the first
+frame would be the old one. Nor is a limit after which the old screen is shown:
+it can be half an hour old, and hold rows its reader has lost. A read that is
+not answered therefore has the shell replaced, built before the old one goes,
+as a reset does. Ending the follows rather than having vex pass over them keeps
+sleep out of the engine: it knows nothing of who is looking.
+
 **Enumeration and reset.** `shells.list()` reports every living shell the
 host keeps — principal, attached connections, age, idle time, and what is
 mounted on each canvas. `shells.reset(principal)` disposes one and stands its

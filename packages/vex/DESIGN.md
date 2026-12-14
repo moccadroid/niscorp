@@ -519,7 +519,9 @@ differs goes to `onChange` until `signal` aborts. Over HTTP there is no
 callback, so `handleQuery` takes an optional in-process `VexLive`, and the
 hono adapter reads one from the request's env — the third argument of hono's
 `app.request`, which only an in-process caller can set. A read nobody follows
-is simply a read answered from the rows cache.
+is simply a read answered from the rows cache. `onFollow` says which of them
+are followed: a host that ends its follows while nobody looks must know which
+calls it may make again (never a write).
 
 **The rows cache** (`engine/live.ts`) holds two things apart:
 

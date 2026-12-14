@@ -46,6 +46,7 @@ const ENTRIES: (SeedEntry | SeedMutation)[] = [
     },
   },
   { fingerprint: 'lessons/like', refresh: 'reactive', dsl: { from: ['lessons'], fields: FIELDS, filter: { semantic: { field: 'lessons.embedding', query: { $context: 'said' }, minScore: 0.5 } } } },
+  { fingerprint: 'lessons/once', dsl: { from: ['lessons'], fields: FIELDS, sort: SORT } },
   { fingerprint: 'lessons/rename', mutation: { op: 'update', table: 'lessons', set: { name: { $context: 'name' } }, where: { eq: ['lessons.id', { $context: 'id' }] } } },
 ];
 
@@ -148,6 +149,22 @@ const write = async (): Promise<void> => {
   engine.invalidate(['lessons']);
   await vi.advanceTimersByTimeAsync(20);
 };
+
+describe('a caller that asks to be told', () => {
+  it('hears of a read that will answer again, and not of one that will not, or of a write', async () => {
+    people['ada'] = { scope: () => ({}), policy: OPEN };
+    const followed: string[] = [];
+    for (const fingerprint of ['lessons/all', 'lessons/once', 'lessons/rename']) {
+      const response = await app.request(
+        '/',
+        { method: 'POST', headers: { 'content-type': 'application/json', person: 'ada' }, body: JSON.stringify({ fingerprint, context: { id: 'l1', name: 'Foil II' } }) },
+        { [VEX_LIVE_ENV]: { signal: controller.signal, onChange: () => {}, onFollow: () => followed.push(fingerprint) } },
+      );
+      expect(response.status).toBe(200);
+    }
+    expect(followed).toEqual(['lessons/all']);
+  });
+});
 
 describe('a followed read and who is following it', () => {
   it('is asked again with the scope of now: a list left open moves to the next day', async () => {

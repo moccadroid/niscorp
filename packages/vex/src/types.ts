@@ -88,6 +88,8 @@ export type ExecuteOptions = {
   /** `signal` and `onChange` go together; both are ignored for a snapshot read. */
   signal?: AbortSignal;
   onChange?: (response: QueryResponse) => void;
+  /** Called before the first answer is returned, where later ones can follow it: never for a snapshot read. */
+  onFollow?: () => void;
   /** Who is following by now, asked once per `rows.ttlMs`. What it leaves out stays as this call was given it. */
   callerNow?: () => Promise<CallerNow> | CallerNow;
 };

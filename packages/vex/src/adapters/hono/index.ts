@@ -17,8 +17,13 @@ const liveOf = (env: unknown): VexLive | undefined => {
   const live: unknown = Reflect.get(env, VEX_LIVE_ENV);
   if (live === null || typeof live !== 'object' || !('signal' in live) || !('onChange' in live)) return undefined;
   const { signal, onChange } = live;
+  const onFollow: unknown = Reflect.get(live, 'onFollow');
   if (!(signal instanceof AbortSignal) || typeof onChange !== 'function') return undefined;
-  return { signal, onChange: (response: QueryResponse) => void Reflect.apply(onChange, undefined, [response]) };
+  return {
+    signal,
+    onChange: (response: QueryResponse) => void Reflect.apply(onChange, undefined, [response]),
+    ...(typeof onFollow === 'function' ? { onFollow: () => void Reflect.apply(onFollow, undefined, []) } : {}),
+  };
 };
 
 export type VexHonoConfig<E extends Env = Env> = {

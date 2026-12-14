@@ -1,10 +1,11 @@
 import type { FetchFn } from '@niscorp/nova';
 import type { Hono } from 'hono';
+import type { VexLive } from '@niscorp/vex';
 import { VEX_LIVE_ENV } from '@niscorp/vex/hono';
 import { callerScope } from '../artifactory';
 import type { RunningManifest, SavedRows } from '../artifactory';
 import { createWireFollower } from '../data';
-import type { Data } from '../data';
+import type { Data, LiveRead } from '../data';
 import { createPageRouter } from '../documents';
 import type { Identity } from '../identity';
 import type { NiscApp, ShellManifest } from '../manifest';
@@ -21,7 +22,7 @@ export type ShellHostsDeps = {
   // What was saved, as the caller whose scope it is handed.
   savedAs: (scope: Record<string, unknown>) => SavedRows;
   data: Pick<Data, 'answerIntent' | 'fingerprintsFor'>;
-  wire: (token: string | null) => FetchFn;
+  wire: ShellHostConfig['wire'];
   wrapWire: (inner: FetchFn) => FetchFn;
   revokeSessions: ((principal: string) => Promise<void>) | undefined;
 };
@@ -143,34 +144,40 @@ export const buildShellHosts = (deps: ShellHostsDeps): Hosts => {
   };
 };
 
+const resultOf = async (response: Response): Promise<unknown> => {
+  const body: unknown = await response.json();
+  return body !== null && typeof body === 'object' && 'result' in body ? body.result : body;
+};
+
 export const createInternalWire =
   (server: Hono<Env>) =>
-  (token: string | null): FetchFn =>
+  (token: string | null, reads: Set<LiveRead> = new Set()): FetchFn =>
   async (url, init) => {
     const isVex = url.split('?')[0]?.endsWith('/vex') === true;
-    // A vex read whose caller can say when to stop (a signal) may keep
-    // answering. The follower rides the in-process request's env, where no
-    // network request can put one.
-    const follower = isVex && init?.signal !== undefined ? createWireFollower(init.signal) : undefined;
     const headers = new Headers(init?.headers);
     // Whichever spelling of the name the endpoint declared, the session's token replaces it.
     if (token !== null) headers.set('authorization', `Bearer ${token}`);
-    const res = await server.request(
-      url,
-      {
-        method: init?.method ?? 'GET',
-        headers,
-        ...(init?.body !== undefined ? { body: init.body } : {}),
-      },
-      follower === undefined ? undefined : { [VEX_LIVE_ENV]: follower.live },
-    );
+    const request = (live?: VexLive) =>
+      server.request(
+        url,
+        {
+          method: init?.method ?? 'GET',
+          headers,
+          ...(init?.body !== undefined ? { body: init.body } : {}),
+        },
+        live === undefined ? undefined : { [VEX_LIVE_ENV]: live },
+      );
+    // A vex read whose caller can say when to stop (a signal) may keep
+    // answering. The follower rides the in-process request's env, where no
+    // network request can put one.
+    const follower = isVex && init?.signal !== undefined ? createWireFollower({ signal: init.signal, request, resultOf, reads }) : undefined;
+    const res = await (follower === undefined ? request() : follower.ask());
     if (!isVex || !res.ok) {
       follower?.end();
       return res;
     }
-    const body: unknown = await res.json();
-    const result = body !== null && typeof body === 'object' && 'result' in body ? body.result : body;
-    follower?.handedOver();
+    const result = await resultOf(res);
+    follower?.handedOver(result);
     return {
       ok: res.ok,
       status: res.status,

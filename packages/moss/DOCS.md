@@ -1847,7 +1847,8 @@ the attached connections' baseline is untouched.
   300): the manifest's `seeds` pushed, and no instance still `initializing` —
   nova marks an instance `active` only after its mount hook has been awaited.
   Past the wait the screen goes out as it stands (`settled: false`), with
-  whatever is still loading drawn as loading.
+  whatever is still loading drawn as loading. A kept shell that sleeps is woken
+  first, for as long as a build may take.
 - `options.inputs` — input for canvas seeds, by canvas id, merged over the
   manifest's `inputs`. A page's path parameters arrive here.
 
@@ -2380,7 +2381,18 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   on its screens. What a read replays the engine asks the running manifest
   for too (see "Where the app's entries are kept", under `createServer`).
   A kept shell may sit unattached for
-  `runtime.shellIdleMs` (default 30 minutes; `0` disables the sweep). A shell
+  `runtime.shellIdleMs` (default 30 minutes; `0` disables the sweep).
+  **It sleeps meanwhile:** within two minutes of the last connection its live
+  reads stop asking, so a shell nobody looks at costs no queries. Whoever comes
+  back, and a document drawn from it, waits until those reads have been asked
+  again, so nobody is shown what was true when it fell asleep; what was typed
+  and opened is still there. Where a read is not answered, the shell is built
+  again; where that fails too, the connection is refused and the next one
+  tries again. A delivery (below) wakes it too, and is published after it has
+  read. App code that touches `session.shell` of somebody who left does not
+  wake it, and finds it as it was. `attach` a session as soon as `session`
+  answers it.
+  A shell
   that is not kept (nobody signed in; any shell of a page's host) ends when
   its last terminal leaves, and the host keeps nothing of a shell that has
   ended.
@@ -2442,7 +2454,8 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
     principal. `server.shells` is the app's own host, which keeps one shell
     for a principal: that one. (A page's host keeps none and reaches the one
     it built for each of their connections.) `false` = they have no living
-    shell in this host; nothing is built. This host, in this process: it
+    shell in this host; nothing is built. To one that sleeps it is published
+    once its live reads have been asked again, or could not be. This host, in this process: it
     reaches no page's shell and no other process. To tell somebody's screens
     that something changed, wherever they live, a server calls `nudge`. The
     person's own terminal can publish the same channel with any payload, so

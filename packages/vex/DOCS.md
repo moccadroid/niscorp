@@ -248,6 +248,7 @@ type ExecuteOptions = {
   policyForReach?: (reach: string) => ScopePolicy | undefined | Promise<ScopePolicy | undefined>;  // the same principal's policy at a reach a replayed entry declares
   signal?: AbortSignal;       // with onChange: follow a `refresh: 'reactive'` entry until it aborts
   onChange?: (response: QueryResponse) => void;  // every later answer that differs from the last
+  onFollow?: () => void;      // this read is followed: called before the first answer is returned
   callerNow?: () => CallerNow | Promise<CallerNow>;  // who is following by now; asked once per `rows.ttlMs`
 };
 
@@ -1750,10 +1751,11 @@ type `Refresh`).
 - **Following.** Pass `{ signal, onChange }` in `ExecuteOptions`: the returned
   promise is the first answer; every later answer that differs goes to
   `onChange` until `signal` aborts. One without the other follows nothing, and
-  both are ignored for a snapshot entry. Over HTTP there is no callback, so
+  both are ignored for a snapshot entry. `onFollow` is called where a later
+  answer can come, so a host that does not know the entry can tell. Over HTTP there is no callback, so
   `handleQuery(config, body, scope, live?)` takes an in-process `VexLive`
-  (`{ signal, onChange, callerNow? }`), and the hono adapter reads `signal` and
-  `onChange` from the request's env under `VEX_LIVE_ENV` (the third argument of
+  (`{ signal, onChange, onFollow?, callerNow? }`), and the hono adapter reads
+  `signal`, `onChange` and `onFollow` from the request's env under `VEX_LIVE_ENV` (the third argument of
   `app.request`) and answers `callerNow` itself, by asking `getScope`,
   `getPolicy` and `getPolicyForReach` again, in that order. What they
   answer then is what a request would get: no policy means the engine's own.

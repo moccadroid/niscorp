@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import type { VexLive, WriteEvent } from '@niscorp/vex';
 import type { Unsubscribe } from '@niscorp/nova';
 
@@ -46,37 +47,78 @@ export const createWriteNotifier = (): WriteNotifier => {
   };
 };
 
+// A live read of a shell. Paused, nothing is asked for it: whoever pauses it has it asked again before it is relied on.
+export type LiveRead = {
+  pause: () => void;
+  // Rejects where it was not answered, and is paused still.
+  resume: () => Promise<void>;
+};
+
 export type WireFollower = {
-  live: VexLive;
+  ask: () => Promise<Response>;
   onChange: (handler: (body: unknown) => void) => Unsubscribe;
-  handedOver: () => void;
+  handedOver: (body: unknown) => void;
   end: () => void;
 };
 
-export const createWireFollower = (callSignal: AbortSignal): WireFollower => {
-  const controller = new AbortController();
+export type WireFollowerConfig = {
+  signal: AbortSignal;
+  request: (live: VexLive) => Response | Promise<Response>;
+  resultOf: (response: Response) => Promise<unknown>;
+  // Where a read vex keeps answering is put for as long as it is followed.
+  reads: Set<LiveRead>;
+};
+
+const digestOf = (body: unknown): string => createHash('sha256').update(JSON.stringify(body) ?? '').digest('base64');
+
+export const createWireFollower = ({ signal: callSignal, request, resultOf, reads }: WireFollowerConfig): WireFollower => {
+  const handlers = new Set<(body: unknown) => void>();
+  let asking = new AbortController();
+  let missed: { body: unknown } | undefined;
+  let told: string | undefined;
+  let answers = 0;
+
+  const tell = (body: unknown): void => {
+    answers += 1;
+    const digest = digestOf(body);
+    if (digest === told) return;
+    if (handlers.size === 0) missed = { body };
+    for (const handler of [...handlers]) handler(body);
+    told = digest;
+  };
+
+  const ask = async (): Promise<Response> =>
+    request({ signal: asking.signal, onChange: (response) => tell(response.result), onFollow: () => void reads.add(read) });
+
+  const read: LiveRead = {
+    pause: () => asking.abort(),
+    resume: async () => {
+      if (!asking.signal.aborted) return;
+      const resumed = new AbortController();
+      asking = resumed;
+      const before = answers;
+      try {
+        const response = await ask();
+        if (!response.ok) throw new Error(`moss: a live read was refused when it was asked again (${String(response.status)}).`);
+        const body = await resultOf(response);
+        // A change that came while this was read is the newer answer.
+        if (!resumed.signal.aborted && answers === before) tell(body);
+      } catch (error) {
+        resumed.abort();
+        throw error;
+      }
+    },
+  };
+
   const end = (): void => {
-    controller.abort();
+    asking.abort();
+    reads.delete(read);
   };
   if (callSignal.aborted) end();
   else callSignal.addEventListener('abort', end, { once: true });
 
-  const handlers = new Set<(body: unknown) => void>();
-  let missed: { body: unknown } | undefined;
-
-  const live: VexLive = {
-    signal: controller.signal,
-    onChange: (response) => {
-      if (handlers.size === 0) {
-        missed = { body: response.result };
-        return;
-      }
-      for (const handler of [...handlers]) handler(response.result);
-    },
-  };
-
   const onChange = (handler: (body: unknown) => void): Unsubscribe => {
-    if (controller.signal.aborted) return () => {};
+    if (callSignal.aborted) return () => {};
     handlers.add(handler);
     if (missed !== undefined) {
       const { body } = missed;
@@ -91,11 +133,12 @@ export const createWireFollower = (callSignal: AbortSignal): WireFollower => {
 
   // The caller's continuation, which subscribes, runs in microtasks after the
   // response resolves: one macrotask later, anybody who meant to follow has.
-  const handedOver = (): void => {
+  const handedOver = (body: unknown): void => {
+    told ??= digestOf(body);
     setTimeout(() => {
       if (handlers.size === 0) end();
     }, 0);
   };
 
-  return { live, onChange, handedOver, end };
+  return { ask, onChange, handedOver, end };
 };

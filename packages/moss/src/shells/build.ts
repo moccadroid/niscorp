@@ -2,6 +2,7 @@ import { ErrorCodes, createComponentRegistry, createLayoutStore, createShell } f
 import type { CanvasConfig, FunctionHandler, NovaError, PublicActionRuntime, Reconciler, Shell } from '@niscorp/nova';
 import { isRecord } from '@niscorp/nova/reflect';
 import { evaluate } from '@niscorp/prism';
+import type { LiveRead } from '../data';
 import { functionsIn } from '../manifest';
 import type { CanvasSeed, ShellCanvas } from '../manifest';
 import { spanClock } from '../runtime';
@@ -171,7 +172,8 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
   if (!wanted()) return undefined;
   const canvases = mountedCanvases(made.canvases, granted, inputs, opening?.inputs);
 
-  const wire = config.wrapWire === undefined ? config.wire(token) : config.wrapWire(config.wire(token));
+  const reads = new Set<LiveRead>();
+  const wire = config.wrapWire === undefined ? config.wire(token, reads) : config.wrapWire(config.wire(token, reads));
   const userId = principal ?? 'anonymous';
 
   const registry = createComponentRegistry();
@@ -261,6 +263,9 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     ended: false,
     builtAt: Date.now(),
     idleSince: Date.now(),
+    reads,
+    awakeSince: Date.now(),
+    asleep: false,
     seeded: Promise.resolve(),
   };
   shellRef.live = live;

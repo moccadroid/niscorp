@@ -7,3 +7,4 @@ export type { ExecuteAs } from './policy';
 export type { ExistingQuery, Intent, QueryWriters } from './routes';
 export { MOSS_SEQUENCE } from './tables';
 export { createWireFollower } from './writes';
+export type { LiveRead } from './writes';

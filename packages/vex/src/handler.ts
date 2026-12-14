@@ -45,6 +45,7 @@ export type WriteEvent = { fingerprint: string; writes: WriteResult[]; scope: Sc
 export type VexLive = {
   signal: AbortSignal;
   onChange: (response: QueryResponse) => void;
+  onFollow?: () => void;
   callerNow?: () => Promise<CallerNow> | CallerNow;
 };
 
@@ -444,7 +445,7 @@ const runQuery = async (
       ...(config.locked === true ? { locked: true } : {}),
       ...(readPolicy !== undefined ? { scopePolicy: readPolicy } : {}),
       ...(entryReach !== undefined ? { policyForReach: () => readPolicy } : {}),
-      ...(live !== undefined ? { signal: live.signal, onChange: live.onChange, callerNow: live.callerNow } : {}),
+      ...(live !== undefined ? { signal: live.signal, onChange: live.onChange, onFollow: live.onFollow, callerNow: live.callerNow } : {}),
     });
     if (probe !== undefined) {
       probe.cacheHit = response.meta.cache.hit;

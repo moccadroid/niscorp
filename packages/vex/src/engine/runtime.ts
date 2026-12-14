@@ -570,7 +570,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     const reactiveIr = cached.cachedIr;
     if (cached.hit && cached.refresh === 'reactive' && (effectiveRequest.shape === undefined || reactiveIr !== undefined)) {
       const shape = effectiveRequest.shape;
-      const { signal, onChange, callerNow } = options ?? {};
+      const { signal, onChange, onFollow, callerNow } = options ?? {};
       const hashOf = ({ result, upgraded }: ReactiveAnswer): string => canonicalHash([result, upgraded]);
       let told: string | undefined;
 
@@ -634,6 +634,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true));
         };
         live.follow(reading.key, reading.source, rows, { fingerprint: cached.fingerprint, deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
+        if (!signal.aborted) onFollow?.();
       }
       emit({ type: 'query.done', totalMs: Date.now() - t0 });
       return { result: first.result, meta: { ...first.meta, timing: { executionMs } } };

@@ -9,6 +9,7 @@ import type { OwnedShellHost, ShellComposition, ShellHost, ShellHostConfig, Shel
 import { endShell, keepGranted, layoutsOf } from './host-state';
 import type { Cell, HostState, Live } from './host-state';
 import { sessionOn } from './sessions';
+import { sleepIfLeft, wake } from './sleep';
 import { DEFAULT_SNAPSHOT_WAIT_MS, needOf, read, settle } from './snapshot';
 import { attach } from './stream';
 
@@ -27,8 +28,9 @@ const sweep = (host: HostState, idleMs: number): void => {
       durable.delete(principal);
       continue;
     }
+    sleepIfLeft(live, now);
     if (live.connections.size > 0 || live.idleSince === null) continue;
-    if (now - live.idleSince < idleMs) continue;
+    if (!(idleMs > 0 && now - live.idleSince >= idleMs)) continue;
     endShell(host, live);
     live.shell.dispose();
     durable.delete(principal);
@@ -161,13 +163,15 @@ const adoptFor = (host: HostState, principal: string): void => {
 
 type Built = { live: Live; changes: number };
 
+const buildLimitOf = (host: HostState): number => host.config.limits?.endpointTimeoutMs ?? DEFAULT_BUILD_TIMEOUT_MS;
+
 // Bounded, because a build runs app code, which can hang: past the limit
 // whoever waited is refused. `undefined`: it stopped because nobody wanted it
 // any more (`wanted`), and nobody is refused.
 const build = (host: HostState, asked: Omit<BuildRequest, 'wanted'>, wanted: () => boolean = () => true): Promise<Built | undefined> => {
   // Read before the build asks anything, so its shell reflects at least these.
   const changes = host.changes;
-  const limit = host.config.limits?.endpointTimeoutMs ?? DEFAULT_BUILD_TIMEOUT_MS;
+  const limit = buildLimitOf(host);
   return new Promise((resolve, reject) => {
     let inTime = true;
     const timer = setTimeout(() => {
@@ -202,6 +206,28 @@ const open = async (host: HostState, asked: Omit<BuildRequest, 'reset' | 'wanted
   return cell;
 };
 
+// For whoever arrives. A shell whose reads are not answered is replaced, not
+// shown as it was; where none can be built either, whoever arrives is refused
+// and it sleeps on, with what was typed in it, for the next.
+const awake = async (host: HostState, cell: Cell, principal: string): Promise<Cell> => {
+  // Until a reset is done, the one that stands is the one it replaces.
+  if (cell.live.asleep) await cell.resetting;
+  const { live } = cell;
+  if (!live.asleep && !live.ended) return cell;
+  try {
+    await wake(live, buildLimitOf(host));
+  } catch (error) {
+    console.error(`[moss/shells] the shell of ${principal} could not be woken, and is built again:`, error);
+    if (cell.live === live) resetCell(host, cell);
+    await cell.resetting;
+    if (cell.live === live && !live.ended) throw new Error('moss: what is on the screens could not be read again.');
+  }
+  if (!cell.live.ended) return cell;
+  // It ended meanwhile: they signed out, or were away for too long.
+  if (host.durable.get(principal) === cell) host.durable.delete(principal);
+  return keptCell(host, cell.token, principal);
+};
+
 // A build awaits, so two arrivals at once (a page's read and its socket) would
 // each build a shell: a build under way is shared through `building`.
 const keptCell = (host: HostState, token: string | null, principal: string): Promise<Cell> => {
@@ -212,7 +238,7 @@ const keptCell = (host: HostState, token: string | null, principal: string): Pro
     return cell;
   };
   const existing = durable.get(principal);
-  if (existing !== undefined) return Promise.resolve(newest(existing));
+  if (existing !== undefined) return awake(host, newest(existing), principal);
   const arriving = building.get(principal);
   if (arriving !== undefined) return arriving.then(newest);
   const started = open(host, { token, principal }, true).finally(() => building.delete(principal));
@@ -264,15 +290,9 @@ const shellsOf = (host: HostState, principal: string): Cell[] => {
 
 const startSweep = (host: HostState): (() => void) => {
   const idleMs = host.config.limits?.idleMs ?? DEFAULT_IDLE_MS;
-  let sweeper: ReturnType<typeof setInterval> | undefined;
-  if (idleMs > 0 && Number.isFinite(idleMs)) {
-    sweeper = setInterval(() => sweep(host, idleMs), Math.min(idleMs, SWEEP_EVERY_MS));
-    sweeper.unref?.();
-  }
-  return () => {
-    if (sweeper !== undefined) clearInterval(sweeper);
-    sweeper = undefined;
-  };
+  const sweeper = setInterval(() => sweep(host, idleMs), idleMs > 0 ? Math.min(idleMs, SWEEP_EVERY_MS) : SWEEP_EVERY_MS);
+  sweeper.unref?.();
+  return () => clearInterval(sweeper);
 };
 
 const snapshotOf =
@@ -300,7 +320,7 @@ const snapshotOf =
 const deliverTo =
   (host: HostState): ShellHost['deliver'] =>
   (principal, channel, payload) => {
-    const took = shellsOf(host, principal).map((cell) => {
+    const publish = (cell: Cell): boolean => {
       try {
         cell.live.shell.publish(channel, payload);
         return true;
@@ -308,6 +328,13 @@ const deliverTo =
         console.error(`[moss/shells] a delivery on "${channel}" to the shell of ${principal} failed:`, error);
         return false;
       }
+    };
+    const took = shellsOf(host, principal).map((cell) => {
+      if (!cell.live.asleep) return publish(cell);
+      // What it does with the message can read what is on its screens.
+      const told = (): void => void publish(cell);
+      wake(cell.live, buildLimitOf(host)).then(told, told);
+      return true;
     });
     return took.includes(true);
   };

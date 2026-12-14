@@ -1,7 +1,7 @@
 import type { ActionDefinition, ActionFragment, FetchFn, LayoutNode, RenderNode, Shell } from '@niscorp/nova';
 import type { PhraseKeys } from '@niscorp/nova/i18n';
 import type { QueryResponse, SeedEntry, SeedMutation } from '@niscorp/vex';
-import type { ExistingQuery, Intent, QueryWriters } from '../data';
+import type { ExistingQuery, Intent, LiveRead, QueryWriters } from '../data';
 import type { ArtifactKind, DraftArtifact, NiscApp, SessionArtifacts, ShellCanvas, ShellManifest, Visitor } from '../manifest';
 import type { Telemetry } from '../runtime';
 
@@ -54,7 +54,8 @@ export type ShellHostConfig = {
   hooks: ShellHooks;
   phraseKeys?: PhraseKeys;
   kept?: boolean;
-  wire: (token: string | null) => FetchFn;
+  // `reads`: where the live reads made over it are put, for as long as each is followed.
+  wire: (token: string | null, reads?: Set<LiveRead>) => FetchFn;
   wrapWire?: (inner: FetchFn) => FetchFn;
   answerIntent?: (principal: string | null, writers: QueryWriters, asked: Intent | ExistingQuery) => Promise<QueryResponse>;
   artifacts?: (principal: string | null) => SessionArtifacts;
