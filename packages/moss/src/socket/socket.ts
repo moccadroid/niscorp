@@ -4,6 +4,7 @@ import { emitterOf, spanClock } from '../runtime';
 import type { Emit, Telemetry, TelemetrySpan } from '../runtime';
 import type { ShellHost, ShellSession } from '../shells';
 import { sealSession } from '../identity';
+import type { RememberedSessions } from '../identity';
 import { CLOSE_AT_CAPACITY, CLOSE_INVALID_TOKEN, CLOSE_PROTOCOL_MISMATCH, CLOSE_SHELL_FAILED, PROTOCOL } from '../protocol';
 import type { ServerMessage } from '../protocol';
 import { authenticateUpgrade, parametersOf, protocolRefusal } from './handshake';
@@ -31,6 +32,8 @@ export type SocketConfig = {
   telemetry?: Telemetry;
   origins?: readonly string[];
   sessionLastsMs?: (token: string) => number | null | Promise<number | null>;
+  // Asked in place of `session` at an upgrade; revalidation still asks `session`, and tells it the answer.
+  remembered?: Pick<RememberedSessions, 'lookUp' | 'hold' | 'release' | 'settle'>;
 };
 
 export type Connection = {

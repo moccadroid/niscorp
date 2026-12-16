@@ -652,9 +652,20 @@ reader. A principal named to `invalidateIdentity` does not wait for it: their
 shells are reset, and the follows end with them. Anybody else whose roles changed
 (an `invalidateTag`, or a row nobody told moss about) keeps their shell, and it is
 this that narrows what its open reads answer. For the row nobody told moss about
-that takes a `sessionRevalidateMs` above `0`: with none an identity is resolved
-once and kept for as long as it is asked for, which an open read does every
-minute.
+that takes an `identityRevalidateMs` above `0` (it is `sessionRevalidateMs` unless
+set): with none an identity is resolved once and kept for as long as it is asked
+for, which an open read does every minute.
+
+**A token verified is remembered, for a moment or for a connection.** With
+`sessionRememberMs` a process takes a token it verified as verified again for
+that long, and for as long as a socket it was upgraded with is open. That socket's
+re-check is what keeps it honest: it asks the store each `sessionRevalidateMs`,
+past the memory, and its answer is what is remembered. A refusal is never kept.
+A sign-out through moss forgets the person's tokens before the rows are deleted
+and again once they are, since an ask in between read the rows still there;
+`invalidateIdentity` forgets them too, and the fabric carries it. Off by default:
+an app that turns it on accepts that another process sees a sign-out up to a
+re-check late.
 
 The follow ends when the call's signal aborts (nova aborts it on unmount),
 when the last subscriber leaves (nova unsubscribes when a newer call to the

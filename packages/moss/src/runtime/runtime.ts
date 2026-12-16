@@ -25,8 +25,10 @@ export type NiscRuntime = {
   ipHeader?: string;
   endpointTimeoutMs?: number;
   sessionRevalidateMs?: number;
+  sessionRememberMs?: number;
   identityMax?: number;
   identityIdleMs?: number;
+  identityRevalidateMs?: number;
   shellFrameDelta?: boolean;
   socketCompression?: boolean | Record<string, unknown>;
   socketMaxMessageBytes?: number;

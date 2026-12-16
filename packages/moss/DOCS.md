@@ -101,7 +101,8 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   `scope`, the values that are kept for the session.
 - `identity.resolve(principal, read)` — who a principal is, resolved once per
   session and cached by moss (bounded by `runtime.identityMax` /
-  `identityIdleMs`, re-resolved every `sessionRevalidateMs`). Returns an
+  `identityIdleMs`, re-resolved every `identityRevalidateMs`, which is
+  `sessionRevalidateMs` unless it is set). Returns an
   `IdentityRecord`: `{ roles, scope, installed?, tag? }`. `read(fingerprint,
   scope)` executes an entry the app serves through moss's engine, replay-only, under
   the policy of the charter role `identity.as` names (it throws when `as` is
@@ -919,8 +920,10 @@ type NiscRuntime = {
   ipHeader?: string;               // the header the proxy in front writes the visitor's IP into; default none: the address at the other end of the socket
   endpointTimeoutMs?: number;      // a server shell's endpoint call, and the build of a shell; default nova's, 30s
   sessionRevalidateMs?: number;    // live-socket re-verify; default 60s, `0` disables
+  sessionRememberMs?: number;      // take a token this process verified as verified again, this long; default 0: every request asks
   identityMax?: number;            // resident identity records; default 10,000; 0 or less refuses the boot
   identityIdleMs?: number;         // drop an unread identity record; default 30 min, `0` disables
+  identityRevalidateMs?: number;   // resolve a kept identity record again once it is this old; default `sessionRevalidateMs`, `0`: never by time
   shellFrameDelta?: boolean;       // send changed canvases as deltas; default off
   socketCompression?: boolean | Record<string, unknown>;  // permessage-deflate; default on
   socketMaxMessageBytes?: number;  // the largest message a connection may send; default 256 KiB
@@ -1043,6 +1046,33 @@ is next read, and the generation pointer is polled
 `Infinity` or any interval above 2^31 − 1 ms (24.8 days), the longest a timer
 of Node's can wait: a process then follows no `refresh`, `replaceActions` or
 approval of an integration that another process made.
+
+`identityRevalidateMs` takes the second of those off that clock. Left out, it
+is `sessionRevalidateMs`. `0` keeps who somebody is (their roles and scope)
+until `invalidateIdentity` or `invalidateTag` names them, a change of the app
+forgets it, or nobody has asked for it for `identityIdleMs`: never by time
+alone. That is for an app that calls `invalidateIdentity` wherever what its
+`identity` seam reads changes; a role written into a row without it is then
+not seen at all until the record is dropped, where it would otherwise be seen
+within a minute. With `0` an open app costs no resolve each minute, and a
+socket that reconnects costs none either.
+
+`sessionRememberMs` is how long a token this process verified is taken as
+verified again without asking `session`: a request, a function's call, the
+reads a screen opens, a socket's upgrade and `server.principalOf`. Left out
+(or `0`), every one of them asks, as before. A few thousand milliseconds is
+what it is for: one app being opened asks once instead of five or six times.
+A token a socket of this process was upgraded with is taken as verified for as
+long as that socket is open, and no longer than one more `sessionRememberMs`
+after it closes: the socket's re-check every `sessionRevalidateMs` still asks
+`session` itself, and what it answers is what is remembered (a `null` closes
+the socket, as before, and forgets the token). With `sessionRevalidateMs: 0`
+nothing re-checks, and a token is remembered for `sessionRememberMs` only. A
+refusal is never remembered. Forgotten at once in this process: every token of
+a principal signed out through moss (`session.revoke()`), and every token of a
+principal named to `invalidateIdentity`, here or, through the fabric, in another
+process. What another process sees of a sign-out is under
+[Many processes](#many-processes).
 
 `operatorKey` is what a request under `/operator` presents as
 `x-operator-key`. A request with a wrong key is answered `404`, as every
@@ -1731,7 +1761,7 @@ It's a Hono app — mount it, extend it, or hand it to a listener.
   declares `identity`. `since` is when a record was resolved and `lastSeen`
   when it was last read, both in epoch milliseconds. `evicted` counts the
   records dropped at `runtime.identityMax` or for sitting unread, and
-  `expired` the ones found older than `sessionRevalidateMs` and resolved
+  `expired` the ones found older than `identityRevalidateMs` and resolved
   again.
 - `executeAs(role, fingerprint, context, scope?): Promise<unknown>` — execute a
   entry the app serves as a declared charter role, for surfaces with no principal by
@@ -2280,6 +2310,15 @@ tables changed, so a reactive read over one of them answers again.
   request. A record is forgotten with `server.invalidateIdentity`,
   `invalidateTag` and `refresh`, and what is kept is read through
   `server.identities`.
+- The tokens a process remembers (`runtime.sessionRememberMs`) are its own. A
+  sign-out through moss deletes the person's rows and forgets their tokens in
+  the process it was made in. Another process goes on taking a token of theirs
+  it remembers: for at most `sessionRememberMs` after it last asked, or, for a
+  token one of its sockets holds, until that socket's next re-check, at most
+  `sessionRevalidateMs` (a minute), which then closes the socket as before. In
+  that time the shell of that socket can still read and call as the person.
+  `invalidateIdentity(principal)` after the sign-out, with a fabric, ends it at
+  once everywhere: each process forgets the tokens of whoever it names.
 
 ### Telemetry
 
