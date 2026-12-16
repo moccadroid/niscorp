@@ -18,11 +18,15 @@ export type SignalDeps = {
   adopt: (principal: string) => void;
   adoptAll: () => void;
   deliver: (principal: string, channel: string, payload?: unknown) => boolean;
+  forgetSessions?: (principal: string) => void;
 };
 
-export const buildSignals = ({ fabric, identity, reset, adopt, adoptAll, deliver }: SignalDeps): Signals => {
+export const buildSignals = ({ fabric, identity, reset, adopt, adoptAll, deliver, forgetSessions }: SignalDeps): Signals => {
   const origin = randomBytes(8).toString('hex');
+  // Who somebody is changed, and so may whether they are still signed in (a
+  // suspension): a token of theirs this process remembers is asked about again.
   const applyInvalidateIdentity = (principal: string): boolean => {
+    forgetSessions?.(principal);
     const forgotten = identity.invalidate(principal);
     reset(principal);
     return forgotten;

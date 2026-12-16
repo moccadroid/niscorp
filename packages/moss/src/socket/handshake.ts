@@ -50,7 +50,7 @@ export type WarnedOnce = { warned: boolean };
 export const authenticateUpgrade = async (
   url: string,
   upgrade: Connection['upgrade'],
-  config: Pick<SocketConfig, 'session' | 'origins' | 'sessionLastsMs'>,
+  config: Pick<SocketConfig, 'session' | 'origins' | 'sessionLastsMs' | 'remembered'>,
   foreignPageWarning: WarnedOnce,
 ): Promise<Admission | 'invalid_token'> => {
   const parameters = parametersOf(url);
@@ -81,7 +81,7 @@ export const authenticateUpgrade = async (
   // carry a token that still resolves (an app's own provider's is not moss's to
   // revoke).
   const carried = offered ?? (parameters.leave === '1' ? null : (fromCookie?.token ?? null));
-  const principal = carried === null ? null : await config.session(carried);
+  const principal = carried === null ? null : await (config.remembered?.lookUp ?? config.session)(carried);
   if (offered !== null && principal === null) return 'invalid_token';
   // A cookie's token that no longer resolves is nobody, not a refusal: the page
   // cannot drop a cookie it cannot read, and would be refused for ever.

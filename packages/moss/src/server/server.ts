@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
-import { createIdentity, isHeaderName, sessionRemainingMs, sessionRevokerOf, sessionVerifierOf } from '../identity';
-import type { Identity } from '../identity';
+import { createIdentity, isHeaderName, rememberSessions, sessionRemainingMs, sessionRevokerOf, sessionVerifierOf } from '../identity';
+import type { Identity, RememberedSessions } from '../identity';
 import { createData, featureTablesOf, startAging } from '../data';
 import type { Data } from '../data';
 import { SAVE_ENTRIES, SAVE_ROW_RULES, TOUCH_EVERY_MS, createRunningManifest, savedRowsOver } from '../artifactory';
@@ -109,17 +109,37 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
   const identity = buildIdentity(app, runtime, data);
   stops.push(identity.stop);
+  const remembered = rememberedOf(runtime, session);
+  const lookUp = remembered?.lookUp ?? session;
 
   const server = new Hono<Env>();
   // Filled by the features as they start, after this: its members are read
   // when they are used, not when they are handed on.
   const registered = emptyRegister();
-  mountRoutes(server, { app, session, credentials: registered.credentials, identity, running, data });
+  mountRoutes(server, { app, session: lookUp, credentials: registered.credentials, identity, running, data });
 
-  const hosts = buildShellHosts({ app, runtime, identity, running, data, savedAs: saved.of, wire: createInternalWire(server), wrapWire: composeWireWraps(registered), revokeSessions });
+  const hosts = buildShellHosts({
+    app,
+    runtime,
+    identity,
+    running,
+    data,
+    savedAs: saved.of,
+    wire: createInternalWire(server),
+    wrapWire: composeWireWraps(registered),
+    revokeSessions: forgettingRevoke(revokeSessions, remembered),
+  });
   stops.push(hosts.stop);
 
-  const signals = buildSignals({ fabric: runtime.fabric, identity, reset: hosts.reset, adopt: hosts.adoptFor, adoptAll: hosts.adopt, deliver: hosts.deliver });
+  const signals = buildSignals({
+    fabric: runtime.fabric,
+    identity,
+    reset: hosts.reset,
+    adopt: hosts.adoptFor,
+    adoptAll: hosts.adopt,
+    deliver: hosts.deliver,
+    ...(remembered !== undefined ? { forgetSessions: remembered.forgetPrincipal } : {}),
+  });
 
   running.onChange(() => {
     // Before the adopt, which resolves each principal again.
@@ -143,13 +163,13 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   await running.readPublished();
 
   const visitorOf = visitorReader({ ipHeader: runtime.ipHeader, headers: app.visitor?.headers });
-  const socket = buildSocket({ runtime, session, identity, running, hosts, visitorOf });
+  const socket = buildSocket({ runtime, session, identity, running, hosts, visitorOf, ...(remembered !== undefined ? { remembered } : {}) });
   stops.push(socket.stop);
 
   return Object.assign(server, {
     socket,
     visitorOf,
-    principalOf: async (token: string) => session(token),
+    principalOf: async (token: string) => lookUp(token),
     page: hosts.pageAt,
     pages: hosts.pages,
     checkFunctions: hosts.buildForNobody,
@@ -216,18 +236,55 @@ export const buildRunningManifest = async (
 
 const buildIdentity = (
   app: Pick<NiscApp, 'identity' | 'assignments' | 'scope'>,
-  runtime: Pick<NiscRuntime, 'identityMax' | 'identityIdleMs' | 'sessionRevalidateMs'>,
+  runtime: Pick<NiscRuntime, 'identityMax' | 'identityIdleMs' | 'identityRevalidateMs' | 'sessionRevalidateMs'>,
   data: Pick<Data, 'executeAs'>,
-): Identity =>
-  createIdentity({
+): Identity => {
+  const chosen = runtime.identityRevalidateMs;
+  if (chosen !== undefined && !(typeof chosen === 'number' && chosen >= 0)) {
+    throw new Error(
+      `moss: \`runtime.identityRevalidateMs\` is ${String(chosen)}. It is how long a resolved identity is kept before it is resolved again: ` +
+        'a number of milliseconds, `0` to keep it until `invalidateIdentity`, `invalidateTag` or `identityIdleMs`, or left out for `sessionRevalidateMs`.',
+    );
+  }
+  return createIdentity({
     seam: app.identity,
     assignments: app.assignments,
     scope: app.scope,
     readAs: (role, fingerprint, scope) => data.executeAs(role, fingerprint, {}, scope),
     max: runtime.identityMax,
     idleMs: runtime.identityIdleMs,
-    revalidateMs: runtime.sessionRevalidateMs ?? DEFAULT_REVALIDATE_MS,
+    revalidateMs: chosen ?? runtime.sessionRevalidateMs ?? DEFAULT_REVALIDATE_MS,
   });
+};
+
+const rememberedOf = (runtime: Pick<NiscRuntime, 'sessionRememberMs'>, session: SessionVerifier): RememberedSessions | undefined => {
+  const forMs = runtime.sessionRememberMs;
+  if (forMs === undefined || forMs === 0) return undefined;
+  if (typeof forMs !== 'number' || !Number.isFinite(forMs) || forMs < 0) {
+    throw new Error(
+      `moss: \`runtime.sessionRememberMs\` is ${String(forMs)}. It is how long this process takes a token it verified as verified again without asking: ` +
+        'a few thousand milliseconds, or left out (or `0`), and every request asks.',
+    );
+  }
+  return rememberSessions({ verify: session, forMs });
+};
+
+// Forgotten once the store has been told: an ask before that read the row that
+// was still there. With a verifier of the app's own there is no store of
+// moss's to tell, and its tokens are forgotten all the same.
+const forgettingRevoke = (
+  revoke: ((principal: string) => Promise<void>) | undefined,
+  remembered: Pick<RememberedSessions, 'forgetPrincipal'> | undefined,
+): ((principal: string) => Promise<void>) | undefined =>
+  remembered === undefined
+    ? revoke
+    : async (principal) => {
+        try {
+          await revoke?.(principal);
+        } finally {
+          remembered.forgetPrincipal(principal);
+        }
+      };
 
 export type SocketDeps = {
   runtime: Pick<NiscRuntime, 'pool' | 'session' | 'sessionRevalidateMs' | 'anonymousShellMax' | 'anonymousShellMaxPerIp' | 'telemetry' | 'origins' | 'socketCompression' | 'socketMaxMessageBytes'>;
@@ -236,9 +293,10 @@ export type SocketDeps = {
   running: Pick<RunningManifest, 'catalogFor'>;
   hosts: Pick<Hosts, 'shells' | 'pageAt'>;
   visitorOf: ReadVisitor;
+  remembered?: RememberedSessions;
 };
 
-export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf }: SocketDeps): SocketAccept => {
+export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf, remembered }: SocketDeps): SocketAccept => {
   const socket = createSocket({
     session,
     catalog: async (principal) => {
@@ -251,6 +309,7 @@ export const buildSocket = ({ runtime, session, identity, running, hosts, visito
     ...(runtime.anonymousShellMax !== undefined ? { anonymousShellMax: runtime.anonymousShellMax } : {}),
     ...(runtime.anonymousShellMaxPerIp !== undefined ? { anonymousShellMaxPerIp: runtime.anonymousShellMaxPerIp } : {}),
     readVisitor: visitorOf,
+    ...(remembered !== undefined ? { remembered } : {}),
     ...(runtime.telemetry !== undefined ? { telemetry: runtime.telemetry } : {}),
     ...(runtime.origins !== undefined ? { origins: runtime.origins } : {}),
     ...(runtime.session === 'sessions' ? { sessionLastsMs: (token: string) => sessionRemainingMs(runtime.pool, token) } : {}),

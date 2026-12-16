@@ -16,12 +16,18 @@ export type Revalidation = {
   stop: () => void;
 };
 
-export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs'>): Revalidation => {
+export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered'>): Revalidation => {
   const live = new Map<Connection, Credential>();
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
 
-  const expire = (connection: Connection): void => {
+  const forget = (connection: Connection): void => {
+    const credential = live.get(connection);
+    if (credential !== null && credential !== undefined) config.remembered?.release(credential.token, connection);
     live.delete(connection);
+  };
+
+  const expire = (connection: Connection): void => {
+    forget(connection);
     const told = (): void => connection.send(JSON.stringify({ type: 'error', code: 'invalid_token', message: 'The session token no longer resolves to this principal.' } satisfies ServerMessage));
     const closed = (): void => connection.close(CLOSE_INVALID_TOKEN, 'session expired');
     for (const step of [told, closed]) {
@@ -42,6 +48,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     for (const { connection } of presenting) asking.add(connection);
     try {
       const resolved = await config.session(token);
+      config.remembered?.settle(token, resolved);
       for (const { connection, principal } of presenting) if (resolved !== principal && live.has(connection)) expire(connection);
     } finally {
       for (const { connection } of presenting) asking.delete(connection);
@@ -119,10 +126,11 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   return {
     track: (connection, credential) => {
       live.set(connection, credential);
+      // A token is taken as verified for as long as a connection holds it only
+      // where that connection is asked about it again.
+      if (credential !== null && sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
     },
-    release: (connection) => {
-      live.delete(connection);
-    },
+    release: forget,
     stop: () => {
       if (sweeper !== undefined) clearInterval(sweeper);
       sweeper = undefined;
