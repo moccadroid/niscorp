@@ -1062,16 +1062,19 @@ verified again without asking `session`: a request, a function's call, the
 reads a screen opens, a socket's upgrade and `server.principalOf`. Left out
 (or `0`), every one of them asks, as before. A few thousand milliseconds is
 what it is for: one app being opened asks once instead of five or six times.
-A token a socket of this process was upgraded with is taken as verified for as
-long as that socket is open, and no longer than one more `sessionRememberMs`
-after it closes: the socket's re-check every `sessionRevalidateMs` still asks
-`session` itself, and what it answers is what is remembered (a `null` closes
-the socket, as before, and forgets the token). With `sessionRevalidateMs: 0`
+A token a socket of this process was upgraded with is taken as verified while
+that socket is open: the socket's re-check every `sessionRevalidateMs` still
+asks `session` itself, and each answer keeps the token for
+`sessionRevalidateMs` + `sessionRememberMs` more (a `null` closes the socket,
+as before, and forgets the token). So a verifier that throws or does not answer
+keeps it no longer than that after its last answer, and once the socket closes
+it is kept no more than one `sessionRememberMs`. With `sessionRevalidateMs: 0`
 nothing re-checks, and a token is remembered for `sessionRememberMs` only. A
 refusal is never remembered. Forgotten at once in this process: every token of
 a principal signed out through moss (`session.revoke()`), and every token of a
 principal named to `invalidateIdentity`, here or, through the fabric, in another
-process. What another process sees of a sign-out is under
+process. `revokeAllFor`, and an app's own verifier deleting its credential, tell
+no server: call `invalidateIdentity` after them. What another process sees of a sign-out is under
 [Many processes](#many-processes).
 
 `operatorKey` is what a request under `/operator` presents as
@@ -1252,6 +1255,10 @@ the row.
   `session.revoke()` in a function calls it for the session's own principal;
   this is for signing out somebody else (an owner removes a member).
   No exported call deletes one token and leaves the principal's others.
+  It is handed a pool, not a server, so it tells no server: under
+  `runtime.sessionRememberMs` call `server.invalidateIdentity(principal)`
+  after it, or a process that remembers one of their tokens goes on taking it
+  (see `sessionRememberMs`).
 - Who a token is, is asked of the server: `server.principalOf(token)`. The
   table is made by `migrateTables` (`nisc migrate`), and by `createServer`
   under `migrations: 'apply'`, under `session: 'sessions'` and only then.
@@ -1266,8 +1273,10 @@ the row.
   (`server.principalOf(token)` asks the app's own verifier, so calling it
   from inside that verifier is the verifier asking itself). `session.revoke()`
   in a function closes that principal's terminals and disposes their shell,
-  and forgets nothing: the app deletes its own credential where it signs
-  somebody out. An app that wants moss's stored sessions and a rule of its
+  and deletes nothing: the app deletes its own credential where it signs
+  somebody out. Under `runtime.sessionRememberMs` it does forget the tokens of
+  theirs that process remembers; anywhere else the app deletes its credential,
+  `server.invalidateIdentity(principal)` does that. An app that wants moss's stored sessions and a rule of its
   own on top (a member who was removed, a suspended account) sets
   `session: 'sessions'` and puts the rule where it belongs: `revokeAllFor`
   when the member is removed, or `identity.resolve` answering
@@ -2315,7 +2324,9 @@ tables changed, so a reactive read over one of them answers again.
   the process it was made in. Another process goes on taking a token of theirs
   it remembers: for at most `sessionRememberMs` after it last asked, or, for a
   token one of its sockets holds, until that socket's next re-check, at most
-  `sessionRevalidateMs` (a minute), which then closes the socket as before. In
+  `sessionRevalidateMs` (a minute), which then closes the socket as before
+  (while the store does not answer, `sessionRevalidateMs` + `sessionRememberMs`
+  after its last answer). In
   that time the shell of that socket can still read and call as the person.
   `invalidateIdentity(principal)` after the sign-out, with a fabric, ends it at
   once everywhere: each process forgets the tokens of whoever it names.

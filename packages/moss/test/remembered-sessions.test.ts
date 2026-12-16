@@ -65,28 +65,59 @@ describe('a token this process verified', () => {
     expect(store.asked).toEqual(['t_ben', 't_ben', 't_ada', 't_ada']);
   });
 
-  it('held by a connection, it is kept past `forMs` until the connection lets go or the store says otherwise', async () => {
+  it('held by a connection, each answer of the store keeps it for one more ask and `forMs`; without one it goes', async () => {
     const c = clock();
     const store = counting(whoseToken);
     const remembered = rememberSessions({ verify: store.verify, forMs: 5_000, now: c.now });
     const connection = {};
 
     await remembered.lookUp('t_ada');
-    remembered.hold('t_ada', 'ada', connection);
+    remembered.hold('t_ada', 'ada', connection, 60_000);
     c.advance(60_000);
+    remembered.settle('t_ada', 'ada');
+    c.advance(64_999);
     expect(await remembered.lookUp('t_ada')).toBe('ada');
     expect(store.asked).toHaveLength(1);
 
-    remembered.release('t_ada', connection);
+    c.advance(1);
     expect(await remembered.lookUp('t_ada')).toBe('ada');
     expect(store.asked).toHaveLength(2);
 
-    remembered.hold('t_ada', 'ada', connection);
     remembered.settle('t_ada', null);
     expect(remembered.size()).toBe(0);
   });
 
-  it('forgetting a principal forgets every token of theirs, and an answer read before the forget is handed on but not kept', async () => {
+  it('let go by its last connection, it is kept no more than `forMs`', async () => {
+    const c = clock();
+    const store = counting(whoseToken);
+    const remembered = rememberSessions({ verify: store.verify, forMs: 5_000, now: c.now });
+    const one = {};
+    const other = {};
+
+    await remembered.lookUp('t_ada');
+    remembered.hold('t_ada', 'ada', one, 60_000);
+    remembered.hold('t_ada', 'ada', other, 60_000);
+    c.advance(30_000);
+    remembered.release('t_ada', one);
+    c.advance(20_000);
+    expect(await remembered.lookUp('t_ada')).toBe('ada');
+    remembered.release('t_ada', other);
+    c.advance(5_000);
+    expect(await remembered.lookUp('t_ada')).toBe('ada');
+    expect(store.asked).toEqual(['t_ada', 't_ada']);
+  });
+
+  it('forgetting a principal forgets every token of theirs, and nobody else’s', async () => {
+    const store = counting((token) => (token.startsWith('a') ? 'ada' : 'ben'));
+    const remembered = rememberSessions({ verify: store.verify, forMs: 5_000 });
+    for (const token of ['a_phone', 'a_laptop', 'b_phone']) await remembered.lookUp(token);
+    store.asked.length = 0;
+    remembered.forgetPrincipal('ada');
+    for (const token of ['a_phone', 'a_laptop', 'b_phone']) await remembered.lookUp(token);
+    expect(store.asked).toEqual(['a_phone', 'a_laptop']);
+  });
+
+  it('an answer read before a forget is handed on but not kept, and nobody asking after it joins it', async () => {
     const store = { answers: [] as ((principal: string | null) => void)[], asked: 0 };
     const remembered = rememberSessions({
       verify: () => {
@@ -150,6 +181,45 @@ describe('a token a connection holds', () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(connection.closed?.code).toBe(CLOSE_INVALID_TOKEN);
       expect(await remembered.lookUp('t_ada')).toBeNull();
+    } finally {
+      accept.stop();
+    }
+  });
+});
+
+describe('a token a connection holds, when the socket does not ask again', () => {
+  it('with `revalidateMs: 0` it is kept for `forMs` only', async () => {
+    const c = clock();
+    const store = counting(whoseToken);
+    const remembered = rememberSessions({ verify: store.verify, forMs: 5_000, now: c.now });
+    const accept = createSocket({ session: store.verify, remembered, catalog: () => ({ ids: [], hash: '' }), revalidateMs: 0 });
+    try {
+      await accept(`/socket?protocol=${PROTOCOL}`, new FakeConnection().offering('t_ada'));
+      c.advance(5_000);
+      await remembered.lookUp('t_ada');
+      expect(store.asked).toEqual(['t_ada', 't_ada']);
+    } finally {
+      accept.stop();
+    }
+  });
+
+  it('while the store fails, it is kept one ask and `forMs` after the last answer, then asked about again', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let up = true;
+    const store = counting((token) => {
+      if (!up) throw new Error('no database');
+      return whoseToken(token);
+    });
+    const remembered = rememberSessions({ verify: store.verify, forMs: 5_000 });
+    const accept = createSocket({ session: store.verify, remembered, catalog: () => ({ ids: [], hash: '' }), revalidateMs: 60_000 });
+    try {
+      await accept(`/socket?protocol=${PROTOCOL}`, new FakeConnection().offering('t_ada'));
+      up = false;
+      await vi.advanceTimersByTimeAsync(64_999);
+      expect(await remembered.lookUp('t_ada')).toBe('ada');
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(remembered.lookUp('t_ada')).rejects.toThrow('no database');
     } finally {
       accept.stop();
     }
@@ -273,6 +343,51 @@ describe('the server, assembled — `sessionRememberMs`', () => {
     try {
       expect((await server.request('/catalog', asMara)).status).toBe(200);
       await server.shells?.session('t_i_mara', 'i_mara');
+      await sessions.get('i_mara')?.revoke();
+      expect((await server.request('/catalog', asMara)).status).toBe(401);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('an ask made while the sign-out is still being written is not kept past it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const revoked = new Set<string>();
+    const sessions = new Map<string | null, FunctionSession>();
+    const app = appWith({
+      functions: (session) => {
+        sessions.set(session.principal, session);
+        return {};
+      },
+    });
+    const server = await assemble(app, { sessionRememberMs: 5_000 }, (token) => (revoked.has(whoseToken(token) ?? '') ? null : whoseToken(token)), async (principal) => {
+      expect((await server.request('/catalog', asMara)).status).toBe(200);
+      revoked.add(principal);
+    });
+    try {
+      await server.shells?.session('t_i_mara', 'i_mara');
+      await sessions.get('i_mara')?.revoke();
+      expect((await server.request('/catalog', asMara)).status).toBe(401);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('with a verifier of the app’s own, a sign-out through a function’s session forgets the tokens all the same', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const revoked = new Set<string>();
+    const sessions = new Map<string | null, FunctionSession>();
+    const app = appWith({
+      functions: (session) => {
+        sessions.set(session.principal, session);
+        return {};
+      },
+    });
+    const server = await assemble(app, { sessionRememberMs: 5_000 }, (token) => (revoked.has(token) ? null : whoseToken(token)));
+    try {
+      expect((await server.request('/catalog', asMara)).status).toBe(200);
+      await server.shells?.session('t_i_mara', 'i_mara');
+      revoked.add('t_i_mara');
       await sessions.get('i_mara')?.revoke();
       expect((await server.request('/catalog', asMara)).status).toBe(401);
     } finally {

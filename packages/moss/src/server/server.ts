@@ -269,18 +269,18 @@ const rememberedOf = (runtime: Pick<NiscRuntime, 'sessionRememberMs'>, session: 
   return rememberSessions({ verify: session, forMs });
 };
 
-// Forgotten before the store is told and again once it has been: an ask in
-// between read the row that was still there.
+// Forgotten once the store has been told: an ask before that read the row that
+// was still there. With a verifier of the app's own there is no store of
+// moss's to tell, and its tokens are forgotten all the same.
 const forgettingRevoke = (
   revoke: ((principal: string) => Promise<void>) | undefined,
   remembered: Pick<RememberedSessions, 'forgetPrincipal'> | undefined,
 ): ((principal: string) => Promise<void>) | undefined =>
-  remembered === undefined || revoke === undefined
+  remembered === undefined
     ? revoke
     : async (principal) => {
-        remembered.forgetPrincipal(principal);
         try {
-          await revoke(principal);
+          await revoke?.(principal);
         } finally {
           remembered.forgetPrincipal(principal);
         }

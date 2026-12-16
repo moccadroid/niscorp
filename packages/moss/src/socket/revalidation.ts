@@ -128,7 +128,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       live.set(connection, credential);
       // A token is taken as verified for as long as a connection holds it only
       // where that connection is asked about it again.
-      if (credential !== null && sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection);
+      if (credential !== null && sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
     },
     release: forget,
     stop: () => {

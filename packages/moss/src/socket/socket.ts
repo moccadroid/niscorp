@@ -32,7 +32,6 @@ export type SocketConfig = {
   telemetry?: Telemetry;
   origins?: readonly string[];
   sessionLastsMs?: (token: string) => number | null | Promise<number | null>;
-  // Asked in place of `session` at an upgrade; revalidation still asks `session`, and tells it the answer.
   remembered?: Pick<RememberedSessions, 'lookUp' | 'hold' | 'release' | 'settle'>;
 };
 

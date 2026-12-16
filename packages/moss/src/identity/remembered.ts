@@ -2,7 +2,7 @@ import type { SessionVerifier } from '../runtime';
 
 export type RememberedSessions = {
   lookUp: SessionVerifier;
-  hold: (token: string, principal: string, holder: object) => void;
+  hold: (token: string, principal: string, holder: object, askedEveryMs: number) => void;
   release: (token: string, holder: object) => void;
   settle: (token: string, principal: string | null) => void;
   forgetPrincipal: (principal: string) => void;
@@ -18,11 +18,13 @@ export type RememberedSessionsContext = {
 
 export const DEFAULT_REMEMBERED_MAX = 10_000;
 
-type Entry = { principal: string; until: number; holders: Set<object> };
+type Entry = { principal: string; until: number; holders: Set<object>; heldMs: number };
 
-// A token's answer, kept by this process for `forMs` after it was given, and
-// for as long as a connection that is asked about it again (the socket's
-// revalidation) holds it. A refusal is never kept: the next ask goes back.
+// A token's answer, kept by this process for `forMs` after it was given. Held
+// by a connection that is asked about it again every `askedEveryMs` (the
+// socket's revalidation), it is kept that much longer after each answer: a
+// store that stops answering does not keep it for ever. A refusal is never
+// kept: the next ask goes back.
 export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSessions => {
   const max = ctx.max ?? DEFAULT_REMEMBERED_MAX;
   const now = ctx.now ?? Date.now;
@@ -60,14 +62,14 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
     }
     forget(token);
     if (entries.size >= max || at - sweptAt >= ctx.forMs) sweep(at);
-    entries.set(token, { principal, until: at + ctx.forMs, holders: new Set() });
+    entries.set(token, { principal, until: at + ctx.forMs, holders: new Set(), heldMs: 0 });
     tokensOf.set(principal, (tokensOf.get(principal) ?? new Set<string>()).add(token));
   };
 
   const lookUp = (token: string): Promise<string | null> => {
     const at = now();
     const entry = entries.get(token);
-    if (entry !== undefined && (entry.holders.size > 0 || at < entry.until)) return Promise.resolve(entry.principal);
+    if (entry !== undefined && at < entry.until) return Promise.resolve(entry.principal);
     const out = pending.get(token);
     if (out !== undefined) return out;
     const askedAt = epoch;
@@ -86,10 +88,12 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
 
   return {
     lookUp,
-    hold: (token, principal, holder) => {
+    hold: (token, principal, holder, askedEveryMs) => {
       const entry = entries.get(token);
       if (entry === undefined || entry.principal !== principal) return;
       entry.holders.add(holder);
+      entry.heldMs = Math.max(entry.heldMs, askedEveryMs + ctx.forMs);
+      entry.until = Math.max(entry.until, now() + entry.heldMs);
     },
     release: (token, holder) => {
       const entry = entries.get(token);
@@ -102,7 +106,7 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
       const entry = entries.get(token);
       if (entry === undefined) return;
       if (principal === entry.principal) {
-        entry.until = now() + ctx.forMs;
+        entry.until = now() + (entry.holders.size > 0 ? entry.heldMs : ctx.forMs);
         return;
       }
       epoch += 1;
