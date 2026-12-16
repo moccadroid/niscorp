@@ -18,7 +18,7 @@ export type RememberedSessionsContext = {
 
 export const DEFAULT_REMEMBERED_MAX = 10_000;
 
-type Entry = { principal: string; until: number; holders: Set<object>; heldMs: number };
+type Entry = { principal: string; answeredAt: number; until: number; holders: Set<object>; heldMs: number };
 
 // A token's answer, kept by this process for `forMs` after it was given. Held
 // by a connection that is asked about it again every `askedEveryMs` (the
@@ -57,12 +57,13 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
   const keep = (token: string, principal: string, at: number): void => {
     const held = entries.get(token);
     if (held !== undefined && held.principal === principal) {
-      held.until = at + ctx.forMs;
+      held.answeredAt = at;
+      held.until = at + (held.holders.size > 0 ? held.heldMs : ctx.forMs);
       return;
     }
     forget(token);
     if (entries.size >= max || at - sweptAt >= ctx.forMs) sweep(at);
-    entries.set(token, { principal, until: at + ctx.forMs, holders: new Set(), heldMs: 0 });
+    entries.set(token, { principal, answeredAt: at, until: at + ctx.forMs, holders: new Set(), heldMs: 0 });
     tokensOf.set(principal, (tokensOf.get(principal) ?? new Set<string>()).add(token));
   };
 
@@ -93,7 +94,9 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
       if (entry === undefined || entry.principal !== principal) return;
       entry.holders.add(holder);
       entry.heldMs = Math.max(entry.heldMs, askedEveryMs + ctx.forMs);
-      entry.until = Math.max(entry.until, now() + entry.heldMs);
+      // From the store's last answer, never from now: a connection that comes
+      // while the store is down was let in on what was remembered.
+      entry.until = Math.max(entry.until, entry.answeredAt + entry.heldMs);
     },
     release: (token, holder) => {
       const entry = entries.get(token);
@@ -106,7 +109,8 @@ export const rememberSessions = (ctx: RememberedSessionsContext): RememberedSess
       const entry = entries.get(token);
       if (entry === undefined) return;
       if (principal === entry.principal) {
-        entry.until = now() + (entry.holders.size > 0 ? entry.heldMs : ctx.forMs);
+        entry.answeredAt = now();
+        entry.until = entry.answeredAt + (entry.holders.size > 0 ? entry.heldMs : ctx.forMs);
         return;
       }
       epoch += 1;

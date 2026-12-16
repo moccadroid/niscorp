@@ -87,6 +87,23 @@ describe('a token this process verified', () => {
     expect(remembered.size()).toBe(0);
   });
 
+  it('a connection that comes while the store does not answer keeps it no longer than the last answer allows', async () => {
+    const c = clock();
+    const store = counting(whoseToken);
+    const remembered = rememberSessions({ verify: store.verify, forMs: 5_000, now: c.now });
+
+    await remembered.lookUp('t_ada');
+    remembered.hold('t_ada', 'ada', {}, 60_000);
+    c.advance(60_000);
+    remembered.hold('t_ada', 'ada', {}, 60_000);
+    c.advance(4_999);
+    expect(await remembered.lookUp('t_ada')).toBe('ada');
+    remembered.hold('t_ada', 'ada', {}, 60_000);
+    c.advance(1);
+    await remembered.lookUp('t_ada');
+    expect(store.asked).toEqual(['t_ada', 't_ada']);
+  });
+
   it('let go by its last connection, it is kept no more than `forMs`', async () => {
     const c = clock();
     const store = counting(whoseToken);

@@ -1275,8 +1275,9 @@ the row.
   in a function closes that principal's terminals and disposes their shell,
   and deletes nothing: the app deletes its own credential where it signs
   somebody out. Under `runtime.sessionRememberMs` it does forget the tokens of
-  theirs that process remembers; anywhere else the app deletes its credential,
-  `server.invalidateIdentity(principal)` does that. An app that wants moss's stored sessions and a rule of its
+  theirs that process remembers, as it runs: delete the credential before
+  calling it, or call `server.invalidateIdentity(principal)` once it is deleted,
+  as anywhere else the app deletes its credential. An app that wants moss's stored sessions and a rule of its
   own on top (a member who was removed, a suspended account) sets
   `session: 'sessions'` and puts the rule where it belongs: `revokeAllFor`
   when the member is removed, or `identity.resolve` answering
