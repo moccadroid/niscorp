@@ -702,7 +702,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     getSchema,
     cache,
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
-    invalidate: (tables, writes) => live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places)),
+    invalidate: (tables, writes) => live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places, tables)),
     rows: { stats: live.stats, stop: live.stop },
   };
 };

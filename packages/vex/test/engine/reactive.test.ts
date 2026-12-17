@@ -248,6 +248,23 @@ describe('a trigger’s writes', () => {
     expect(tablesChangedBy([{ table: 'notes', op: 'delete', rows: [{}] }], schema).sort()).toEqual(['notes', 'polls', 'vote_options', 'votes']);
   });
 
+  it('a write to an inheritance child reaches the followers of its parent at once', async () => {
+    controller.abort();
+    world.engine.rows.stop();
+    world = await makeWorld(
+      `CREATE TABLE people (id TEXT PRIMARY KEY); CREATE TABLE kids () INHERITS (people); INSERT INTO people VALUES ('p1');`,
+      [
+        { fingerprint: 'people/all', refresh: 'reactive', shape: [{ id: '' }], dsl: { from: ['people'], fields: ['people.id'], sort: [{ field: 'people.id', dir: 'asc' }] } },
+        { fingerprint: 'kids/add', mutation: { op: 'insert', table: 'kids', values: { id: { $context: 'id' } } } },
+      ],
+    );
+    controller = new AbortController();
+    const everybody = await follow(world, 'people/all', { userId: 'm1' }, controller.signal);
+    await write(world, 'kids/add', { id: 'k1' });
+    await settle();
+    expect(everybody.changes).toEqual([[{ id: 'k1' }, { id: 'p1' }]]);
+  });
+
   it('tablesChangedBy follows an upsert’s update triggers, an update’s cascades, a partition’s parent and a rule, and takes a write it cannot place for every table', async () => {
     const PASSED_ON = `
       CREATE TABLE teams (code TEXT PRIMARY KEY);
@@ -266,6 +283,8 @@ describe('a trigger’s writes', () => {
       CREATE TRIGGER counted_tallied AFTER UPDATE ON counted FOR EACH ROW EXECUTE FUNCTION counted_tallied();
       CREATE TABLE events (id INT, at DATE NOT NULL) PARTITION BY RANGE (at);
       CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+      CREATE FUNCTION events_counted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE tallies SET n = n + 1; RETURN NULL; END $$;
+      CREATE TRIGGER events_counted AFTER INSERT ON events_2026 FOR EACH ROW EXECUTE FUNCTION events_counted();
       CREATE TABLE logged (id TEXT PRIMARY KEY);
       CREATE RULE logged_also AS ON INSERT TO logged DO ALSO INSERT INTO tallies VALUES (NEW.id, 0);
       CREATE TABLE emptied (id TEXT PRIMARY KEY);
@@ -288,7 +307,8 @@ describe('a trigger’s writes', () => {
     expect(changed('counted', 'update')).toEqual(['counted', 'tallies']);
     expect(changed('teams', 'update')).toEqual(['badges', 'players', 'teams']);
     expect(changed('clubs', 'update')).toEqual(['clubs']);
-    expect(changed('events_2026', 'insert')).toEqual(['events', 'events_2026']);
+    expect(changed('events_2026', 'insert')).toEqual(['events', 'events_2026', 'tallies']);
+    expect(changed('events', 'insert')).toEqual(['events', 'events_2026', 'tallies']);
     expect(changed('logged', 'insert')).toEqual(everyTable);
     expect(changed('emptied', 'delete')).toEqual(everyTable);
     expect(changed('audited', 'insert')).toEqual(everyTable);

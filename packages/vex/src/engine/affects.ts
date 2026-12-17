@@ -85,21 +85,24 @@ const fails = (row: Row, { column, type, value }: Place['pins'][number]): boolea
   return text !== undefined && text !== value;
 };
 
-export const mayChange = (writes: readonly WriteResult[], places: readonly Place[] | undefined): boolean =>
+// A table the writes reached without writing it (`tablesChangedBy`) changed rows nobody saw.
+export const mayChange = (writes: readonly WriteResult[], places: readonly Place[] | undefined, reached: readonly string[] = []): boolean =>
   places === undefined ||
   writes.some((write) => write.before === undefined) ||
   places.some(({ table, pins }) =>
-    writes.some(
-      (write) => write.table === table && write.rows.length > 0 && !pins.some((pin) => [...write.rows, ...(write.before ?? [])].every((row) => fails(row, pin))),
-    ),
+    writes.every((write) => write.table !== table)
+      ? reached.includes(table)
+      : writes.some(
+          (write) => write.table === table && write.rows.length > 0 && !pins.some((pin) => [...write.rows, ...(write.before ?? [])].every((row) => fails(row, pin))),
+        ),
   );
 
 // Besides the written tables: what their triggers and rules write (an insert
-// that met a conflict fires the update triggers), the parents a partition's or a
-// child's rows are rows of, and every table that references one deleted, or one
-// updated where a write may pass on (ON DELETE or ON UPDATE CASCADE or SET NULL
-// changes rows vex never wrote, and a relation carries the reference but not its
-// rule), each followed on through what that write sets off in turn.
+// that met a conflict fires the update triggers), the partitions, inheritance
+// children and parents whose rows they share, and every table that references
+// one deleted or updated where its foreign keys may pass that on (CASCADE or SET
+// NULL changes rows vex never wrote, and a relation carries the reference but not
+// its rule), each followed on through what that write sets off in turn.
 export const tablesChangedBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
   const changed = new Set<string>();
   const reached = new Set<string>();
@@ -123,8 +126,8 @@ export const tablesChangedBy = (writes: readonly WriteResult[], schema: Database
     const [table, op] = next;
     const effects = schema?.effects?.[table];
     for (const set of effects?.triggered ?? []) if (set.on === op) for (const then of set.ops) reach(set.table, then);
-    for (const parent of effects?.parents ?? []) reach(parent, op);
-    const passesOn = op === 'delete' || (op === 'update' && (effects === undefined || effects.spreads.includes('update')));
+    for (const other of effects?.sharesRowsWith ?? []) reach(other, op);
+    const passesOn = op !== 'insert' && (effects === undefined || effects.spreads.includes(op));
     if (passesOn) for (const child of referencing(table)) for (const then of ['delete', 'update'] as const) reach(child, then);
   }
   return [...changed];

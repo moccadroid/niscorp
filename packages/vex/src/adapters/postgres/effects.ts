@@ -8,7 +8,10 @@ export const EFFECTS_QUERY = `
     ns.nspname AS namespace,
     c.relhasrules OR c.relhassubclass OR c.relispartition AS opaque,
     c.relhasrules AS rules,
-    ARRAY(SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent WHERE i.inhrelid = c.oid) AS parents,
+    ARRAY(
+      SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent WHERE i.inhrelid = c.oid
+      UNION SELECT k.relname::text FROM pg_inherits i JOIN pg_class k ON k.oid = i.inhrelid WHERE i.inhparent = c.oid
+    ) AS shares_rows_with,
     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.confupdtype NOT IN ('a', 'r')) AS passes_updates_on,
     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.confdeltype NOT IN ('a', 'r')) AS passes_deletes_on,
     ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns,
@@ -96,7 +99,7 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
       loose: row['loose'] as string[],
       // A rewrite rule can write anything.
       triggered: row['rules'] === true ? OPERATIONS.flatMap(([on]) => [...tables].map((table) => ({ on, table, ops: [...ALL_OPS] }))) : [],
-      parents: row['parents'] as string[],
+      sharesRowsWith: row['shares_rows_with'] as string[],
     });
     if (row['trigger_type'] === null) continue;
     const type = Number(row['trigger_type']);

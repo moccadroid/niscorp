@@ -558,18 +558,20 @@ land, and a new read does not join that fetch.
 any host's observer, because this is the one door every vex write passes: an
 HTTP request, a host's in-process machinery write, a reflex's effect. A read
 that heard about only some writes would be live only sometimes, which is worse
-than a snapshot that says what it is. `tablesChangedBy` adds, for a delete,
-every table that references a deleted one, transitively — a cascade changes
+than a snapshot that says what it is. `tablesChangedBy` adds, for a delete or an update,
+every table that references the row, transitively — a cascade changes
 rows vex never wrote, and a relation carries the reference but not its rule,
-so a delete is assumed to reach them all, and so is an update of a table
-whose foreign keys pass updates on (over-telling costs a refetch;
+so a delete or an update of a table whose foreign keys pass that operation on
+is assumed to reach them all (over-telling costs a refetch;
 under-telling leaves a screen stale). It adds too what the database writes
 besides the statement: what a trigger of a written table writes (the Postgres
 adapter reads each trigger's body, `effectsOf`, for the tables it names after
 `INSERT INTO`, `UPDATE`, `DELETE FROM` and `MERGE INTO`, by the operations that
 fire it), the update triggers of an insert (one that met a conflict fires
-them), and the parent of a partition or inheritance child. Each table reached
-is followed on the same way. What it cannot place is taken to write every
+them), and the partitions, inheritance children and parents whose rows a
+written table shares. Each table reached is followed on the same way, and a
+read of one the statement did not write is asked again at once: no condition
+of the statement's rows can rule it out. What it cannot place is taken to write every
 table: a table with a rewrite rule, and a body it cannot read, or that runs
 `EXECUTE` or `TRUNCATE`, writes a table of another schema, or names a function
 or view of the app's schema (an extension's function installed there too). A

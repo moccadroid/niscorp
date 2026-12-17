@@ -1774,11 +1774,12 @@ type `Refresh`).
   write either, until a later minute answers.
 - **Invalidation.** The handler calls
   `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every committed
-  mutation; for a delete, `tablesChangedBy` adds every table that references a
-  deleted one, or updated where a foreign key passes updates on, and for any
+  mutation; `tablesChangedBy` adds every table that references a row deleted
+  or updated where a foreign key passes that on, and for any
   write what the database writes besides it: the tables a trigger of the
   written table writes (read from its body), the update triggers of an insert,
-  and a partition's or child's parent, on through what those set off. A table
+  and the partitions, inheritance children and parents whose rows it shares,
+  on through what those set off. A table
   with a rewrite rule, and a trigger body vex cannot place (unreadable,
   `EXECUTE` or `TRUNCATE`, another schema's table, a function or view of your
   schema, an extension's function installed there too), write every table. Writes vex never sees (raw SQL, another process) are the host's to announce with `engine.invalidate`;
