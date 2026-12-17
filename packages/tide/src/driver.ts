@@ -52,7 +52,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let stopped = false;
   let cycle: Promise<void> | undefined;
   let scheduling: Promise<void> | undefined;
-  let beating: Promise<void> | undefined;
+  const beating = new Set<Promise<void>>();
   // Moved by every wake and every timer set: a beat sets the timer only if nothing did while it asked.
   let moves = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,7 +131,9 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (config.retention !== undefined) {
       void tide.sweep(now(), config.retention).catch((err) => console.error('[tide:driver] sweep', err));
     }
-    beating = beat();
+    const beaten = beat();
+    beating.add(beaten);
+    void beaten.finally(() => beating.delete(beaten));
   }, janitorMs);
   letProcessEnd(janitor);
 
@@ -151,7 +153,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
       stopped = true;
       clearInterval(janitor);
       if (timer !== undefined) clearTimeout(timer);
-      await beating;
+      await Promise.all(beating);
       await cycle;
       await scheduling;
     },

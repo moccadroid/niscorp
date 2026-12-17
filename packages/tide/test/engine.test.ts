@@ -799,6 +799,19 @@ describe('a clock’s bookmark', () => {
     expect(await tide.nextDue(now)).toBe(now);
   });
 
+  it('a store that keeps no `materializedUnder` still has each clock due at its next occurrence, not now', async () => {
+    const inner = createMemoryStore();
+    const forgetful: TideStore = {
+      ...inner,
+      query: async <T extends TableName>(spec: QuerySpec<T>) => (await inner.query(spec)).map((row) => (spec.table === 'state' ? { ...row, materializedUnder: undefined } : row)),
+    };
+    const { tide, calls } = await engineOn(forgetful, [daily]);
+    await tide.advance({ now: utc('2026-03-02T01:00:00Z') });
+    expect(await tide.nextDue(utc('2026-03-02T01:30:00Z'))).toBe(utc('2026-03-02T02:00:00Z'));
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    expect(calls).toHaveLength(1);
+  });
+
   it('a bookmark kept from before it said what it was moved under is gone on from once, and then recorded', async () => {
     const store = createMemoryStore();
     await store.appendIfAbsent('state', { reflexId: 'daily', armedAt: 0, materializedThrough: utc('2026-03-02T01:00:00Z') });
