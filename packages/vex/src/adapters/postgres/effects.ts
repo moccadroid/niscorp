@@ -9,8 +9,10 @@ export const EFFECTS_QUERY = `
     c.relhasrules OR c.relhassubclass OR c.relispartition AS opaque,
     EXISTS (SELECT 1 FROM pg_trigger k WHERE k.tgrelid = c.oid AND k.tgname = '${CHANGE_TRIGGER}') AS told,
     ARRAY(
-      SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent WHERE i.inhrelid = c.oid
-      UNION SELECT k.relname::text FROM pg_inherits i JOIN pg_class k ON k.oid = i.inhrelid WHERE i.inhparent = c.oid
+      WITH RECURSIVE
+        up (oid) AS (SELECT inhparent FROM pg_inherits WHERE inhrelid = c.oid UNION SELECT i.inhparent FROM pg_inherits i JOIN up ON i.inhrelid = up.oid),
+        down (oid) AS (SELECT inhrelid FROM pg_inherits WHERE inhparent = c.oid UNION SELECT i.inhrelid FROM pg_inherits i JOIN down ON i.inhparent = down.oid)
+      SELECT relname::text FROM pg_class WHERE oid IN (SELECT oid FROM up UNION SELECT oid FROM down)
     ) AS shares_rows_with,
     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.confupdtype NOT IN ('a', 'r')) AS passes_updates_on,
     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.confdeltype NOT IN ('a', 'r')) AS passes_deletes_on,

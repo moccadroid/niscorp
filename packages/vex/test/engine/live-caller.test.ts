@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Hono } from 'hono';
 import { VEX_LIVE_ENV, vex } from '../../src/adapters/hono/index.js';
 import { createPostgresAdapter } from '../../src/adapters/postgres/index.js';
+import type { Change, ChangeSource } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
 import { seedCache } from '../../src/cache/seed.js';
 import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
@@ -72,6 +73,19 @@ let controller: AbortController;
 const answering = (params: readonly unknown[]): Row[] =>
   lessons.filter((lesson) => params.every((value) => typeof value !== 'string' || Object.values(lesson).includes(value))).map(({ id, name }) => ({ id, name }));
 
+// A database that says what it writes: nothing is written here but through the engine.
+const told = (): ChangeSource => {
+  let heard: ((change: Change) => void) | undefined;
+  return {
+    listen: async (hear) => {
+      heard = hear;
+      return async () => {};
+    },
+    probe: async (probe) => heard?.({ probe }),
+    counters: async () => new Map(),
+  };
+};
+
 beforeEach(async () => {
   vi.useFakeTimers();
   controller = new AbortController();
@@ -95,6 +109,7 @@ beforeEach(async () => {
       queries += 1;
       return answering(params);
     },
+    changes: told(),
   };
   const cache = createMemoryCache();
   await seedCache(cache, ENTRIES);

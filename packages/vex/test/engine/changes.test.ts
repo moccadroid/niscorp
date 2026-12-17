@@ -39,12 +39,19 @@ afterEach(async () => {
 const makeWorld = async (
   ddl: string,
   entries: (SeedEntry | SeedMutation)[],
-  { told = true, db = freshDatabase(), source, entities }: { told?: boolean; db?: PGlite; source?: (inner: ChangeSource) => ChangeSource; entities?: string[] } = {},
+  {
+    told = true,
+    db = freshDatabase(),
+    source,
+    entities,
+    ttlMs,
+  }: { told?: boolean; db?: PGlite; source?: (inner: ChangeSource) => ChangeSource | undefined; entities?: string[]; ttlMs?: number } = {},
 ): Promise<World> => {
   if (ddl !== '') await db.exec(ddl);
   const pool = createPglitePool(db);
   if (told) await installChangeTriggers(pool);
-  const inner = createPostgresAdapter({ pool });
+  const { changes: innerChanges, ...inner } = createPostgresAdapter({ pool });
+  const changes = source === undefined || innerChanges === undefined ? innerChanges : source(innerChanges);
   let fetches = 0;
   const adapter: DatabaseAdapter = {
     ...inner,
@@ -52,7 +59,7 @@ const makeWorld = async (
       fetches += 1;
       return inner.execute(query, params);
     },
-    ...(source !== undefined && inner.changes !== undefined ? { changes: source(inner.changes) } : {}),
+    ...(changes !== undefined ? { changes } : {}),
   };
   const cache = createMemoryCache();
   await seedCache(cache, entries);
@@ -61,7 +68,7 @@ const makeWorld = async (
   const engine = createQueryEngine({
     adapter,
     cache,
-    rows: { debounceMs: 1, changes: { everyMs: 50, probeMs: 0, answerMs: 300 } },
+    rows: { debounceMs: 1, changes: { everyMs: 50, probeMs: 0, answerMs: 300 }, ...(ttlMs !== undefined ? { ttlMs } : {}) },
     ...(entities !== undefined ? { config: { entities } } : {}),
   });
   engines.push(engine);
@@ -163,6 +170,35 @@ describe('the database tells which tables each commit wrote', () => {
     await world.db.query(`INSERT INTO kids VALUES ('k1')`);
     await shows(events.changes, [{ id: 1 }]);
     await shows(people.changes, [{ id: 'k1' }]);
+  });
+
+  it('a row written to a partition two levels down reaches the reads of the top, and a write to the top reaches the reads of the partition', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE events (id INT, at DATE NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+       CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY RANGE (at);
+       CREATE TABLE events_2026_03 PARTITION OF events_2026 FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');`,
+      [reading('events/all', 'events', ['id']), reading('events-march/all', 'events_2026_03', ['id'])],
+    );
+    const [events, march] = [await follow(world, 'events/all'), await follow(world, 'events-march/all')];
+    await world.db.query(`INSERT INTO events_2026_03 VALUES (1, '2026-03-01')`);
+    await shows(events.changes, [{ id: 1 }]);
+    await world.db.query(`INSERT INTO events VALUES (2, '2026-03-02')`);
+    await shows(march.changes, [{ id: 1 }, { id: 2 }]);
+  });
+
+  it('rows read before the database was listened to are read again when a read is followed', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS]);
+    const before = await handleQuery({ engine: world.engine, locked: true, scopePolicy: policy }, { fingerprint: 'coupons/all', context: {} }, { userId: 'u' });
+    expect((before.body as QueryResponse).result).toEqual([{ id: 'c1', used: 0 }]);
+    await world.db.query(`UPDATE coupons SET used = 6`);
+    expect((await follow(world, 'coupons/all')).result).toEqual([{ id: 'c1', used: 6 }]);
+  });
+
+  it('an adapter that says nothing of what was written has each followed read read again once per TTL', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS], { source: () => undefined, ttlMs: 100 });
+    const open = await follow(world, 'coupons/all');
+    await world.db.query(`UPDATE coupons SET used = 7`);
+    await shows(open.changes, [{ id: 'c1', used: 7 }]);
   });
 
   it('what a rewrite rule writes is told', async () => {

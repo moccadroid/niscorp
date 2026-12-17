@@ -125,7 +125,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     rejectUnindexedFilters,
   };
 
-  const live = createLiveRows(engineConfig.rows, emit);
+  const live = createLiveRows(engineConfig.rows, emit, Date.now, adapter.changes !== undefined);
   const own = new Map<string, { tables: Set<string>; at: number }>();
   const noteOwn = (writes: readonly WriteResult[]): void => {
     const at = Date.now();
@@ -165,7 +165,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       },
       tells: (table) => cachedSchema?.effects?.[table]?.told === true,
       changed,
-      everything: () => live.invalidate(live.followed()),
+      everything: () => live.invalidate(live.tables()),
       ...(engineConfig.rows?.changes !== undefined ? { config: engineConfig.rows.changes } : {}),
     });
     await feed.start();

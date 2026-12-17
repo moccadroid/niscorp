@@ -592,8 +592,16 @@ what was written before it was counted. A server publishes a transaction's
 counts within seconds of its commit, so a change shows within about a minute, as
 every change did before. A notification sent round the link shows it carries
 them: when it is opened, and after 10 minutes of silence (`changes.probeMs`); a
-pooler that swallows them is found so, and is counted. When a lost link is back,
-every followed read is read once.
+pooler that swallows them is found so, and is counted; it then costs a connection,
+`LISTEN`, the notification and up to 5 s of waiting each minute, as the link is
+tried again. When the link opens, and when a lost one is back, every read stored
+is read again before it is handed out, and every followed read at once: what
+was written while nobody listened is not known. Nothing is told of a write the
+trigger does not fire for: under `session_replication_role = replica` (logical
+replication applying, `pg_restore --disable-triggers`), or with `vex_changed`
+disabled. An adapter with no `changes` (not Postgres) tells nothing either:
+there the re-check reads every followed read again each minute, as it always
+did.
 
 What it costs: each write some 40 µs more, one notification per table per
 transaction. Commits that notify pass Postgres's notification queue one at a
@@ -649,8 +657,7 @@ reaches the read, or for the screen to be opened again: a function of the app's
 behind a column default, a row security policy, an operator, a cast or a
 trigger's `WHEN` that writes to other rows of the table it is on, a built-in that
 runs a text as SQL (`query_to_xml`), and a trigger added after the
-introspection (`nisc migrate` has every followed read read once, but the engine
-learns what the new trigger does only at its next start).
+introspection (the engine learns what it does at its next start).
 
 **Followed reads refetch once per burst** (`debounceMs`, trailing) — thirty
 writes are one query — and fetches are numbered, so a slow refetch landing

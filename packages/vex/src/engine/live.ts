@@ -62,6 +62,8 @@ export type LiveRows = {
   invalidate: (tables: readonly string[], concerned?: (places: readonly Place[] | undefined) => boolean) => void;
   /** The tables some followed read reads. */
   followed: () => string[];
+  /** The tables some stored, followed or fetching read reads. */
+  tables: () => string[];
   stats: () => LiveRowsStats;
   stop: () => void;
 };
@@ -101,6 +103,7 @@ export const createLiveRows = (
   config: LiveRowsConfig = {},
   emit: (event: LiveRowsEvent) => void = () => {},
   now: () => number = Date.now,
+  writesTold = true,
 ): LiveRows => {
   const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
   const maxEntries = config.maxEntries ?? DEFAULT_MAX_ENTRIES;
@@ -272,8 +275,10 @@ export const createLiveRows = (
     if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
   };
 
-  // Rows nothing has written over since they were read are what a re-check would read again.
+  // Rows nothing has written over since they were read are what a re-check would read again. Where nothing says what
+  // was written, a re-check reads them again.
   const unwrittenRows = (key: string): Fetched | undefined => {
+    if (!writesTold) return undefined;
     const latest = follows.get(key)?.latest;
     return latest !== undefined && unchanged(latest.tables, latest.seen) ? latest : undefined;
   };
@@ -419,5 +424,8 @@ export const createLiveRows = (
     for (const { followers } of follows.values()) for (const follower of followers) end(follower);
   };
 
-  return { read, follow, invalidate, followed: () => [...followsByTable.keys()], stats, stop };
+  const tables = (): string[] =>
+    [...new Set([...stored.values(), ...flights.values(), ...follows.values()].flatMap((entry) => ('source' in entry ? entry.source.tables : entry.tables)))];
+
+  return { read, follow, invalidate, followed: () => [...followsByTable.keys()], tables, stats, stop };
 };

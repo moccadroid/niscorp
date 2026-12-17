@@ -162,7 +162,8 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
 
   return {
     // Settles once the database is listened to, before the first followed read is fetched, so nothing written after
-    // that fetch goes unheard. The link is proven after; one that is not is counted from the next tick.
+    // that fetch goes unheard; rows read before are read again. The link is proven after; one that is not is counted
+    // from the next tick.
     start: () => {
       starting ??= (async () => {
         const opened = await open();
@@ -173,6 +174,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
           unheard();
           return;
         }
+        everything();
         proving = proven().then((ok) => {
           if (ok) return;
           unheard();

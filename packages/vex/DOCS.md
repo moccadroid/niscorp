@@ -1792,7 +1792,13 @@ type `Refresh`).
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,
   and reads again the reads of a table whose count moved: a change shows within
-  about a minute. It says so once with `console.warn`. A read of a
+  about a minute. It says so once with `console.warn`. Behind a pooler that
+  costs a connection and up to 5 s of waiting each minute, as the link is tried
+  again. Nothing is told of a write the trigger does not fire for
+  (`session_replication_role = replica`: logical replication applying,
+  `pg_restore --disable-triggers`). An adapter with no `changes` (not Postgres)
+  says nothing of what was written: there every followed read is read again
+  each minute. A read of a
   [view](#views) follows the tables under it, and a view whose answer moves with
   the database's clock (`now()`, `current_date`) changes with no write at all:
   take the day from `$scope`.

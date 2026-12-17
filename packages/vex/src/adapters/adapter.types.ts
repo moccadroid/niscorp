@@ -46,7 +46,7 @@ export type DatabaseAdapter = {
   capabilities: AdapterCapabilities;
   // `ms` of 0 leaves reads unbounded.
   limitReads?: (ms: number) => Promise<'connection' | 'statement' | 'unenforced'>;
-  /** What the database says of the writes it commits, whoever made them. Left out, a followed read sees only this engine's writes. */
+  /** What the database says of the writes it commits, whoever made them. Left out, each followed read is read again once per `ttlMs`. */
   changes?: ChangeSource;
 };
 
