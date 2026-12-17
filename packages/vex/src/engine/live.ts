@@ -123,6 +123,7 @@ export const createLiveRows = (
   let bytes = 0;
   let fetches = 0;
   const flights = new Map<string, Flight>();
+  const out = new Set<Promise<Fetched>>();
   const fetchedOf = new WeakMap<Row[], Fetched>();
   const follows = new Map<string, Follow>();
   const followsByTable = new Map<string, Set<string>>();
@@ -205,8 +206,10 @@ export const createLiveRows = (
     });
     const entry: Flight = { promise, tables, seen };
     flights.set(key, entry);
+    out.add(promise);
     const settle = (): void => {
       if (flights.get(key) === entry) flights.delete(key);
+      out.delete(promise);
     };
     promise.then(settle, settle);
     return promise;
@@ -429,7 +432,7 @@ export const createLiveRows = (
     if (flushTimer !== undefined) clearTimeout(flushTimer);
     flushTimer = undefined;
     for (const { followers } of follows.values()) for (const follower of followers) end(follower);
-    await Promise.allSettled([...flights.values()].map((flight) => flight.promise));
+    await Promise.allSettled([...out]);
   };
 
   const tables = (): string[] =>

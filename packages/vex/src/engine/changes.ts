@@ -22,7 +22,7 @@ type Deps = {
   /** Whether the database tells about this table. */
   tells: (table: string) => boolean;
   changed: (tables: readonly string[], transaction?: string) => void;
-  everything: () => void;
+  allChanged: () => void;
   config?: ChangeFeedConfig;
   now?: () => number;
   warn?: (message: string) => void;
@@ -39,7 +39,7 @@ const unref = (timer: ReturnType<typeof setTimeout>): void => {
 // While the database is heard, it tells which tables each commit wrote. While it is not, and for a table it does not
 // tell about, Postgres's write counts are read once per `everyMs`: a table whose count moved, or that is counted for
 // the first time, has its followed reads read again.
-export const createChangeFeed = ({ source, followed, tells, changed, everything, config = {}, now = Date.now, warn = console.warn }: Deps): ChangeFeed => {
+export const createChangeFeed = ({ source, followed, tells, changed, allChanged, config = {}, now = Date.now, warn = console.warn }: Deps): ChangeFeed => {
   const everyMs = config.everyMs ?? DEFAULT_EVERY_MS;
   const probeMs = config.probeMs ?? DEFAULT_PROBE_MS;
   const answerMs = config.answerMs ?? DEFAULT_ANSWER_MS;
@@ -61,7 +61,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
       answers.get(change.probe)?.();
       return;
     }
-    if (change.table === '*') everything();
+    if (change.table === '*') allChanged();
     else changed([change.table], change.transaction);
   };
 
@@ -114,12 +114,15 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
     }
   };
 
-  // A pooler can take LISTEN and never pass a notification on: only one sent round shows the link carries them.
+  // A pooler can take LISTEN and never pass a notification on: only one sent round shows the link carries them. A link
+  // opened since, after this one was lost, is proven by whoever opened it.
   const proven = async (): Promise<boolean> => {
+    const link = unlisten;
     if (await probe()) {
       warned = false;
       return true;
     }
+    if (unlisten !== link) return true;
     await drop();
     return false;
   };
@@ -143,7 +146,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
 
   const beat = async (): Promise<void> => {
     if (!up) {
-      if (await connect()) everything();
+      if (await connect()) allChanged();
     } else if (probeMs > 0 && now() - lastHeard >= probeMs && !(await probe())) {
       await drop();
     }
@@ -174,7 +177,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, everything,
           unheard();
           return;
         }
-        everything();
+        allChanged();
         proving = proven().then((ok) => {
           if (ok) return;
           unheard();

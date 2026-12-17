@@ -397,6 +397,30 @@ describe('live rows — following', () => {
     live.stop();
   });
 
+  it('a stop waits for a fetch a newer one of the same read overtook', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 60_000, debounceMs: 1 });
+    const landings = [deferred<Row[]>(), deferred<Row[]>(), deferred<Row[]>()];
+    let calls = 0;
+    const source: RowsSource = { tables: ['t'], fetch: () => landings[calls++]!.promise };
+    const reading = live.read('k', source);
+    landings[0]!.resolve([{ n: 0 }]);
+    live.follow('k', source, await reading, { deliver: () => {} }, new AbortController().signal);
+    live.invalidate(['t']);
+    await flush();
+    live.invalidate(['t']);
+    await flush();
+    expect(calls).toBe(3);
+    let stopped = false;
+    void live.stop().then(() => (stopped = true));
+    landings[2]!.resolve([{ n: 2 }]);
+    await flush();
+    expect(stopped).toBe(false);
+    landings[1]!.resolve([{ n: 1 }]);
+    await flush();
+    expect(stopped).toBe(true);
+  });
+
   it('a write that cannot have changed a read leaves it unread at the re-checks after', async () => {
     vi.useFakeTimers();
     const live = createLiveRows({ ttlMs: 1_000 }, () => {}, () => Date.now());

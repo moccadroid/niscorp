@@ -606,8 +606,8 @@ did.
 What it costs: each write some 40 µs more, one notification per table per
 transaction. Commits that notify pass Postgres's notification queue one at a
 time: some 13,000–15,000 a second measured on a local disk, about one per disk
-flush on network storage. The engine keeps one connection of its pool while
-anything is followed. An idle server with screens open sends nothing, apart from
+flush on network storage. The engine keeps one connection of its pool from its first followed read until
+`engine.rows.stop()`. An idle server with screens open sends nothing, apart from
 the check of a silent link. A trigger counter (a tally kept under `FOR UPDATE`,
 a stock decremented in place) stays in the database, where it is atomic, and its
 screens follow it.

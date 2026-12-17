@@ -166,7 +166,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       },
       tells: (table) => cachedSchema?.effects?.[table]?.told === true,
       changed,
-      everything: () => live.invalidate(live.tables()),
+      allChanged: () => live.invalidate(live.tables()),
       ...(engineConfig.rows?.changes !== undefined ? { config: engineConfig.rows.changes } : {}),
     });
     await feed.start();

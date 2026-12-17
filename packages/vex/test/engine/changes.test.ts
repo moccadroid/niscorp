@@ -2,11 +2,12 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter, installChangeTriggers } from '../../src/adapters/postgres/index.js';
-import type { ChangeSource } from '../../src/adapters/postgres/index.js';
+import type { Change, ChangeSource } from '../../src/adapters/postgres/index.js';
 import { createMemoryCache } from '../../src/cache/memory.js';
 import { seedCache } from '../../src/cache/seed.js';
 import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
 import { createQueryEngine } from '../../src/engine/runtime.js';
+import { createChangeFeed } from '../../src/engine/changes.js';
 import { handleQuery } from '../../src/handler.js';
 import type { QueryEngine } from '../../src/types.js';
 import type { DatabaseAdapter } from '../../src/adapters/adapter.types.js';
@@ -184,6 +185,40 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(events.changes, [{ id: 1 }]);
     await world.db.query(`INSERT INTO events VALUES (2, '2026-03-02')`);
     await shows(march.changes, [{ id: 1 }, { id: 2 }]);
+  });
+
+  it('a probe of a link lost meanwhile does not close the link opened after it', async () => {
+    const losses: (() => void)[] = [];
+    const closed: number[] = [];
+    let heard: ((change: Change) => void) | undefined;
+    const warned: string[] = [];
+    const feed = createChangeFeed({
+      source: {
+        listen: async (hear, lost) => {
+          const link = losses.push(lost);
+          heard = hear;
+          return async () => void closed.push(link);
+        },
+        probe: async (probe) => {
+          if (losses.length > 1) heard?.({ probe });
+        },
+        counters: async () => new Map(),
+      },
+      followed: () => [],
+      tells: () => true,
+      changed: () => {},
+      allChanged: () => {},
+      config: { everyMs: 1_000, probeMs: 0, answerMs: 200 },
+      warn: (message) => void warned.push(message),
+    });
+    await feed.start();
+    losses[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(losses).toHaveLength(2);
+    expect(closed).toEqual([1]);
+    expect(feed.hearing()).toBe(true);
+    expect(warned).toEqual([]);
+    await feed.stop();
   });
 
   it('a read followed after the engine stopped opens no connection', async () => {
