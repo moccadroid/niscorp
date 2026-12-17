@@ -148,5 +148,9 @@ export const TIDE_SEQUENCE: Sequence = {
       description: 'A run is found by whose it was: a host scopes its reads of the ledger on as_who',
       steps: [{ kind: 'sql', sql: 'CREATE INDEX IF NOT EXISTS tide_run_as_who ON tide_run (as_who)' }],
     },
+    {
+      description: 'A clock’s bookmark says what it was moved under (the clock, and whether the reflex was on), and moves only when that or an occurrence does',
+      steps: [{ kind: 'sql', sql: 'ALTER TABLE tide_reflex_state ADD COLUMN IF NOT EXISTS materialized_under text' }],
+    },
   ],
 };

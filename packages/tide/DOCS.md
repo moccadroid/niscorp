@@ -193,9 +193,15 @@ A clock reflex with **no arming time** establishes its baseline on the first
 `advance` and mints nothing — materializing from the epoch would backfill decades.
 Pass `load(reflexes, { at })` to arm it at a known moment.
 
-**A paused clock still moves.** A disarmed reflex materializes nothing, but its
-watermark keeps up with each `advance` — so eight days paused is eight days of
-nothing, not eight occurrences waiting to be minted the moment it comes back.
+**A paused clock does not replay its pause.** A disarmed reflex materializes
+nothing, and its watermark is moved to the moment it was turned off and again
+to the moment it is turned on: eight days paused is eight days of nothing, not
+eight occurrences waiting to be minted the moment it comes back. A clock whose
+schedule changed starts the same way, from the `at` of the load that changed it
+or the first `advance` after, also across a restart: the store keeps which
+clock, on or off, the watermark was written under. Otherwise the watermark is
+written only when an occurrence is made or skipped, so an `advance` with
+nothing due writes no state.
 A reflex that *enters* the loaded set re-baselines to the `at` passed to `load`,
 for the same reason: coming back is not the same as never having left.
 
@@ -795,6 +801,9 @@ a host that does not write its own.
   nothing when nothing is broken; it exists because a durable multi-worker
   design needs the scan that notices work committed by a process that died
   before its own wake ran. It is how work is *recovered*, never how it moves.
+  Each beat asks `nextDue` and advances only when something is due by then
+  (a lapsed lease, a run settled but not yet told, a retry, a clock): a beat
+  that finds nothing reads and writes nothing more.
 
 A `TideDriver` is `{ ingest, fire, wake, stop }`. Hand a host's intake the
 driver, not the bare engine, so a fact wakes it instead of waiting for

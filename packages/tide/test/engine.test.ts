@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createMemoryStore, createTide } from '../src/index';
-import type { EffectRegistry, ReflexInput, Row, Tide, TideConfig, TransformFn } from '../src/index';
+import type { EffectRegistry, Mutation, QuerySpec, ReflexInput, Row, TableName, Tide, TideConfig, TideStore, TideTables, TransformFn, Where } from '../src/index';
 import { testTransform, utc } from './support';
 
 const vienna = 'Europe/Vienna';
@@ -690,5 +690,90 @@ describe('arming', () => {
     await tide.load([{ ...nightly, enabled: true }], { at: utc('2026-03-09T05:00:00Z') });
     await tide.advance({ now: utc('2026-03-10T05:00:00Z') });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('a clock’s bookmark', () => {
+  const daily: ReflexInput = { id: 'daily', intent: 'Daily.', on: { clock: { every: 'day', at: '03:00', tz: vienna } }, effect: { name: 'work' } };
+  const weekly: ReflexInput = { ...daily, on: { clock: { every: 'week', on: 'mon', at: '03:00', tz: vienna } } };
+
+  const counted = (inner: TideStore = createMemoryStore()) => {
+    const state = { reads: 0, writes: 0 };
+    const store: TideStore = {
+      ...inner,
+      query: async <T extends TableName>(spec: QuerySpec<T>) => {
+        if (spec.table === 'state') state.reads += 1;
+        return inner.query(spec);
+      },
+      cas: async <T extends TableName>(table: T, id: string, expect: Where<TideTables[T]>, set: Mutation<TideTables[T]>) => {
+        if (table === 'state') state.writes += 1;
+        return inner.cas(table, id, expect, set);
+      },
+      appendIfAbsent: async <T extends TableName>(table: T, row: Omit<TideTables[T], 'id'> & { id?: string }) => {
+        if (table === 'state') state.writes += 1;
+        return inner.appendIfAbsent(table, row);
+      },
+    };
+    return { store, state };
+  };
+
+  const engineOn = async (store: TideStore, reflexes: readonly ReflexInput[]) => {
+    const calls: unknown[] = [];
+    const tide = createTide({ store, transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) } } });
+    await tide.load(reflexes);
+    return { tide, calls };
+  };
+
+  it('an advance with nothing due reads the states once and writes none', async () => {
+    const { store, state } = counted();
+    const { tide } = await engineOn(store, [daily, { ...daily, id: 'other' }, { ...weekly, id: 'weekly' }]);
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    const before = { ...state };
+    for (const hour of ['05', '06', '07', '08']) await tide.advance({ now: utc(`2026-03-02T${hour}:00:00Z`) });
+    expect(state.writes - before.writes).toBe(0);
+    expect(state.reads - before.reads).toBe(4);
+    expect(await tide.nextDue(utc('2026-03-02T08:00:00Z'))).toBe(utc('2026-03-03T02:00:00Z'));
+  });
+
+  it('a clock whose schedule changed while the app was down starts from the first advance, not its last occurrence', async () => {
+    const store = createMemoryStore();
+    const first = await engineOn(store, [weekly]);
+    await first.tide.advance({ now: utc('2026-03-02T01:30:00Z') });
+    await first.tide.advance({ now: utc('2026-03-02T02:30:00Z') });
+    expect(first.calls).toHaveLength(1);
+    const second = await engineOn(store, [daily]);
+    await second.tide.advance({ now: utc('2026-03-05T12:00:00Z') });
+    expect(second.calls).toHaveLength(0);
+    await second.tide.advance({ now: utc('2026-03-06T03:00:00Z') });
+    expect(second.calls).toHaveLength(1);
+  });
+
+  it('a reflex turned back on while the app was down does not replay its pause', async () => {
+    const store = createMemoryStore();
+    const paused = await engineOn(store, [{ ...daily, enabled: false }]);
+    for (const day of ['02', '03']) await paused.tide.advance({ now: utc(`2026-03-${day}T12:00:00Z`) });
+    const on = await engineOn(store, [daily]);
+    await on.tide.advance({ now: utc('2026-03-09T12:00:00Z') });
+    expect(on.calls).toHaveLength(0);
+    await on.tide.advance({ now: utc('2026-03-10T03:00:00Z') });
+    expect(on.calls).toHaveLength(1);
+  });
+
+  it('a run settled by an advance that stopped before its fact was admitted is due now, so the janitor still finishes it', async () => {
+    const store = createMemoryStore();
+    const { tide } = await engineOn(store, []);
+    const now = utc('2026-03-02T12:00:00Z');
+    expect(await tide.nextDue(now)).toBeUndefined();
+    await store.appendIfAbsent('run', { reflexId: 'daily', version: 'v', cause: 'manual:1', state: 'settled', depth: 0, total: 1, done: 1, failed: 0, dueAt: now - 60_000, createdAt: now - 60_000, settledAt: now - 30_000 });
+    expect(await tide.nextDue(now)).toBe(now);
+  });
+
+  it('a bookmark kept from before it said what it was moved under is gone on from once, and then recorded', async () => {
+    const store = createMemoryStore();
+    await store.appendIfAbsent('state', { reflexId: 'daily', armedAt: 0, materializedThrough: utc('2026-03-02T01:00:00Z') });
+    const { tide, calls } = await engineOn(store, [daily]);
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    expect(calls).toHaveLength(1);
+    expect((await store.query({ table: 'state', where: { reflexId: 'daily' } }))[0]?.materializedUnder).toBeDefined();
   });
 });

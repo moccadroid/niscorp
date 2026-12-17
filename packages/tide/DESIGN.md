@@ -77,7 +77,9 @@ of those properties. Tide exists so that piece never has to be written.
    the instant `nextDue(now)` names — a clock occurrence, a retry backoff, a lease
    lapse, a delayed fact. Tide tells the driver when it wants waking; the driver owns
    the timer. A slow janitor beat recovers what a crashed process left behind — it is
-   how work is FOUND, never how work moves. `createTideDriver` is that driver,
+   how work is FOUND, never how work moves. The beat asks `nextDue` and runs a full
+   advance only when something is due by then: a beat that finds nothing costs the
+   few reads `nextDue` makes, and writes nothing. `createTideDriver` is that driver,
    shipped beside the engine for a host that does not write its own: the one piece
    of the package that reads a clock to decide when the engine runs. A dev check is its own driver, handing
    `advance` a fake `now` and asserting on rows.
@@ -328,7 +330,8 @@ advance({ now, limit })              — ONE committed increment; the driver's v
    ├─ 1 MATERIALIZE   clock triggers → due runs, keyed by LOCAL calendar fields
    │                  (idempotent on the key; catch-up applied: run late / skip / latest;
    │                  skipped occurrences leave run rows saying so. A DISARMED reflex
-   │                  materializes nothing AND keeps its watermark moving — see ⟲ below)
+   │                  materializes nothing, and its watermark moves when it is turned
+   │                  off or on — see ⟲ below)
    ├─ 2 MATCH         undelivered, due facts × fact reflexes → `when` filters (a `when`
    │                  that THROWS is a recorded non-match, never a crashed advance and
    │                  never a silent one) → runs. Matching is per (fact, reflex); one
@@ -640,9 +643,21 @@ the past: a **clock** reflex with no arming time establishes its baseline on the
 first advance and materializes nothing; and a **fact** older than the arming belongs
 to a world in which the reflex did not exist.
 
-A **paused** reflex materializes nothing and keeps its watermark moving. A reflex
-*entering* the loaded set re-baselines to the `at` passed to `load`. Both say the same
-thing: coming back is not the same as never having left.
+A **paused** reflex materializes nothing, and its watermark is moved when it is paused
+and again when it comes back. A reflex *entering* the loaded set re-baselines to the `at`
+passed to `load`. Both say the same thing: coming back is not the same as never having
+left.
+
+**The watermark is written only when it moves for a reason**: an occurrence was made or
+skipped, or what it was written under changed. Beside it the state row keeps that:
+`materialized_under`, the clock and whether the reflex was on. Another clock, or a reflex
+turned on or off, starts from the moment it is seen: `at` on the load, or the first
+advance after it. It used to be written on every advance, a read and a write for every
+clock every five minutes whatever was due, and the steady move was what kept a changed
+schedule from minting the occurrences since the last one: weekly made daily on a Thursday
+would otherwise run Tuesday, Wednesday and Thursday at once. Recording what the
+watermark was written under says the same thing durably, across a restart, without the
+writes. A watermark from before the column was gone on from once and then recorded.
 
 What an engine knows of "entering" is its own memory, so after a restart every reflex
 enters, and downtime is re-baselined away: `catchUp` never meets it. `load(…, { resume:

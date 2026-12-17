@@ -104,11 +104,23 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     return cycle;
   };
 
+  // The beat's question is one `nextDue`: a full advance only when something is due by now.
+  const beat = async (): Promise<void> => {
+    let due: number | undefined;
+    try {
+      due = await tide.nextDue(now());
+    } catch (err) {
+      if (!stopped) console.error('[tide:driver] next due', err);
+      return;
+    }
+    if (due !== undefined && due <= now()) await wake();
+  };
+
   const janitor = setInterval(() => {
     if (config.retention !== undefined) {
       void tide.sweep(now(), config.retention).catch((err) => console.error('[tide:driver] sweep', err));
     }
-    void wake();
+    void beat();
   }, janitorMs);
   letProcessEnd(janitor);
 

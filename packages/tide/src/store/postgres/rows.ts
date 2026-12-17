@@ -135,6 +135,7 @@ const StateRowSchema = z.object({
   reflexId: z.string(),
   armedAt: z.number(),
   materializedThrough: z.number().optional(),
+  materializedUnder: z.string().optional(),
 });
 
 const ROW_SCHEMAS: { [T in TableName]: z.ZodType<TideTables[T]> } = {

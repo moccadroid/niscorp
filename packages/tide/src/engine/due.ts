@@ -1,6 +1,7 @@
 import { clockOf } from '../schemas';
 import { occurrencesBetween } from './occurrence';
-import { stateOf } from './materialize';
+import { clockStates } from './materialize';
+import { materializedUnderOf } from './runtime';
 import type { EngineDeps } from './runtime';
 
 const CLOCK_HORIZON_MS = 370 * 24 * 60 * 60 * 1000;
@@ -31,6 +32,9 @@ export const nextDue = async (deps: EngineDeps, now: number): Promise<number | u
   // past instant on every call. Its tasks, below, are what is due.
   const [run] = await deps.store.query({ table: 'run', where: { state: 'pending' }, order: [{ by: 'dueAt' }], limit: 1 });
   consider(run?.dueAt);
+  // A settled run whose fact was not admitted yet: the advance that settled it stopped before it.
+  const [settled] = await deps.store.query({ table: 'run', where: { state: 'settled', drained: { ne: true } }, limit: 1 });
+  if (settled !== undefined) consider(now);
 
   // Only the tasks a claim would take: a task of a reflex that is not loaded waits for a load, not a time.
   const loaded = { in: deps.reflexes().map((entry) => entry.reflex.id) };
@@ -44,19 +48,17 @@ export const nextDue = async (deps: EngineDeps, now: number): Promise<number | u
   const [claimed] = await deps.store.query({ table: 'task', where: { reflexId: loaded, state: 'claimed' }, order: [{ by: 'claimedUntil' }], limit: 1 });
   consider(claimed?.claimedUntil);
 
+  const states = await clockStates(deps);
   for (const loaded of deps.reflexes()) {
     const clock = clockOf(loaded.reflex.on);
-    if (clock !== undefined) {
-      const state = await stateOf(deps, loaded.reflex.id);
-      // No watermark yet: due now, so the driver's next advance sets it.
-      if (state?.materializedThrough === undefined) {
-        consider(now);
-        continue;
-      }
-      // A disabled clock is due too: the advance moves its watermark, or the
-      // reflex would get its whole pause as a backlog when enabled again.
-      consider(occurrencesBetween(clock, state.materializedThrough, state.materializedThrough + CLOCK_HORIZON_MS, 1)[0]?.at);
+    if (clock === undefined) continue;
+    const state = states.get(loaded.reflex.id);
+    // A bookmark not moved under this clock and on/off yet is due now, so the next advance moves it.
+    if (state?.materializedThrough === undefined || state.materializedUnder !== materializedUnderOf(loaded.reflex)) {
+      consider(now);
+      continue;
     }
+    if (loaded.reflex.enabled) consider(occurrencesBetween(clock, state.materializedThrough, state.materializedThrough + CLOCK_HORIZON_MS, 1)[0]?.at);
   }
 
   return due;

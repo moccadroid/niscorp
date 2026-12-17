@@ -71,6 +71,7 @@ export type ReflexState = {
   reflexId: string;
   armedAt: number;
   materializedThrough?: number;
+  materializedUnder?: string;
 };
 
 export type TideCtx = {

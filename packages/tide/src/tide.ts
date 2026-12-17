@@ -15,7 +15,7 @@ import type {
   TaskState,
   TideConfig,
 } from './types';
-import { versionOf } from './engine/runtime';
+import { materializedUnderOf, versionOf } from './engine/runtime';
 import type { EngineDeps, LoadedReflex } from './engine/runtime';
 import { buildGraph } from './engine/graph';
 import { admitReflexes } from './engine/admit';
@@ -140,9 +140,12 @@ export const createTide = (config: TideConfig): Tide => {
       // of the load for a while, it would otherwise materialize all it missed.
       // With `resume`, one this engine never loaded keeps its watermark: its
       // process restarted, and its `catchUp` decides what the downtime runs.
+      // A clock changed, or turned on or off, starts at `at` too. Without `at`, at the first advance after the load.
       const entering = !previously.has(reflex.id) && (options?.resume !== true || everLoaded.has(reflex.id));
-      if (entering && stored?.materializedThrough !== undefined && options?.at !== undefined)
-        await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at) });
+      const under = materializedUnderOf(reflex);
+      const changed = stored?.materializedUnder !== undefined && stored.materializedUnder !== under;
+      if ((entering || changed) && stored?.materializedThrough !== undefined && options?.at !== undefined)
+        await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at), ...(under === undefined ? {} : { materializedUnder: under }) });
 
       next.set(reflex.id, { reflex, version: versionOf(reflex), armedAt });
     }

@@ -1,3 +1,4 @@
+import { clockOf } from '../schemas';
 import type { Reflex } from '../schemas';
 import type { EffectRegistry, Row, SelectFn, TideEvent, TideStore, TransformFn } from '../types';
 
@@ -64,6 +65,12 @@ const canonical = (value: unknown): string => {
     .filter(([, entryValue]) => entryValue !== undefined)
     .sort(([left], [right]) => (left < right ? -1 : 1));
   return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${canonical(entryValue)}`).join(',')}}`;
+};
+
+// Another one than a bookmark was moved under means the clock changed, or the reflex was turned on or off.
+export const materializedUnderOf = (reflex: Reflex): string | undefined => {
+  const clock = clockOf(reflex.on);
+  return clock === undefined ? undefined : canonical({ clock, enabled: reflex.enabled });
 };
 
 export const versionOf = (reflex: Reflex): string => {

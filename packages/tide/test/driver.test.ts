@@ -124,12 +124,30 @@ describe('a delay longer than a timer can hold', () => {
   it('a janitor beat that long does not beat every millisecond', async () => {
     vi.useFakeTimers();
     const started = Date.now();
-    const engine = countedEngine(async () => undefined);
+    const engine = countedEngine(async () => started);
     const driver = createTideDriver({ tide: engine.tide, janitorMs: TOO_LONG_FOR_A_TIMER });
     await vi.advanceTimersByTimeAsync(A_MINUTE);
     expect(engine.advances()).toBe(0);
     await vi.advanceTimersByTimeAsync(2 ** 31);
     expect(engine.advancedAt()).toEqual([started + 2 ** 31 - 1]);
+    await driver.stop();
+  });
+});
+
+describe('the janitor’s beat', () => {
+  it('advances only when something is due by then', async () => {
+    vi.useFakeTimers();
+    let due: number | undefined;
+    const engine = countedEngine(async () => due);
+    const driver = createTideDriver({ tide: engine.tide, janitorMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(engine.advances()).toBe(0);
+    due = Date.now() + 60_000;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(engine.advances()).toBe(0);
+    due = Date.now();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(engine.advances()).toBeGreaterThan(0);
     await driver.stop();
   });
 });
