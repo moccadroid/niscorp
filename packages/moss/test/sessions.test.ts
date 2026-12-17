@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { migrate } from '@niscorp/strata/postgres';
 import { createPglitePool } from '@niscorp/vex/pglite';
-import { SESSIONS_SEQUENCE, mintSession, sessionOf, sessionRemainingMs, revokeAllFor } from '../src/identity/sessions';
+import { SESSIONS_SEQUENCE, mintSession, sessionOf, sessionsRemainingMs, revokeAllFor } from '../src/identity/sessions';
 import { sessionRevokerOf, sessionVerifierOf } from '../src/identity/sessions';
 import { mintDevToken } from '../src/identity';
 import type { ShellHost } from '../src/shells';
@@ -26,9 +26,14 @@ describe('sessions — the human credential', () => {
     const token = await mintSession(pool, 'i_mara', 60_000);
     expect(token).toMatch(/^st_[A-Za-z0-9_-]{40,}$/);
     expect(await sessionOf(pool, token)).toBe('i_mara');
-    const remaining = (await sessionRemainingMs(pool, token)) ?? 0;
-    expect(remaining).toBeGreaterThan(50_000);
-    expect(remaining).toBeLessThanOrEqual(60_000);
+    const [long, ended] = [await mintSession(pool, 'i_ben', 600_000), await mintSession(pool, 'i_cy', -1000)];
+    const query = vi.spyOn(pool, 'query');
+    const remaining = await sessionsRemainingMs(pool, [token, long, ended, 'st_never']);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect([...remaining.keys()].sort()).toEqual([long, token].sort());
+    expect(remaining.get(token)).toBeGreaterThan(50_000);
+    expect(remaining.get(token)).toBeLessThanOrEqual(60_000);
+    expect(remaining.get(long)).toBeGreaterThan(500_000);
   });
 
   it('refuses the 22-character forgery that started this case', async () => {
@@ -54,7 +59,7 @@ describe('sessions — the human credential', () => {
     const pool = await freshPool();
     const token = await mintSession(pool, 'i_mara', -1000);
     expect(await sessionOf(pool, token)).toBeNull();
-    expect(await sessionRemainingMs(pool, token)).toBeNull();
+    expect((await sessionsRemainingMs(pool, [token])).has(token)).toBe(false);
   });
 
   it('revokeAllFor signs a principal out everywhere, and nobody else', async () => {

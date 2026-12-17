@@ -70,6 +70,8 @@ export type QueryEngine = {
   introspect: () => Promise<DatabaseSchema>;
   execute: (request: QueryRequest, options?: ExecuteOptions) => Promise<QueryResponse>;
   compile: (dsl: Query) => CompiledQuery;
+  /** The tables a read's answer comes from, a view's own included. */
+  tablesRead: (dsl: Query) => readonly string[];
   test: (dsl: Query, scope?: ScopeValues) => Promise<TestResult>;
   getDslSchema: () => object;
   getSchema: () => DatabaseSchema | undefined;
@@ -80,7 +82,20 @@ export type QueryEngine = {
   invalidate: (tables: readonly string[], writes?: readonly WriteResult[]) => void;
   /** `stop` ends every follow, and settles once no read of a followed or stored result, and nothing of the listening, is still out. */
   rows: { stats: () => LiveRowsStats; stop: () => Promise<void> };
+  /**
+   * `watch` hears each of `tables` a committed transaction wrote, whoever wrote it, this engine included. `hearing` is
+   * told whether the database tells this process of every one of them: once that is known, then each time it changes.
+   * While it is false nothing is heard of them; after false, true means what was missed is not known. `rows.stop` ends
+   * every watch. Returns what ends this one.
+   */
+  changes: {
+    watch: (tables: readonly string[], listener: ChangeListener) => () => void;
+    /** Whether the database is heard: undefined until that is known, and while nothing was watched or followed. */
+    heard: () => boolean | undefined;
+  };
 };
+
+export type ChangeListener = { changed: (tables: readonly string[]) => void; hearing: (heard: boolean) => void };
 
 export type ExecuteOptions = {
   scope?: ScopeValues;

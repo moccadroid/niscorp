@@ -10,7 +10,7 @@ export type { MemoryStore } from './store/memory';
 // The Postgres store is not exported here: it is `@niscorp/tide/postgres`, so
 // that nothing this entry reaches imports strata.
 export { createTideDriver } from './driver';
-export type { TideDriver, TideDriverConfig } from './driver';
+export type { TideChanges, TideDriver, TideDriverConfig, TideDriverReport } from './driver';
 
 export {
   ReflexSchema,

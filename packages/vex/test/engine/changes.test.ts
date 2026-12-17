@@ -325,6 +325,9 @@ describe('the database tells which tables each commit wrote', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(world.fetches()).toBe(before);
     expect(open.changes).toEqual([]);
+    const { ruledOut, recheckedUnread, refreshes } = world.engine.rows.stats();
+    expect([ruledOut, refreshes]).toEqual([1, 0]);
+    expect(recheckedUnread).toBeGreaterThan(0);
   });
 });
 
@@ -375,6 +378,80 @@ describe('where the database is not heard, its write counts are read', () => {
     await vi.waitFor(() => expect(listens).toBe(2));
     await world.db.query(`UPDATE coupons SET used = 9`);
     await shows(open.changes, [{ id: 'c1', used: 9 }]);
+  });
+});
+
+type Heard = { changed: string[][]; hearing: boolean[] };
+const watching = (world: World, tables: string[]): Heard => {
+  const heard: Heard = { changed: [], hearing: [] };
+  world.engine.changes.watch(tables, { changed: (written) => heard.changed.push([...written]), hearing: (on) => heard.hearing.push(on) });
+  return heard;
+};
+
+describe('a watch of tables', () => {
+  it("hears a write made outside vex, and the engine's own, once the database is heard", async () => {
+    const world = await makeWorld(COUNTED, [USE_COUPON]);
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
+    await world.db.query(`UPDATE coupons SET used = 2`);
+    await vi.waitFor(() => expect(heard.changed).toEqual([['coupons']]));
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await vi.waitFor(() => expect(heard.changed).toEqual([['coupons'], ['coupons']]));
+  });
+
+  it('of a table the database does not tell of is not heard', async () => {
+    const world = await makeWorld(COUNTED, [], { told: false });
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([false]));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(heard.hearing).toEqual([false]);
+  });
+
+  it('through a pool that cannot listen, or an adapter that tells nothing, is not heard', async () => {
+    const pool = await makeWorld(COUNTED, [], { source: ({ listen: _, ...rest }) => rest });
+    const adapter = await makeWorld(COUNTED, [], { source: () => undefined });
+    const heard = [watching(pool, ['coupons']), watching(adapter, ['coupons'])];
+    await vi.waitFor(() => expect(heard.map((one) => one.hearing)).toEqual([[false], [false]]));
+  });
+
+  it('is told when a lost link is no longer heard, and when it is heard again', async () => {
+    const losses: (() => void)[] = [];
+    const world = await makeWorld(COUNTED, [], {
+      source: (inner) => ({
+        ...inner,
+        listen: (heard, lost) => {
+          losses.push(lost);
+          return inner.listen!(heard, lost);
+        },
+      }),
+    });
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
+    losses[0]?.();
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true, false, true]));
+  });
+
+  it('left alone for three real seconds beside a followed read, sends no query', async () => {
+    let asked = 0;
+    const world = await makeWorld(COUNTED, [COUPONS], {
+      source: (inner) => ({ ...inner, probe: (token) => ((asked += 1), inner.probe(token)), counters: (tables) => ((asked += 1), inner.counters(tables)) }),
+    });
+    await follow(world, 'coupons/all');
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
+    const [fetched, before] = [world.fetches(), asked];
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect([world.fetches() - fetched, asked - before]).toEqual([0, 0]);
+  });
+
+  it('ends when the engine stops', async () => {
+    const world = await makeWorld(COUNTED, []);
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
+    await world.engine.rows.stop();
+    await world.db.query(`UPDATE coupons SET used = 2`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(heard).toEqual({ changed: [], hearing: [true] });
   });
 });
 

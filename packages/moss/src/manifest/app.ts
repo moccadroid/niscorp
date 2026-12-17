@@ -43,6 +43,8 @@ export type NiscApp = {
   identity?: {
     as?: string;
     resolve: (principal: string, read: (fingerprint: string, scope: Record<string, unknown>) => Promise<unknown>) => Promise<IdentityRecord>;
+    /** The tables `resolve` reads other than through `read`: a change to one forgets every resolved identity. */
+    tables?: readonly string[];
   };
   phrases?: (session: { principal: string | null; identity: Record<string, unknown>; wire: FetchFn }) => Phrasebook | undefined | Promise<Phrasebook | undefined>;
   phraseKeys?: PhraseKeys;

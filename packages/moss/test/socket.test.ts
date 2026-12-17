@@ -948,7 +948,7 @@ describe('socket — a browser on the app’s own page', () => {
 
   it('…and the browser is told to keep it for as long as it resolves, when the credential knows', async () => {
     const conn = new FakeConnection().from(HERE).offering('good');
-    await createSocket(ctxWith({ sessionLastsMs: () => 90_500 }))(SOCKET, conn);
+    await createSocket(ctxWith({ sessionsLastMs: async (tokens) => new Map(tokens.map((token) => [token, 90_500])) }))(SOCKET, conn);
     expect(conn.answered?.every((cookie) => cookie.endsWith('; Max-Age=90'))).toBe(true);
   });
 

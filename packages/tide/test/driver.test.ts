@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { createMemoryStore, createTide, createTideDriver } from '../src/index';
-import type { AdvanceReport, Tide } from '../src/index';
+import type { AdvanceReport, Tide, TideChanges } from '../src/index';
 import { testTransform } from './support';
 
 const idle: AdvanceReport = {
@@ -100,7 +100,29 @@ const countedEngine = (nextDue: Tide['nextDue']): { tide: Tide; advances: () => 
   return { tide, advances: () => at.length, advancedAt: () => at };
 };
 
-// `janitorMs` is as long as the delay in both, so no janitor beat wakes the driver before the due instant.
+const FIVE_MINUTES = 300_000;
+
+// What the database tells: `write()` is a commit to one of tide's tables, `hear(heard)` whether it is told at all.
+const database = (): { changes: TideChanges; write: () => void; hear: (heard: boolean) => void; watched: () => readonly string[] | undefined } => {
+  let listener: { changed: () => void; hearing: (heard: boolean) => void } | undefined;
+  let tables: readonly string[] | undefined;
+  return {
+    changes: {
+      watch: (watched, heard) => {
+        tables = watched;
+        listener = heard;
+        return () => {
+          listener = undefined;
+          tables = undefined;
+        };
+      },
+    },
+    write: () => listener?.changed(),
+    hear: (heard) => listener?.hearing(heard),
+    watched: () => tables,
+  };
+};
+
 describe('a delay longer than a timer can hold', () => {
   const A_MINUTE = 60_000;
 
@@ -109,43 +131,88 @@ describe('a delay longer than a timer can hold', () => {
     const started = Date.now();
     const due = started + TOO_LONG_FOR_A_TIMER;
     const engine = countedEngine(async () => due);
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: TOO_LONG_FOR_A_TIMER });
+    const driver = createTideDriver({ tide: engine.tide });
     await driver.wake();
     expect(engine.advances()).toBe(1);
     await vi.advanceTimersByTimeAsync(A_MINUTE);
     expect(engine.advances()).toBe(1);
-    await vi.advanceTimersByTimeAsync(TOO_LONG_FOR_A_TIMER);
-    expect(engine.advancedAt()).toContain(due);
-    expect(engine.advances()).toBeLessThan(6);
-    await driver.stop();
-  });
-
-  it('a janitor beat that long does not beat every millisecond', async () => {
-    vi.useFakeTimers();
-    const started = Date.now();
-    const engine = countedEngine(async () => started);
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: TOO_LONG_FOR_A_TIMER });
-    await vi.advanceTimersByTimeAsync(A_MINUTE);
-    expect(engine.advances()).toBe(0);
-    await vi.advanceTimersByTimeAsync(2 ** 31);
-    expect(engine.advancedAt()).toEqual([started + 2 ** 31 - 1]);
+    await vi.advanceTimersByTimeAsync(TOO_LONG_FOR_A_TIMER - A_MINUTE);
+    expect(engine.advancedAt()).toEqual([started, due]);
     await driver.stop();
   });
 });
 
-describe('the janitor’s beat', () => {
+describe('told by the database what was written', () => {
+  it("watches tide's tables, asks what is due when one is written, and asks nothing on a clock", async () => {
+    vi.useFakeTimers();
+    let asked = 0;
+    let due: number | undefined;
+    const engine = countedEngine(async () => (asked += 1, due));
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    expect(db.watched()).toEqual(['tide_fact', 'tide_run', 'tide_work', 'tide_reflex_state']);
+    db.hear(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toBe(1);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect([asked, engine.advances()]).toEqual([1, 0]);
+    due = Date.now();
+    db.write();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.advances()).toBeGreaterThan(0);
+    await driver.stop();
+    expect(db.watched()).toBeUndefined();
+  });
+
+  it('while the database is not heard, asks every five minutes; heard again, once, and then on no clock', async () => {
+    vi.useFakeTimers();
+    let asked = 0;
+    const engine = countedEngine(async () => (asked += 1, undefined));
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    db.hear(false);
+    await vi.advanceTimersByTimeAsync(3 * FIVE_MINUTES);
+    expect(asked).toBe(3);
+    db.hear(true);
+    await vi.advanceTimersByTimeAsync(3 * FIVE_MINUTES);
+    expect(asked).toBe(4);
+    db.write();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(driver.report()).toEqual({ told: 1, heard: 1, timerRuns: 3, timerRunsSaved: 3, asked: 5, advances: 0 });
+    await driver.stop();
+  });
+
+  it('writes told while it asks are one more question after it, not one each', async () => {
+    vi.useFakeTimers();
+    const answers: ((due: number | undefined) => void)[] = [];
+    const engine = countedEngine(() => new Promise((resolve) => void answers.push(resolve)));
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    db.write();
+    for (let written = 0; written < 10; written += 1) db.write();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toHaveLength(1);
+    answers[0]?.(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toHaveLength(2);
+    answers[1]?.(undefined);
+    await driver.stop();
+  });
+});
+
+describe('the beat while nothing tells', () => {
   it('advances only when something is due by then', async () => {
     vi.useFakeTimers();
     let due: number | undefined;
     const engine = countedEngine(async () => due);
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: 1_000 });
-    await vi.advanceTimersByTimeAsync(3_000);
+    const driver = createTideDriver({ tide: engine.tide });
+    await vi.advanceTimersByTimeAsync(3 * FIVE_MINUTES);
     expect(engine.advances()).toBe(0);
-    due = Date.now() + 60_000;
-    await vi.advanceTimersByTimeAsync(3_000);
+    due = Date.now() + 60 * 60_000;
+    await vi.advanceTimersByTimeAsync(3 * FIVE_MINUTES);
     expect(engine.advances()).toBe(0);
     due = Date.now();
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(FIVE_MINUTES);
     expect(engine.advances()).toBeGreaterThan(0);
     await driver.stop();
   });
@@ -153,17 +220,17 @@ describe('the janitor’s beat', () => {
   it('sets the timer for what is due later, so a next due that failed after a drain fires on time', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const due = Date.now() + 150_000;
+    const due = Date.now() + 450_000;
     let asked = 0;
     const engine = countedEngine(async () => {
       asked += 1;
       if (asked === 1) throw new Error('the pool timed out');
       return due;
     });
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: 60_000 });
+    const driver = createTideDriver({ tide: engine.tide });
     await driver.wake();
-    await vi.advanceTimersByTimeAsync(151_000);
-    expect(engine.advancedAt()).toEqual([due - 150_000, due]);
+    await vi.advanceTimersByTimeAsync(450_500);
+    expect(engine.advancedAt()).toEqual([due - 450_000, due]);
     await driver.stop();
   });
 
@@ -172,8 +239,8 @@ describe('the janitor’s beat', () => {
     const start = Date.now();
     const answers: ((due: number | undefined) => void)[] = [];
     const engine = countedEngine(() => new Promise((resolve) => void answers.push(resolve)));
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: 300_000 });
-    await vi.advanceTimersByTimeAsync(300_000);
+    const driver = createTideDriver({ tide: engine.tide });
+    await vi.advanceTimersByTimeAsync(FIVE_MINUTES);
     expect(answers).toHaveLength(1);
     void driver.wake();
     await vi.advanceTimersByTimeAsync(0);
@@ -196,8 +263,8 @@ describe('the janitor’s beat', () => {
           answer = resolve;
         }),
     );
-    const driver = createTideDriver({ tide: engine.tide, janitorMs: 1_000 });
-    await vi.advanceTimersByTimeAsync(1_000);
+    const driver = createTideDriver({ tide: engine.tide });
+    await vi.advanceTimersByTimeAsync(FIVE_MINUTES);
     let stopped = false;
     const stopping = driver.stop().then(() => {
       stopped = true;
@@ -208,14 +275,35 @@ describe('the janitor’s beat', () => {
     await stopping;
     expect(stopped).toBe(true);
   });
+});
 
-  it('stop waits for a sweep still deleting', async () => {
+describe('work due that an advance cannot progress', () => {
+  it('is tried again after a second, then twice as long each time, five minutes at the most', async () => {
     vi.useFakeTimers();
+    const started = Date.now();
+    const engine = countedEngine(async () => started);
+    const driver = createTideDriver({ tide: engine.tide });
+    await driver.wake();
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    const waits = engine.advancedAt().slice(1).map((at, i) => at - (engine.advancedAt()[i] ?? 0));
+    expect(waits.slice(0, 5)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000]);
+    expect(Math.max(...waits)).toBe(FIVE_MINUTES);
+    await driver.stop();
+  });
+});
+
+describe('the retention sweep', () => {
+  it('runs once a day, and stop waits for one still deleting', async () => {
+    vi.useFakeTimers();
+    let sweeps = 0;
     let swept = (): void => {};
     const engine = countedEngine(async () => undefined);
-    const tide: Tide = { ...engine.tide, sweep: () => new Promise((resolve) => (swept = () => resolve(0))) };
-    const driver = createTideDriver({ tide, janitorMs: 1_000, retention: { runs: 60_000 } });
-    await vi.advanceTimersByTimeAsync(1_000);
+    const tide: Tide = { ...engine.tide, sweep: () => (sweeps += 1, new Promise((resolve) => (swept = () => resolve(0)))) };
+    const driver = createTideDriver({ tide, retention: { runs: 60_000 } });
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000 - 1);
+    expect(sweeps).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sweeps).toBe(1);
     let stopped = false;
     const stopping = driver.stop().then(() => {
       stopped = true;

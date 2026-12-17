@@ -28,7 +28,12 @@ export type LiveRowsStats = {
   misses: number;
   evictions: number;
   oversized: number;
+  /** Followed reads read again: after a write, or at a re-check whose key moved. */
   refreshes: number;
+  /** Re-checks of a followed read answered from its kept rows, with no read. */
+  recheckedUnread: number;
+  /** Followed reads a write was weighed against, could not have changed, and were not read again. */
+  ruledOut: number;
 };
 
 export type LiveRowsEvent =
@@ -128,7 +133,7 @@ export const createLiveRows = (
   const follows = new Map<string, Follow>();
   const followsByTable = new Map<string, Set<string>>();
 
-  const counts = { hits: 0, misses: 0, evictions: 0, oversized: 0, refreshes: 0 };
+  const counts = { hits: 0, misses: 0, evictions: 0, oversized: 0, refreshes: 0, recheckedUnread: 0, ruledOut: 0 };
   const thrash = { start: now(), hits: 0, evictions: 0, warned: 0 };
 
   const drop = (key: string): void => {
@@ -369,6 +374,7 @@ export const createLiveRows = (
       follower.told = undefined;
     }
     const kept = unwrittenRows(key);
+    if (kept !== undefined && !refetched.has(key)) counts.recheckedUnread += 1;
     const rows = refetched.get(key) ?? (kept !== undefined ? Promise.resolve(kept) : refetch(key, source, since));
     refetched.set(key, rows);
     const fetched = await rows;
@@ -414,6 +420,7 @@ export const createLiveRows = (
     const asked = new Set(keys.filter((key) => concerned(follows.get(key)?.source.places)));
     const untouched = keys.filter((key) => !asked.has(key) && unwrittenRows(key) !== undefined);
     for (const table of tables) versions.set(table, versionOf(table) + 1);
+    counts.ruledOut += untouched.length;
     for (const key of asked) schedule(key);
     for (const key of untouched) {
       const follow = follows.get(key);

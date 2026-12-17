@@ -73,7 +73,8 @@ export const createOwnEntries =
     };
   };
 
-const TABLE = 'moss_generation';
+export const POINTER_TABLE = 'moss_generation';
+const TABLE = POINTER_TABLE;
 const THE_ROW: Filter = { eq: [`${TABLE}.id`, 1] };
 
 const readPointerEntry: SeedEntry = {

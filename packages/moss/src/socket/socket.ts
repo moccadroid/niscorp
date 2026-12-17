@@ -10,7 +10,8 @@ import type { ServerMessage } from '../protocol';
 import { authenticateUpgrade, parametersOf, protocolRefusal } from './handshake';
 import type { UpgradeParameters, WarnedOnce } from './handshake';
 import { createRevalidation } from './revalidation';
-import type { Revalidation } from './revalidation';
+import type { MechanismReport } from '../liveness';
+import type { Revalidation, SessionsTold } from './revalidation';
 import { messageHandler } from './routing';
 import { limitKeyOf, visitorReader } from './visitor';
 import type { ReadVisitor, Visitor } from './visitor';
@@ -31,7 +32,10 @@ export type SocketConfig = {
   revalidateMs?: number;
   telemetry?: Telemetry;
   origins?: readonly string[];
-  sessionLastsMs?: (token: string) => number | null | Promise<number | null>;
+  /** When each token's session ends, in milliseconds from now; a token with none is left out. */
+  sessionsLastMs?: (tokens: readonly string[]) => Promise<ReadonlyMap<string, number>>;
+  /** The revalidation pass runs only while the database does not tell of the sessions table: see `sessionsTold`. */
+  sweepsUnheard?: boolean;
   remembered?: Pick<RememberedSessions, 'lookUp' | 'hold' | 'release' | 'settle'>;
 };
 
@@ -60,7 +64,7 @@ export type TransportSettings = { compression?: boolean | Record<string, unknown
 export type SocketAccept = ((url: string, connection: Connection) => Promise<void>) & { stop: () => void; transport?: TransportSettings };
 
 // `askAbout`: a principal's sessions may have ended; every connection of theirs asks the store now.
-export type Socket = SocketAccept & { askAbout: (principal: string) => Promise<void> };
+export type Socket = SocketAccept & { askAbout: (principal: string) => Promise<void>; sessionsTold: SessionsTold; sessionsReport: () => MechanismReport };
 
 // A transport tells a close only to whoever already listens, and opening a
 // session awaits. So the close is heard once, before those awaits, and kept:
@@ -268,5 +272,5 @@ export const createSocket = (config: SocketConfig): Socket => {
     }
   };
 
-  return Object.assign(accept, { stop: revalidation.stop, askAbout: revalidation.askAbout });
+  return Object.assign(accept, { stop: revalidation.stop, askAbout: revalidation.askAbout, sessionsTold: revalidation.sessionsTold, sessionsReport: revalidation.report });
 };

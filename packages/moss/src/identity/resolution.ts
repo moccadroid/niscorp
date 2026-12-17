@@ -16,6 +16,8 @@ export type ResolvedIdentity = {
 export type IdentitySeam = {
   as?: string;
   resolve: (principal: string, read: (fingerprint: string, scope: Record<string, unknown>) => Promise<unknown>) => Promise<IdentityRecord>;
+  /** The tables `resolve` reads other than through `read`: a change to one forgets every resolved identity. */
+  tables?: readonly string[];
 };
 
 export type IdentityConfig = {

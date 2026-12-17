@@ -37,24 +37,25 @@ afterEach(() => {
 });
 
 describe('the generation pointer, as the server stands it up', () => {
-  const readsOver = async (runtime: Parameters<typeof buildRunningManifest>[1]): Promise<number> => {
+  const readsOver = async (heard: boolean | undefined): Promise<number> => {
     vi.useFakeTimers();
     const { data } = dataDouble();
     let reads = 0;
-    const running = await buildRunningManifest(appWith(), runtime, { ...data, pointer: { read: async () => (reads += 1, 0), move: async () => true } });
-    running.watch();
+    const running = await buildRunningManifest(appWith(), {}, { ...data, pointer: { read: async () => (reads += 1, 0), move: async () => true } });
+    const pointer = running.watch();
+    if (heard !== undefined) pointer?.told.hearing(heard);
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     running.stop();
     return reads;
   };
 
-  it('with no fabric nobody else moves it: it is read once, at the start', async () => {
-    expect(await readsOver({})).toBe(1);
+  it('while the database tells when it moves, it is read at the start and when told, and at no minute', async () => {
+    expect(await readsOver(undefined)).toBe(1);
+    expect(await readsOver(true)).toBe(2);
   });
 
-  it('with a fabric it is read every minute, and `generationPollMs` sets how often', async () => {
-    expect(await readsOver({ fabric: { publish: () => undefined, subscribe: () => () => undefined } })).toBe(4);
-    expect(await readsOver({ generationPollMs: 90_000 })).toBe(3);
+  it('while the database does not tell, it is read every minute', async () => {
+    expect(await readsOver(false)).toBe(4);
   });
 });
 

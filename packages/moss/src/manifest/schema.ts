@@ -92,7 +92,7 @@ const fields = {
   layouts: z.record(z.string(), LayoutVariantSchema).optional(),
   behaviors: z.record(z.string(), record).optional(),
   scope: seam.optional(),
-  identity: z.object({ as: z.string().optional(), resolve: seam }).strict().optional(),
+  identity: z.object({ as: z.string().optional(), resolve: seam, tables: z.array(z.string().min(1)).readonly().optional() }).strict().optional(),
   phrases: seam.optional(),
   phraseKeys: z.object({ props: strings.optional(), suffixes: strings.optional(), text: z.boolean().optional() }).strict().optional(),
   features: z.array(FeatureSchema).readonly().optional(),

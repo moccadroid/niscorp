@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
 import type { VerifyReport } from '@niscorp/charter';
 import type { ActionDefinition } from '@niscorp/nova';
-import type { ScopePolicy, SeedEntry, SeedMutation } from '@niscorp/vex';
+import type { LiveRowsStats, QueryEngine, ScopePolicy, SeedEntry, SeedMutation } from '@niscorp/vex';
+import type { MechanismReport } from '../liveness';
 import type { ExecuteAs } from '../data';
 import type { IdentityRecord, IdentityReport, ResolvedIdentity } from '../identity';
 import type { Catalog } from '../artifactory';
@@ -41,6 +42,20 @@ export type MossServer = Hono<Env> & {
   executeAsOrThrow: ExecuteAs;
   invalidateTag: (tag: string) => number;
   nudge: (principal: string, channel: string) => void;
-  close: () => void;
+  /** Settles once every timer is stopped and the connection the database is listened to on is closed: end the pool after it. */
+  close: () => Promise<void>;
+  /** What the database tells this process each commit wrote, whoever wrote it: hand it to tide's driver as `changes`. */
+  changes: QueryEngine['changes'];
+  /**
+   * What keeps this process's screens and sessions current without a timer: whether the database is heard, what
+   * followed reads cost and spared, and each mechanism the database's word replaced a timer for.
+   */
+  liveness: () => {
+    heard: boolean | undefined;
+    rows: LiveRowsStats;
+    sessions?: MechanismReport;
+    pointer?: MechanismReport;
+    identity: MechanismReport;
+  };
   identities?: { list: () => IdentityReport[]; meter: () => { size: number; max: number; resolved: number; evicted: number; expired: number } };
 };

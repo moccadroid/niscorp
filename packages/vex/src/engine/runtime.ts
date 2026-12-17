@@ -1,4 +1,4 @@
-import type { QueryEngine, QueryEngineConfig, ExecuteOptions, GenerationCaller } from '../types.js';
+import type { ChangeListener, QueryEngine, QueryEngineConfig, ExecuteOptions, GenerationCaller } from '../types.js';
 import type { DatabaseSchema } from '../schemas/database.schema.js';
 import type { Query } from '../schemas/query.schema.js';
 import type { QueryRequest, QueryResponse } from '../schemas/request.schema.js';
@@ -79,6 +79,8 @@ const followedTables = (entities: Iterable<string>, schema: DatabaseSchema): str
   ...new Set([...entities].flatMap((name) => [name, ...(schema.entities.find((e) => e.name === name)?.view?.reads ?? [])])),
 ];
 
+type Watcher = { tables: readonly string[]; listener: ChangeListener; heard: boolean | undefined };
+
 // The database tells of this engine's writes too. Their transactions are noted when their answer arrives, which can
 // come a little after the database's word, so that word is weighed this much later; and kept this long.
 const OWN_WRITE_ANSWERED_MS = 10;
@@ -144,6 +146,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
   // What this engine wrote itself was weighed row by row when its answer arrived (`mayChange`): the rest of what the
   // transaction wrote, and every write of anybody else, has each followed read of its tables read again.
   const changed = (tables: readonly string[], transaction?: string): void => {
+    tellWatchers(tables);
     const weigh = (): void => {
       const reached = new Set(tables.flatMap((table) => [table, ...sharing(table)]));
       for (const table of (transaction === undefined ? undefined : own.get(transaction)?.tables) ?? []) reached.delete(table);
@@ -154,6 +157,24 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
   };
   let feed: ChangeFeed | undefined;
   let rowsStopped = false;
+  let feedHeard: boolean | undefined;
+  const watchers = new Set<Watcher>();
+  // Heard only where the database tells of every table watched: of one it does not, a change would go unheard.
+  const heardBy = (watcher: Watcher): boolean => feedHeard === true && watcher.tables.every((table) => cachedSchema?.effects?.[table]?.told === true);
+  const tellHeard = (watcher: Watcher): void => {
+    const heard = heardBy(watcher);
+    if (watcher.heard === heard) return;
+    watcher.heard = heard;
+    watcher.listener.hearing(heard);
+  };
+  const tellWatchers = (tables: readonly string[]): void => {
+    if (watchers.size === 0) return;
+    const reached = new Set(tables.flatMap((table) => [table, ...sharing(table)]));
+    for (const watcher of watchers) {
+      const hit = watcher.tables.filter((table) => reached.has(table));
+      if (hit.length > 0) watcher.listener.changed(hit);
+    }
+  };
   // Begun before the first followed read is fetched, so an engine that follows nothing keeps no connection.
   const hearChanges = async (): Promise<void> => {
     if (adapter.changes === undefined || rowsStopped) return;
@@ -166,7 +187,14 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       },
       tells: (table) => cachedSchema?.effects?.[table]?.told === true,
       changed,
-      allChanged: () => live.invalidate(live.tables()),
+      allChanged: () => {
+        live.invalidate(live.tables());
+        for (const watcher of watchers) if (watcher.heard === true) watcher.listener.changed(watcher.tables);
+      },
+      heard: (heard) => {
+        feedHeard = heard;
+        for (const watcher of watchers) tellHeard(watcher);
+      },
       ...(engineConfig.rows?.changes !== undefined ? { config: engineConfig.rows.changes } : {}),
     });
     await feed.start();
@@ -235,6 +263,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     }
     cachedSchema = schema;
     cachedFingerprint = computeSchemaFingerprint(schema);
+    for (const watcher of watchers) if (watcher.heard !== undefined) tellHeard(watcher);
     return schema;
   };
 
@@ -767,6 +796,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     test,
     getDslSchema,
     getSchema,
+    tablesRead: (dsl) => followedTables(discoverEntities(dsl), ensureSchema()),
     cache,
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
     invalidate: (tables, writes) => {
@@ -777,7 +807,22 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       stats: live.stats,
       stop: async () => {
         rowsStopped = true;
+        watchers.clear();
         await Promise.all([live.stop(), feed?.stop()]);
+      },
+    },
+    changes: {
+      heard: () => feedHeard,
+      watch: (tables, listener) => {
+        if (rowsStopped) return () => {};
+        const watcher: Watcher = { tables: [...tables], listener, heard: undefined };
+        watchers.add(watcher);
+        // Told once the link is proven or not, and at once where that is known already.
+        if (adapter.changes === undefined || feedHeard !== undefined) tellHeard(watcher);
+        else void hearChanges();
+        return () => {
+          watchers.delete(watcher);
+        };
       },
     },
   };

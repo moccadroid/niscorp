@@ -152,7 +152,7 @@ describe('replaceEntries — a named set of entries that arrived while the app r
 });
 
 describe('replaceEntries — the pointer the other processes poll', () => {
-  const EVERY_MS = 1_000;
+  const EVERY_MS = 60_000;
   const aMoment = (): Promise<unknown> => vi.advanceTimersByTimeAsync(EVERY_MS);
   beforeEach(() => {
     vi.useFakeTimers();
@@ -172,9 +172,9 @@ describe('replaceEntries — the pointer the other processes poll', () => {
         return true;
       },
     };
-    const manifest = running(shipping(open), { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const manifest = running(shipping(open), { pointer: pointer });
     try {
-      manifest.watch();
+      manifest.watch()?.told.hearing(false);
       await aMoment();
       await manifest.replaceEntries('bundles', [won]);
       await aMoment();

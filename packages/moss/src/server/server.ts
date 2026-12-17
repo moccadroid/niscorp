@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
-import { createIdentity, isHeaderName, rememberSessions, sessionRemainingMs, sessionRevokerOf, sessionVerifierOf } from '../identity';
+import { SESSIONS_TABLE, createIdentity, identityTold, isHeaderName, rememberSessions, sessionRevokerOf, sessionVerifierOf, sessionsRemainingMs } from '../identity';
 import type { Identity, RememberedSessions } from '../identity';
-import { createData, featureTablesOf, startAging } from '../data';
+import { POINTER_TABLE, createData, featureTablesOf, startAging } from '../data';
 import type { Data } from '../data';
-import { DEFAULT_GENERATION_POLL_MS, SAVE_ENTRIES, SAVE_ROW_RULES, TOUCH_EVERY_MS, createRunningManifest, savedRowsOver } from '../artifactory';
+import { SAVE_ENTRIES, SAVE_ROW_RULES, TOUCH_EVERY_MS, createRunningManifest, savedRowsOver } from '../artifactory';
 import type { RunningManifest, SavedRowsOf } from '../artifactory';
 import { receiveManifest } from '../manifest';
 import type { NiscApp } from '../manifest';
@@ -14,6 +14,7 @@ import type { Env, MossServer } from './moss-server';
 import { composeWireWraps, emptyRegister, startFeatures } from './features';
 import { buildShellHosts, createInternalWire } from './hosts';
 import type { Hosts } from './hosts';
+import type { MechanismReport } from '../liveness';
 import { mountRoutes, operatorPrefix } from './routes';
 import { buildSignals } from './signals';
 
@@ -83,21 +84,27 @@ export type ServerDeps = {
   data: Data;
 };
 
+type Stop = () => void | Promise<void>;
+
+const stopAll = async (stops: readonly Stop[]): Promise<void> => {
+  await Promise.all(stops.map(async (stop) => stop()));
+};
+
 export const assembleServer = async (deps: ServerDeps): Promise<MossServer> => {
-  const stops: (() => void)[] = [];
+  const stops: Stop[] = [];
   try {
     return await assemble(deps, stops);
   } catch (error) {
-    for (const stop of stops) stop();
+    await stopAll(stops);
     throw error;
   }
 };
 
-const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerDeps, stops: (() => void)[]): Promise<MossServer> => {
+const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerDeps, stops: Stop[]): Promise<MossServer> => {
   const saved = savedRowsOver(await data.artifactEntries(SAVE_ENTRIES, SAVE_ROW_RULES), data.grammars);
   const running = await buildRunningManifest(app, runtime, data, saved);
   stops.push(running.stop);
-  stops.push(() => void data.stop());
+  stops.push(data.stop);
   if (runtime.artifactsUnusedMs !== undefined) {
     // An artifact in use is stamped once an hour: a limit under two of those would delete what is open.
     if (!Number.isSafeInteger(runtime.artifactsUnusedMs) || runtime.artifactsUnusedMs < 2 * TOUCH_EVERY_MS) {
@@ -111,6 +118,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
   const identity = buildIdentity(app, runtime, data);
   stops.push(identity.stop);
+  stops.push(identity.stopTold);
   const remembered = rememberedOf(runtime, session);
   const lookUp = remembered?.lookUp ?? session;
   // The socket is built last: a sign-out before then has no connection to ask about.
@@ -165,7 +173,8 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
   // Watched only once the features have started: a set of actions a feature
   // hands over while it starts moves nobody's pointer.
-  running.watch();
+  const pointer = running.watch();
+  if (pointer !== undefined) stops.push(data.changes.watch([POINTER_TABLE], pointer.told));
   // After the pointer is watched: read before it, a publish another process
   // made while the features started would be neither read nor followed.
   await running.readPublished();
@@ -174,6 +183,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const socket = buildSocket({ runtime, session, identity, running, hosts, visitorOf, ...(remembered !== undefined ? { remembered } : {}) });
   stops.push(socket.stop);
   sockets.askAbout = socket.askAbout;
+  if (runtime.session === 'sessions') stops.push(data.changes.watch([SESSIONS_TABLE], socket.sessionsTold));
 
   return Object.assign(server, {
     socket,
@@ -202,9 +212,15 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
     },
     policyForRoles: data.policyForRoles,
     charterReport: () => running.report().charter,
-    close: () => {
-      for (const stop of stops) stop();
-    },
+    close: () => stopAll(stops),
+    changes: data.changes,
+    liveness: () => ({
+      heard: data.changes.heard(),
+      rows: data.rowsStats(),
+      ...(runtime.session === 'sessions' ? { sessions: socket.sessionsReport() } : {}),
+      ...(pointer !== undefined ? { pointer: pointer.report() } : {}),
+      identity: identity.toldReport(),
+    }),
     executeAs: data.executeAs,
     executeAsOrThrow: data.executeAsOrThrow,
     identity: async (principal: string | null) => {
@@ -220,7 +236,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
 export const buildRunningManifest = async (
   app: NiscApp,
-  runtime: Pick<NiscRuntime, 'generationPollMs' | 'fabric'>,
+  runtime: Pick<NiscRuntime, 'fabric'>,
   data: Pick<Data, 'grants' | 'views' | 'dropOnChange' | 'pointer' | 'askEntriesFirst' | 'vexEntry' | 'compileQuery'>,
   saved?: Pick<SavedRowsOf, 'of' | 'published'>,
 ): Promise<RunningManifest> => {
@@ -228,8 +244,7 @@ export const buildRunningManifest = async (
     shipped: app,
     grants: data.grants,
     views: data.views,
-    // Only another process moves it, and a process that has a fabric has others.
-    pointer: { read: data.pointer.read, move: data.pointer.move, everyMs: runtime.generationPollMs ?? (runtime.fabric !== undefined ? DEFAULT_GENERATION_POLL_MS : 0) },
+    pointer: { read: data.pointer.read, move: data.pointer.move },
     shells: [...(app.shell !== undefined ? [app.shell] : []), ...Object.values(app.pages ?? {})],
     ...(saved !== undefined ? { published: saved.published().inForce, reads: { written: data.vexEntry, compile: data.compileQuery, savedOf: saved.of } } : {}),
     // Only where the app names upgradedColumns: vex refuses some reads of those when it compiles a read, and a seeded
@@ -246,8 +261,8 @@ export const buildRunningManifest = async (
 const buildIdentity = (
   app: Pick<NiscApp, 'identity' | 'assignments' | 'scope'>,
   runtime: Pick<NiscRuntime, 'identityMax' | 'identityIdleMs' | 'identityRevalidateMs' | 'sessionRevalidateMs'>,
-  data: Pick<Data, 'executeAs'>,
-): Identity => {
+  data: Pick<Data, 'executeAs' | 'changes' | 'tablesRead'>,
+): Identity & { stopTold: () => void; toldReport: () => MechanismReport } => {
   const chosen = runtime.identityRevalidateMs;
   if (chosen !== undefined && !(typeof chosen === 'number' && chosen >= 0)) {
     throw new Error(
@@ -255,15 +270,21 @@ const buildIdentity = (
         'a number of milliseconds, `0` to keep it until `invalidateIdentity`, `invalidateTag` or `identityIdleMs`, or left out for `sessionRevalidateMs`.',
     );
   }
-  return createIdentity({
+  const told = identityTold(app.identity?.tables ?? [], data);
+  const identity = createIdentity({
     seam: app.identity,
     assignments: app.assignments,
     scope: app.scope,
-    readAs: (role, fingerprint, scope) => data.executeAs(role, fingerprint, {}, scope),
+    readAs: (role, fingerprint, scope) => {
+      told.read(fingerprint);
+      return data.executeAs(role, fingerprint, {}, scope);
+    },
     max: runtime.identityMax,
     idleMs: runtime.identityIdleMs,
     revalidateMs: chosen ?? runtime.sessionRevalidateMs ?? DEFAULT_REVALIDATE_MS,
   });
+  told.forget(identity.invalidateAll);
+  return Object.assign(identity, { stopTold: told.stop, toldReport: told.report });
 };
 
 const rememberedOf = (runtime: Pick<NiscRuntime, 'sessionRememberMs'>, session: SessionVerifier): RememberedSessions | undefined => {
@@ -318,14 +339,15 @@ export const buildSocket = ({ runtime, session, identity, running, hosts, visito
     },
     ...(hosts.shells !== undefined ? { shells: hosts.shells } : {}),
     page: hosts.pageAt,
-    revalidateMs: runtime.sessionRevalidateMs ?? (runtime.session === 'sessions' && runtime.fabric === undefined ? 0 : DEFAULT_REVALIDATE_MS),
+    revalidateMs: runtime.sessionRevalidateMs ?? DEFAULT_REVALIDATE_MS,
     ...(runtime.anonymousShellMax !== undefined ? { anonymousShellMax: runtime.anonymousShellMax } : {}),
     ...(runtime.anonymousShellMaxPerIp !== undefined ? { anonymousShellMaxPerIp: runtime.anonymousShellMaxPerIp } : {}),
     readVisitor: visitorOf,
     ...(remembered !== undefined ? { remembered } : {}),
     ...(runtime.telemetry !== undefined ? { telemetry: runtime.telemetry } : {}),
     ...(runtime.origins !== undefined ? { origins: runtime.origins } : {}),
-    ...(runtime.session === 'sessions' ? { sessionLastsMs: (token: string) => sessionRemainingMs(runtime.pool, token) } : {}),
+    // moss's own sessions are told by the database when they are written: asked about each minute only while it is not.
+    ...(runtime.session === 'sessions' ? { sessionsLastMs: (tokens: readonly string[]) => sessionsRemainingMs(runtime.pool, tokens), sweepsUnheard: true } : {}),
   });
   return Object.assign(socket, {
     transport: {

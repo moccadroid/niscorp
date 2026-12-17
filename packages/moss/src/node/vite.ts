@@ -76,7 +76,7 @@ type Booted = { app: DevApp; listener: ReturnType<typeof getRequestListener>; tr
 const retire = async (booted: Booted): Promise<void> => {
   booted.transport?.close();
   booted.app.server.socket.stop();
-  await (booted.app.close ?? ((): void => booted.app.server.close()))();
+  await (booted.app.close ?? (() => booted.app.server.close()))();
 };
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));

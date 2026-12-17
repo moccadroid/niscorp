@@ -1,21 +1,48 @@
+import { TIDE_TABLES } from './store/postgres/tables';
 import type { Tide } from './tide';
 import type { AdvanceReport, Fact, Retention } from './types';
+
+export type TideDriverReport = {
+  /** Writes to tide's tables the database told of. */
+  told: number;
+  /** Times the database came to be heard, the first included: each time, what is due was asked once. */
+  heard: number;
+  /** Beats of the timer that runs only while the database is not heard. */
+  timerRuns: number;
+  /** Beats that timer did not make because the database was heard: one for each five minutes of that time. */
+  timerRunsSaved: number;
+  /** Questions of what is due next, each a few reads. */
+  asked: number;
+  /** Advances, each a pass over what is due. */
+  advances: number;
+};
 
 export type TideDriver = {
   ingest: Tide['ingest'];
   fire: (reflexId: string, options: { now: number; input?: unknown; by?: string }) => Promise<Fact | undefined>;
   wake: () => Promise<void>;
+  report: () => TideDriverReport;
   stop: () => Promise<void>;
+};
+
+/** What the database tells this process each commit wrote, whoever wrote it: moss's `server.changes`. */
+export type TideChanges = {
+  watch: (tables: readonly string[], listener: { changed: () => void; hearing: (heard: boolean) => void }) => () => void;
 };
 
 export type TideDriverConfig = {
   tide: Tide;
   now?: () => number;
-  janitorMs?: number;
   retention?: Retention;
+  changes?: TideChanges;
 };
 
-const DEFAULT_JANITOR_MS = 300_000;
+// While the database does not tell this process what another wrote to tide's tables, what is due is asked this often.
+const UNHEARD_BEAT_MS = 300_000;
+// Work due that an advance cannot progress is tried again after this, doubling to the most.
+const FIRST_RETRY_MS = 1_000;
+const MOST_RETRY_MS = 300_000;
+const SWEEP_EVERY_MS = 24 * 3_600_000;
 const MAX_STEPS_PER_DRAIN = 10_000;
 
 // Node does not refuse a delay over 2^31 - 1 ms (24.8 days): it warns and waits 1 ms, which
@@ -45,7 +72,10 @@ const progressOf = (report: AdvanceReport): number =>
 export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   const { tide } = config;
   const now = config.now ?? (() => Date.now());
-  const janitorMs = waitable(config.janitorMs ?? DEFAULT_JANITOR_MS);
+  let retryMs = FIRST_RETRY_MS;
+  const counts = { told: 0, heard: 0, timerRuns: 0, asked: 0, advances: 0 };
+  let heardSince: number | undefined;
+  let heardMs = 0;
 
   let running = false;
   let queued = false;
@@ -59,10 +89,12 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
 
   const drain = async (): Promise<void> => {
     for (let steps = 0; steps < MAX_STEPS_PER_DRAIN; steps += 1) {
+      counts.advances += 1;
       const report = await tide.advance({ now: now(), clock: now });
       if (progressOf(report) === 0) return;
+      retryMs = FIRST_RETRY_MS;
     }
-    console.error(`[tide:driver] a drain exceeded ${MAX_STEPS_PER_DRAIN} steps — stopping this pass; the janitor will resume it`);
+    console.error(`[tide:driver] a drain exceeded ${MAX_STEPS_PER_DRAIN} steps — stopping this pass; the next is due at once`);
   };
 
   const arm = (due: number | undefined): void => {
@@ -72,14 +104,17 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (due === undefined) return;
     const delay = due - now();
     // Still due after a drain means advance cannot progress it (facts waiting for reflexes
-    // to load, say): retry on the janitor's beat, not in a hot loop.
-    timer = setTimeout(() => void wake(), delay > 0 ? waitable(delay) : janitorMs);
+    // to load, say): tried again later and later, not in a hot loop.
+    const wait = delay > 0 ? waitable(delay) : retryMs;
+    if (delay <= 0) retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
+    timer = setTimeout(() => void wake(), wait);
     letProcessEnd(timer);
   };
 
   // A failed read is undefined; `{ due: undefined }` is nothing due.
   const askNextDue = async (): Promise<{ due: number | undefined } | undefined> => {
     try {
+      counts.asked += 1;
       return { due: await tide.nextDue(now()) };
     } catch (err) {
       if (!stopped) console.error('[tide:driver] next due', err);
@@ -117,8 +152,8 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     return cycle;
   };
 
-  // The beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set
-  // for it, so a `schedule` that failed is made good by the next beat.
+  // A beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set for
+  // it, so a `schedule` that failed is made good by the next beat.
   const beat = async (): Promise<void> => {
     const before = moves;
     const asked = await askNextDue();
@@ -127,19 +162,72 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     else if (moves === before && !running) arm(asked.due);
   };
 
-  const janitor = setInterval(() => {
-    const sweep =
-      config.retention === undefined
-        ? Promise.resolve()
-        : tide.sweep(now(), config.retention).then(
-            () => {},
-            (err: unknown) => console.error('[tide:driver] sweep', err),
+  const track = (work: Promise<void>): void => {
+    beating.add(work);
+    void work.finally(() => beating.delete(work));
+  };
+
+  // A write to tide's tables, by this process or another, may have made something due: asked at once. A drain
+  // running asks when it ends. Ten beats told while one asks are one more beat after it.
+  let beatOut: Promise<void> | undefined;
+  let beatAgain = false;
+  const told = (): void => {
+    if (stopped || running) return;
+    if (beatOut !== undefined) {
+      beatAgain = true;
+      return;
+    }
+    beatOut = beat().finally(() => {
+      beatOut = undefined;
+      if (beatAgain) {
+        beatAgain = false;
+        told();
+      }
+    });
+    track(beatOut);
+  };
+
+  // While the database is not heard, or nothing tells, a beat every five minutes; heard again, one beat.
+  let unheard: ReturnType<typeof setInterval> | undefined;
+  const hearing = (heard: boolean): void => {
+    if (unheard !== undefined) clearInterval(unheard);
+    unheard = undefined;
+    if (stopped) return;
+    if (heard) {
+      if (heardSince === undefined) {
+        heardSince = Date.now();
+        counts.heard += 1;
+      }
+      told();
+      return;
+    }
+    if (heardSince !== undefined) heardMs += Date.now() - heardSince;
+    heardSince = undefined;
+    unheard = setInterval(() => {
+      counts.timerRuns += 1;
+      told();
+    }, UNHEARD_BEAT_MS);
+    letProcessEnd(unheard);
+  };
+  const changed = (): void => {
+    counts.told += 1;
+    told();
+  };
+  const unwatch = config.changes?.watch(TIDE_TABLES, { changed, hearing }) ?? (hearing(false), () => {});
+
+  const retention = config.retention;
+  const sweeper =
+    retention === undefined
+      ? undefined
+      : setInterval(() => {
+          track(
+            tide.sweep(now(), retention).then(
+              () => {},
+              (err: unknown) => console.error('[tide:driver] sweep', err),
+            ),
           );
-    const beaten = Promise.all([sweep, beat()]).then(() => {});
-    beating.add(beaten);
-    void beaten.finally(() => beating.delete(beaten));
-  }, janitorMs);
-  letProcessEnd(janitor);
+        }, SWEEP_EVERY_MS);
+  if (sweeper !== undefined) letProcessEnd(sweeper);
 
   return {
     ingest: async (fact, options) => {
@@ -153,9 +241,12 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
       return fact;
     },
     wake,
+    report: () => ({ ...counts, timerRunsSaved: Math.floor((heardMs + (heardSince === undefined ? 0 : Date.now() - heardSince)) / UNHEARD_BEAT_MS) }),
     stop: async () => {
       stopped = true;
-      clearInterval(janitor);
+      unwatch();
+      if (unheard !== undefined) clearInterval(unheard);
+      if (sweeper !== undefined) clearInterval(sweeper);
       if (timer !== undefined) clearTimeout(timer);
       await Promise.all(beating);
       await cycle;

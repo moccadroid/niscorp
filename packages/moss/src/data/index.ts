@@ -1,5 +1,6 @@
 export { startAging } from './aging';
 export { createData } from './data';
+export { POINTER_TABLE } from './own-entries';
 export type { Data } from './data';
 export { featureTablesOf, migrateTables, tableStatus } from './migrate';
 export { ExecuteAsError } from './policy';

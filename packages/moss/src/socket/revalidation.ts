@@ -1,3 +1,5 @@
+import { countMechanism } from '../liveness';
+import type { MechanismReport } from '../liveness';
 import { CLOSE_INVALID_TOKEN } from '../protocol';
 import type { ServerMessage } from '../protocol';
 import type { Connection, SocketConfig } from './socket';
@@ -10,14 +12,20 @@ const MAX_INTERVAL_MS = 2 ** 31 - 1;
 
 export type Credential = { token: string; principal: string } | null;
 
+// What the database tells of the sessions table: `changed` when it was written, `hearing` whether it is told at all.
+export type SessionsTold = { changed: () => void; hearing: (heard: boolean) => void };
+
 export type Revalidation = {
   track: (connection: Connection, credential: Credential) => void;
   release: (connection: Connection) => void;
   askAbout: (principal: string) => Promise<void>;
+  sessionsTold: SessionsTold;
+  // Its queries are the verifier's questions and the reads of when sessions end.
+  report: () => MechanismReport;
   stop: () => void;
 };
 
-export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionLastsMs'>): Revalidation => {
+export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionsLastMs' | 'sweepsUnheard'>): Revalidation => {
   const live = new Map<Connection, Credential>();
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
   // A token's checks, one at a time: a check asked for while one runs runs after it, so a sign-out
@@ -25,6 +33,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   type TokenCheck = { timer?: ReturnType<typeof setTimeout>; running: boolean; then?: 'ask' | 'read' };
   const checks = new Map<string, TokenCheck>();
   let stopped = false;
+  const count = countMechanism(revalidateMs);
 
   const forget = (connection: Connection): void => {
     const credential = live.get(connection);
@@ -58,6 +67,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const question = async (token: string, presenting: readonly Presenting[]): Promise<void> => {
     for (const { connection } of presenting) asking.add(connection);
     try {
+      count.queried();
       const resolved = await config.session(token);
       config.remembered?.settle(token, resolved);
       for (const { connection, principal } of presenting) if (resolved !== principal && live.has(connection)) expire(connection);
@@ -78,7 +88,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   // reads the end. A check that fails is made again a minute later: an unreachable store is not
   // evidence that a session ended, nor that it goes on.
   const check = async (token: string, how: 'ask' | 'read'): Promise<void> => {
-    const lastsMs = config.sessionLastsMs;
+    const lastsMs = config.sessionsLastMs;
     if (lastsMs === undefined || stopped) return;
     const entry = checks.get(token) ?? { running: false };
     checks.set(token, entry);
@@ -92,7 +102,8 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       if (holdersOf(token).length === 0) return;
       if (how === 'ask') await question(token, holdersOf(token));
       if (stopped || holdersOf(token).length === 0) return;
-      const remaining = await lastsMs(token);
+      count.queried();
+      const remaining = (await lastsMs([token])).get(token) ?? null;
       if (stopped) return;
       // No row: the verifier is asked, at once where it was not just asked.
       if (remaining === null) {
@@ -179,10 +190,50 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   };
 
   let sweeper: ReturnType<typeof setInterval> | undefined;
-  if (revalidateMs > 0 && revalidateMs <= MAX_INTERVAL_MS) {
-    sweeper = setInterval(() => void pass(), revalidateMs);
+  const sweep = (on: boolean): void => {
+    if (sweeper !== undefined) clearInterval(sweeper);
+    sweeper = undefined;
+    if (!on || stopped || !(revalidateMs > 0 && revalidateMs <= MAX_INTERVAL_MS)) return;
+    sweeper = setInterval(() => {
+      count.timerRun();
+      void pass();
+    }, revalidateMs);
     sweeper.unref?.();
-  }
+  };
+  const sweepsAlways = config.sweepsUnheard !== true;
+  sweep(sweepsAlways);
+
+  // Somebody's session may have ended or moved: every open token's end is read in one query. A token with no row is
+  // put to the verifier; one whose check runs is read again after it.
+  const readAll = async (): Promise<void> => {
+    const lastsMs = config.sessionsLastMs;
+    const tokens = [...new Set([...live.values()].flatMap((credential) => (credential === null ? [] : [credential.token])))];
+    if (lastsMs === undefined || stopped || tokens.length === 0) return;
+    let ends: ReadonlyMap<string, number>;
+    try {
+      count.queried();
+      ends = await lastsMs(tokens);
+    } catch (error) {
+      console.error('[moss/socket] could not read when the open sessions end. Each is read again on its own:', error);
+      for (const token of tokens) void check(token, 'read');
+      return;
+    }
+    for (const token of tokens) {
+      const entry = checks.get(token);
+      if (stopped || holdersOf(token).length === 0) continue;
+      if (entry?.running === true) {
+        entry.then ??= 'read';
+        continue;
+      }
+      const remaining = ends.get(token);
+      if (remaining === undefined || entry === undefined) {
+        void check(token, remaining === undefined ? 'ask' : 'read');
+        continue;
+      }
+      clearTimeout(entry.timer);
+      later(token, entry, remaining);
+    }
+  };
 
   return {
     track: (connection, credential) => {
@@ -191,17 +242,30 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       if (!checks.has(credential.token)) void check(credential.token, 'read');
       // A token is taken as verified for as long as a connection holds it only
       // where that connection is asked about it again.
-      if (sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
+      if (sweepsAlways && sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
     },
     release: forget,
     askAbout: async (principal) => {
       const tokens = new Set([...live.values()].flatMap((credential) => (credential?.principal === principal ? [credential.token] : [])));
       await Promise.all([...tokens].map((token) => check(token, 'ask')));
     },
+    // While the database is not heard, the minute pass asks about every token; once it is again, every end is read.
+    sessionsTold: {
+      changed: () => {
+        count.told();
+        void readAll();
+      },
+      hearing: (heard) => {
+        if (sweepsAlways) return;
+        count.hearing(heard);
+        sweep(!heard);
+        if (heard) void readAll();
+      },
+    },
+    report: count.report,
     stop: () => {
       stopped = true;
-      if (sweeper !== undefined) clearInterval(sweeper);
-      sweeper = undefined;
+      sweep(false);
       for (const entry of checks.values()) clearTimeout(entry.timer);
       checks.clear();
     },

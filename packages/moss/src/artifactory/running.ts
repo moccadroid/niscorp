@@ -49,7 +49,7 @@ export type RunningManifestConfig = {
   grants: readonly string[];
   views?: readonly ViewReads[];
   installedOnly?: CatalogFilter;
-  pointer?: Pointer & { everyMs?: number };
+  pointer?: Pointer;
   // Every shell the app has: what one of them can draw, a saved layout may name.
   shells: readonly ShellManifest[];
   // What is published for everybody and in force, asked of the rows.
@@ -88,7 +88,8 @@ export type InForce = {
   replaceEntries: (source: string, entries: readonly (SeedEntry | SeedMutation)[]) => Promise<void>;
   claim: (source: string, owner: string) => OwnedActions;
   refresh: () => void;
-  watch: () => void;
+  // Returns the pointer it follows: what the database tells of its table goes to it.
+  watch: () => Pick<Generation, 'told' | 'report'> | undefined;
   onChange: (listener: () => void) => () => void;
   onChangeFor: (listener: (principal: string) => void) => () => void;
   generation: () => number;
@@ -384,8 +385,8 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
     functionsWritten,
     watch: () => {
       const where = config.pointer;
-      if (pointer !== undefined || where === undefined) return;
-      pointer = createGeneration({ read: where.read, move: where.move }, { onMoved: reload, ...(where.everyMs === undefined ? {} : { everyMs: where.everyMs }) });
+      if (pointer === undefined && where !== undefined) pointer = createGeneration({ read: where.read, move: where.move }, { onMoved: reload });
+      return pointer;
     },
     onChange: (listener) => {
       listeners.add(listener);

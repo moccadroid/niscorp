@@ -1,30 +1,42 @@
+import { countMechanism } from '../liveness';
+import type { MechanismReport } from '../liveness';
+
 export type Pointer = {
   read: () => Promise<number>;
   move: (from: number) => Promise<boolean>;
 };
 
+// What the database tells of the pointer's table: `changed` when it was written, `hearing` whether it is told at all.
+export type PointerTold = { changed: () => void; hearing: (heard: boolean) => void };
+
 export type Generation = {
   bump: () => void;
   current: () => number;
+  told: PointerTold;
+  report: () => MechanismReport;
   stop: () => void;
 };
 
-export const DEFAULT_GENERATION_POLL_MS = 60 * 1000;
-
-// Node keeps a timer's delay in 31 bits and cuts a longer one to 1 ms: an
-// interval above this is no poll, as `0` is.
-const MAX_INTERVAL_MS = 2 ** 31 - 1;
+// How often the pointer is read while the database does not tell when it moves.
+export const UNHEARD_POLL_MS = 60 * 1000;
 
 const MOVE_ATTEMPTS = 5;
 
-export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | Promise<void>; everyMs?: number }): Generation => {
-  const everyMs = ctx.everyMs ?? DEFAULT_GENERATION_POLL_MS;
+export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | Promise<void> }): Generation => {
   // -1 until the first read, which sets a baseline and reports no move.
   let seen = -1;
   let checking = false;
+  // Asked for while a look runs, which may have read the pointer before it moved: looked at again after it.
+  let again = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const count = countMechanism(UNHEARD_POLL_MS);
 
   const poll = async (): Promise<void> => {
-    if (checking) return;
+    if (checking) {
+      again = true;
+      return;
+    }
     checking = true;
     try {
       const n = await readPointer();
@@ -33,11 +45,16 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
       seen = n;
     } finally {
       checking = false;
+      if (again && !stopped) {
+        again = false;
+        void poll();
+      }
     }
   };
 
   const readPointer = async (): Promise<number | undefined> => {
     try {
+      count.queried();
       return await pointer.read();
     } catch (err) {
       console.error('[moss:generation] could not read the generation pointer — this process may be serving stale resolutions', err);
@@ -83,15 +100,37 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
   };
 
   void poll();
-  const timer = everyMs > 0 && everyMs <= MAX_INTERVAL_MS ? setInterval(() => void poll(), everyMs) : undefined;
-  timer?.unref?.();
 
   return {
     bump: () => {
       void move().catch((err: unknown) => console.error('[moss:generation] could not move the pointer', err));
     },
     current: () => seen,
+    report: count.report,
+    // Read when another process may have moved it. While that is not told, read once a minute; once it is again, read.
+    told: {
+      changed: () => {
+        count.told();
+        void poll();
+      },
+      hearing: (heard) => {
+        if (timer !== undefined) clearInterval(timer);
+        timer = undefined;
+        if (stopped) return;
+        count.hearing(heard);
+        if (heard) {
+          void poll();
+          return;
+        }
+        timer = setInterval(() => {
+          count.timerRun();
+          void poll();
+        }, UNHEARD_POLL_MS);
+        timer.unref?.();
+      },
+    },
     stop: () => {
+      stopped = true;
       if (timer !== undefined) clearInterval(timer);
     },
   };

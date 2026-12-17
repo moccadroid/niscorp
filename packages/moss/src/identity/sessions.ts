@@ -8,8 +8,10 @@ const hashSessionToken = (token: string): string => createHash('sha256').update(
 
 const SESSION_TOKEN_PREFIX = 'st_';
 
+export const SESSIONS_TABLE = 'sessions';
+
 const PrincipalRowSchema = z.object({ principal: z.string() });
-const RemainingRowSchema = z.object({ remaining: z.coerce.number() });
+const RemainingRowSchema = z.object({ token_hash: z.string(), remaining: z.coerce.number() });
 
 // A migration that has run is never edited (its text is checksummed): append one instead.
 export const SESSIONS_SEQUENCE: Sequence = {
@@ -46,10 +48,20 @@ export const sessionOf = async (pool: PgPool, token: string): Promise<string | n
   return row.success ? row.data.principal : null;
 };
 
-export const sessionRemainingMs = async (pool: PgPool, token: string): Promise<number | null> => {
-  const res = await pool.query('SELECT extract(epoch from expires_at - now()) * 1000 AS remaining FROM sessions WHERE token_hash = $1 AND expires_at > now()', [hashSessionToken(token)]);
-  const row = RemainingRowSchema.safeParse(res.rows[0]);
-  return row.success ? row.data.remaining : null;
+/** How long each token's session has left, in milliseconds; a token whose session ended, or never was, is left out. */
+export const sessionsRemainingMs = async (pool: PgPool, tokens: readonly string[]): Promise<Map<string, number>> => {
+  const byHash = new Map(tokens.map((token) => [hashSessionToken(token), token]));
+  const res = await pool.query(
+    'SELECT token_hash, extract(epoch from expires_at - now()) * 1000 AS remaining FROM sessions WHERE token_hash = ANY($1::text[]) AND expires_at > now()',
+    [[...byHash.keys()]],
+  );
+  const remaining = new Map<string, number>();
+  for (const found of res.rows) {
+    const row = RemainingRowSchema.safeParse(found);
+    const token = row.success ? byHash.get(row.data.token_hash) : undefined;
+    if (row.success && token !== undefined) remaining.set(token, row.data.remaining);
+  }
+  return remaining;
 };
 
 export const revokeAllFor = async (pool: PgPool, principal: string): Promise<void> => {

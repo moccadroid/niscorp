@@ -50,7 +50,7 @@ export type WarnedOnce = { warned: boolean };
 export const authenticateUpgrade = async (
   url: string,
   upgrade: Connection['upgrade'],
-  config: Pick<SocketConfig, 'session' | 'origins' | 'sessionLastsMs' | 'remembered'>,
+  config: Pick<SocketConfig, 'session' | 'origins' | 'sessionsLastMs' | 'remembered'>,
   foreignPageWarning: WarnedOnce,
 ): Promise<Admission | 'invalid_token'> => {
   const parameters = parametersOf(url);
@@ -94,7 +94,7 @@ export const authenticateUpgrade = async (
       ? []
       : token === null
         ? (fromCookie?.clear ?? [])
-        : sessionCookies(page.origin, token, { key, lastsMs: (await config.sessionLastsMs?.(token)) ?? null })),
+        : sessionCookies(page.origin, token, { key, lastsMs: (await config.sessionsLastMs?.([token]))?.get(token) ?? null })),
     ...(seal !== null && hadSeal === null ? [sealCookie(seal, { secure, path: new URL(url, 'http://nisc.local').pathname })] : []),
   ];
   return { token, principal, cookies, seal, sealLost };

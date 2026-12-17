@@ -428,7 +428,7 @@ describe('watch — the pointer the other processes poll', () => {
   };
   // The pointer is polled on a timer, and the clock is the test's: a moment moves it on by
   // one poll interval, with everything that look started run to its end.
-  const EVERY_MS = 1_000;
+  const EVERY_MS = 60_000;
   const aMoment = (): Promise<unknown> => vi.advanceTimersByTimeAsync(EVERY_MS);
   beforeEach(() => {
     vi.useFakeTimers();
@@ -439,14 +439,14 @@ describe('watch — the pointer the other processes poll', () => {
 
   it('before it watches a switch moves nothing; after, each switch moves the pointer once', async () => {
     const { pointer, moves } = pointerRow();
-    const manifest = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const manifest = running(shippedApp(), { pointer: pointer });
     try {
       manifest.replace('bundles', { [desk.id]: desk });
       await aMoment();
       expect(moves()).toBe(0);
       expect(manifest.generation()).toBe(-1);
 
-      manifest.watch();
+      manifest.watch()?.told.hearing(false);
       await aMoment();
       expect(manifest.generation()).toBe(0);
       manifest.replace('bundles', {});
@@ -466,13 +466,13 @@ describe('watch — the pointer the other processes poll', () => {
     const { pointer, poke, moves } = pointerRow();
     const rows: { now: Record<string, ActionDefinition> } = { now: { [desk.id]: desk } };
     const shipped = shippedApp();
-    const manifest = running(shipped, { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const manifest = running(shipped, { pointer: pointer });
     try {
       const integrations = manifest.claim('integrations', 'the feature "integrations"');
       integrations.setLoader(async () => rows.now);
       integrations.replace(rows.now);
       manifest.replace('bundles', { [pay.id]: pay });
-      manifest.watch();
+      manifest.watch()?.told.hearing(false);
       await aMoment();
       const told = vi.fn();
       manifest.onChange(told);
@@ -496,7 +496,7 @@ describe('watch — the pointer the other processes poll', () => {
   it('a set has its place from when its loader was named, whichever set was replaced first', async () => {
     const { pointer, poke, moves } = pointerRow();
     const rows: { now: Record<string, ActionDefinition> } = { now: { [desk.id]: desk } };
-    const manifest = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const manifest = running(shippedApp(), { pointer: pointer });
     try {
       const told = vi.fn();
       manifest.onChange(told);
@@ -507,7 +507,7 @@ describe('watch — the pointer the other processes poll', () => {
 
       manifest.replace('bundles', { [pay.id]: pay });
       integrations.replace(rows.now);
-      manifest.watch();
+      manifest.watch()?.told.hearing(false);
       await aMoment();
 
       rows.now = { [desk.id]: desk, [grades.id]: grades };
@@ -524,12 +524,12 @@ describe('watch — the pointer the other processes poll', () => {
 
   it('a set handed to one process is that process’s: another follows the pointer, and does not have the set', async () => {
     const { pointer } = pointerRow();
-    const here = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
-    const there = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const here = running(shippedApp(), { pointer: pointer });
+    const there = running(shippedApp(), { pointer: pointer });
     try {
       there.replace('bundles', { [desk.id]: desk });
-      here.watch();
-      there.watch();
+      here.watch()?.told.hearing(false);
+      there.watch()?.told.hearing(false);
       await aMoment();
       const told = vi.fn();
       there.onChange(told);
@@ -553,16 +553,16 @@ describe('watch — the pointer the other processes poll', () => {
     const { pointer } = pointerRow();
     const rows: { now: Record<string, ActionDefinition> } = { now: { [desk.id]: desk } };
     const load = async (): Promise<Record<string, ActionDefinition>> => rows.now;
-    const here = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
-    const there = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
+    const here = running(shippedApp(), { pointer: pointer });
+    const there = running(shippedApp(), { pointer: pointer });
     try {
       const owned = [here, there].map((manifest) => manifest.claim('bundles', 'the feature "bundles"'));
       for (const set of owned) {
         set.setLoader(load);
         set.replace(await load());
       }
-      here.watch();
-      there.watch();
+      here.watch()?.told.hearing(false);
+      there.watch()?.told.hearing(false);
       await aMoment();
 
       rows.now = { [desk.id]: desk, [pay.id]: pay };
@@ -606,8 +606,8 @@ describe('watch — the pointer the other processes poll', () => {
 
   it('stopping ends the watching', async () => {
     const { pointer, poke } = pointerRow();
-    const manifest = running(shippedApp(), { pointer: { ...pointer, everyMs: EVERY_MS } });
-    manifest.watch();
+    const manifest = running(shippedApp(), { pointer: pointer });
+    manifest.watch()?.told.hearing(false);
     await aMoment();
     const told = vi.fn();
     manifest.onChange(told);

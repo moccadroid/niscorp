@@ -9,7 +9,9 @@ import { SAVE_ENTRIES, SAVE_ROW_RULES, savedRowsOver } from '../src/artifactory'
 import { MOSS_SEQUENCE } from '../src/data';
 import { createGrammarUpgrader } from '../src/data/engine';
 import { createOwnEntries } from '../src/data/own-entries';
-import { SESSIONS_SEQUENCE } from '../src/identity';
+import { SESSIONS_SEQUENCE, mintSession, revokeAllFor } from '../src/identity';
+import { CLOSE_INVALID_TOKEN, PROTOCOL, offerToken } from '../src/protocol';
+import type { Connection } from '../src/socket';
 import { createServer } from '../src/server';
 import { pristineDatabases } from './pristine-database';
 
@@ -42,21 +44,62 @@ describe('baselines — applied migrations are history', () => {
 describe('boot — every owner through one ledger', () => {
   // `reader` grants a wildcard over the data, which reaches moss's own tables as it reaches the app's.
   // `everything` grants every verb on the two tables of what was saved, as an app's charter may.
-  const app = { charter: { reader: { data: ['*.read'] }, everything: { data: ['artifacts.*', 'artifact_saves.*'] } }, actions: {} };
+  const app = { charter: { reader: { data: ['*.read'] }, everything: { data: ['artifacts.*', 'artifact_saves.*'] } }, assignments: { usr_ada: ['reader'] }, actions: {} };
   const quietly = <T>(run: () => Promise<T>): Promise<T> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     return run().finally(() => warn.mockRestore());
   };
 
   it('a fresh database is migrated once and recorded; the next boot finds nothing to do', async () => {
-    const pool = createPglitePool(freshDatabase());
-    const booted = await quietly(() => createServer(app, { pool, db: pool, session: 'sessions', migrations: 'apply' }));
+    const database = freshDatabase();
+    const pool = createPglitePool(database);
+    // What the first server asks the database, apart from the second's: two pools, as two processes have.
+    const asked: string[] = [];
+    const inner = createPglitePool(database);
+    const hers = { ...inner, query: (text: string, values?: unknown[]) => (asked.push(text), inner.query(text, values)) };
+    const booted = await quietly(() => createServer(app, { pool: hers, db: hers, session: 'sessions', migrations: 'apply' }));
     const ledger = await readLedger(pool);
     expect(ledger.map((r) => `${r.sequence}/${r.n}`)).toEqual(['nisc.moss/1', 'nisc.moss/2', 'nisc.moss/3', 'nisc.moss/4', 'nisc.moss/5', 'nisc.moss/6', 'nisc.moss.sessions/1', 'nisc.vex.cache/1', 'nisc.vex.cache/2']);
 
     const served = await quietly(() => createServer(app, { pool, db: pool, session: 'sessions', migrations: 'verify' }));
-    served.close();
     expect((await readLedger(pool)).length).toBe(9);
+
+    // Left alone, neither asks the database anything: what another process writes, the database tells.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const idleFrom = asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(asked.slice(idleFrom)).toEqual([]);
+
+    // A sign-out the other process makes closes this one's socket of it, as soon as the database tells.
+    const token = await mintSession(pool, 'usr_ada', 60 * 60_000);
+    const socket: Connection & { closed: number[] } = {
+      closed: [],
+      send: () => undefined,
+      close(code) {
+        this.closed.push(code ?? 1000);
+      },
+      onMessage: () => undefined,
+      onClose: () => undefined,
+      upgrade: { offered: offerToken(token), origin: undefined, host: undefined, cookie: undefined, answer: () => undefined },
+    };
+    await booted.socket(`/socket?protocol=${PROTOCOL}`, socket);
+    expect(socket.closed).toEqual([]);
+    await revokeAllFor(pool, 'usr_ada');
+    await vi.waitFor(() => expect(socket.closed).toEqual([CLOSE_INVALID_TOKEN]), { timeout: 200, interval: 5 });
+
+    // A publish the other process makes is read here as soon as the database tells, with no poll.
+    const readFrom = asked.length;
+    served.refresh();
+    await vi.waitFor(() => expect(asked.slice(readFrom).some((text) => text.includes('moss_generation'))).toBe(true), { timeout: 200, interval: 5 });
+    // What it reports: the database heard, each mechanism told and woken by it, and no timer run.
+    const liveness = booted.liveness();
+    expect(liveness.heard).toBe(true);
+    expect(liveness.sessions).toMatchObject({ heard: 1, timerRuns: 0 });
+    expect(liveness.sessions?.told).toBeGreaterThan(0);
+    expect(liveness.pointer).toMatchObject({ heard: 1, timerRuns: 0 });
+    expect(liveness.pointer?.told).toBeGreaterThan(0);
+    await served.close();
+    await booted.close();
 
     // What a charter grants of the two tables of what was saved is kept to the caller's own rows, as moss's
     // own reads and writes of them are. A table with no such rule is granted whole.

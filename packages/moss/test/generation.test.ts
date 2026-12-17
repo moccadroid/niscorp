@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createGeneration } from '../src/artifactory/generation';
+import { UNHEARD_POLL_MS, createGeneration as created } from '../src/artifactory/generation';
 import type { Pointer } from '../src/artifactory/generation';
 
 const fakePool = (start = 0): Pointer & { poke: () => number; value: () => number } => {
@@ -16,9 +16,14 @@ const fakePool = (start = 0): Pointer & { poke: () => number; value: () => numbe
   };
 };
 
-// The pointer is looked at on a timer, and the clock is the test's: `looks(n)` moves it on by
-// n poll intervals, each run to its end.
-const EVERY_MS = 1_000;
+// While the database is not heard, the pointer is looked at on a timer, and the clock is the test's: `looks(n)` moves
+// it on by n poll intervals, each run to its end.
+const EVERY_MS = UNHEARD_POLL_MS;
+const createGeneration = (pointer: Pointer, ctx: Parameters<typeof created>[1] & { polled?: false }): ReturnType<typeof created> => {
+  const generation = created(pointer, { onMoved: ctx.onMoved });
+  if (ctx.polled !== false) generation.told.hearing(false);
+  return generation;
+};
 const looks = (count: number): Promise<unknown> => vi.advanceTimersByTimeAsync(count * EVERY_MS);
 const settled = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
 
@@ -32,7 +37,7 @@ afterEach(() => {
 describe('generation pointer', () => {
   it('the first read establishes a baseline rather than reporting a move', async () => {
     let moves = 0;
-    const gen = createGeneration(fakePool(7), { onMoved: () => void (moves += 1), everyMs: 0 });
+    const gen = createGeneration(fakePool(7), { onMoved: () => void (moves += 1), polled: false });
     await settled();
     expect(moves).toBe(0);
     expect(gen.current()).toBe(7);
@@ -42,7 +47,7 @@ describe('generation pointer', () => {
   it('another process moving the pointer is observed exactly once per move', async () => {
     const pool = fakePool();
     let moves = 0;
-    const gen = createGeneration(pool, { onMoved: () => void (moves += 1), everyMs: EVERY_MS });
+    const gen = createGeneration(pool, { onMoved: () => void (moves += 1) });
     await settled();
     expect(moves).toBe(0);
 
@@ -58,7 +63,7 @@ describe('generation pointer', () => {
   it('a process does not react to its own bump', async () => {
     const pool = fakePool();
     let moves = 0;
-    const gen = createGeneration(pool, { onMoved: () => void (moves += 1), everyMs: EVERY_MS });
+    const gen = createGeneration(pool, { onMoved: () => void (moves += 1) });
     await settled();
 
     gen.bump();
@@ -79,7 +84,7 @@ describe('generation pointer', () => {
       },
       move: async () => false,
     };
-    const gen = createGeneration(broken, { onMoved: () => undefined, everyMs: 0 });
+    const gen = createGeneration(broken, { onMoved: () => undefined, polled: false });
     await settled();
     console.error = original;
     expect(errors.some((e) => String(e).includes('may be serving stale resolutions'))).toBe(true);
@@ -102,7 +107,6 @@ describe('generation pointer', () => {
         if (tries === 1) throw new Error('the database blinked');
         followed += 1;
       },
-      everyMs: EVERY_MS,
     });
     try {
       await settled();
@@ -139,7 +143,6 @@ describe('generation pointer', () => {
         tries += 1;
         if (why !== undefined) throw new Error(why);
       },
-      everyMs: EVERY_MS,
     });
     try {
       await settled();
@@ -185,7 +188,7 @@ describe('generation pointer', () => {
     const originals = { error: console.error, log: console.log };
     console.error = (...args: unknown[]) => void said.push(String(args[0]));
     console.log = (...args: unknown[]) => void said.push(String(args[0]));
-    const gen = createGeneration(pool, { onMoved: () => undefined, everyMs: EVERY_MS });
+    const gen = createGeneration(pool, { onMoved: () => undefined });
     try {
       await settled();
       pool.poke();
@@ -202,7 +205,7 @@ describe('generation pointer', () => {
   it('its own bump does not pass over a move another process made first', async () => {
     const pool = fakePool();
     let moves = 0;
-    const gen = createGeneration(pool, { onMoved: () => void (moves += 1), everyMs: EVERY_MS });
+    const gen = createGeneration(pool, { onMoved: () => void (moves += 1) });
     await settled();
 
     pool.poke();
@@ -223,7 +226,7 @@ describe('generation pointer', () => {
   it('stopping ends the polling', async () => {
     const pool = fakePool();
     let moves = 0;
-    const gen = createGeneration(pool, { onMoved: () => void (moves += 1), everyMs: EVERY_MS });
+    const gen = createGeneration(pool, { onMoved: () => void (moves += 1) });
     await settled();
     gen.stop();
     pool.poke();
@@ -231,22 +234,58 @@ describe('generation pointer', () => {
     expect(moves).toBe(0);
   });
 
-  it('an interval longer than a Node timer allows is no poll — it does not become a read every millisecond', async () => {
-    // Real timers: the fake ones do not cut a delay the way Node does.
-    vi.useRealTimers();
-    for (const everyMs of [Infinity, 2 ** 31]) {
-      let reads = 0;
-      const pointer: Pointer = {
+  it('heard, it is read when the database tells of a write to it, and at no minute', async () => {
+    const pool = fakePool();
+    let moves = 0;
+    const gen = createGeneration(pool, { onMoved: () => void (moves += 1), polled: false });
+    gen.told.hearing(true);
+    await settled();
+    pool.poke();
+    await looks(5);
+    expect(moves).toBe(0);
+    gen.told.changed();
+    await settled();
+    expect(moves).toBe(1);
+    gen.stop();
+  });
+
+  it('heard again after a time it was not, it stops the minute and reads once', async () => {
+    let reads = 0;
+    const gen = createGeneration({ read: async () => (reads += 1, 0), move: async () => true }, { onMoved: () => undefined });
+    await looks(2);
+    expect(reads).toBe(3);
+    gen.told.hearing(true);
+    await looks(5);
+    expect(reads).toBe(4);
+    gen.stop();
+  });
+
+  it('told of a write while a read is out, it reads again after it: the read out may have come before the move', async () => {
+    const pool = fakePool();
+    let release = (): void => {};
+    let held = false;
+    let moves = 0;
+    const gen = createGeneration(
+      {
+        ...pool,
         read: async () => {
-          reads += 1;
-          return 0;
+          const n = pool.value();
+          if (held) await new Promise<void>((resolve) => (release = resolve));
+          return n;
         },
-        move: async () => true,
-      };
-      const gen = createGeneration(pointer, { onMoved: () => undefined, everyMs });
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      gen.stop();
-      expect(reads).toBe(1);
-    }
+      },
+      { onMoved: () => void (moves += 1), polled: false },
+    );
+    await settled();
+    held = true;
+    gen.told.changed();
+    await settled();
+    held = false;
+    pool.poke();
+    gen.told.changed();
+    release();
+    await settled();
+    expect(moves).toBe(1);
+    gen.stop();
   });
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { sessionCookies } from '../src/identity';
 import { CLOSE_AT_CAPACITY, CLOSE_INVALID_TOKEN, PROTOCOL, ServerMessageSchema, offerToken } from '../src/protocol';
@@ -46,9 +47,14 @@ const buildSocketWith = (runtime: Partial<NiscRuntime>, verify: (token: string) 
   });
 };
 
+// Every token asked about has a session that ends in `inMs`, but one `ended` names.
+const rowsFor = (params: unknown[] | undefined, inMs: number, ended: ReadonlySet<string> = new Set()) => ({
+  rows: ((params?.[0] as string[] | undefined) ?? []).flatMap((hash) => (ended.has(hash) ? [] : [{ token_hash: hash, remaining: inMs }])),
+});
 const sessionsEnding = (inMs: number) => {
   const read: string[] = [];
-  return { read, pool: { query: async (sql: string) => (read.push(sql), { rows: [{ remaining: inMs }] }) } };
+  const ended = new Set<string>();
+  return { read, ended, pool: { query: async (sql: string, params?: unknown[]) => (read.push(sql), rowsFor(params, inMs, ended)) } };
 };
 
 afterEach(() => {
@@ -109,7 +115,7 @@ describe('the socket, as the server stands it up — what the runtime says reach
     }
   });
 
-  it('with moss’s sessions and no fabric, a live connection’s token is asked about at its session’s end, and at no minute before', async () => {
+  it('with moss’s sessions, a live connection’s token is asked about at its session’s end, and at no minute before', async () => {
     vi.useFakeTimers();
     const tokens = new Map([['the-token', 'usr_1']]);
     const asked: string[] = [];
@@ -131,16 +137,41 @@ describe('the socket, as the server stands it up — what the runtime says reach
     }
   });
 
-  it('with a fabric, other processes may sign somebody out: a live connection’s token is asked about every minute', async () => {
+  it('while the database does not tell of the sessions table, a live connection’s token is asked about every minute; told again, the minute stops', async () => {
     vi.useFakeTimers();
     const tokens = new Map([['the-token', 'usr_1']]);
     const asked: string[] = [];
-    const fabric = { publish: () => undefined, subscribe: () => () => undefined };
-    const socket = socketOf({ session: 'sessions', pool: sessionsEnding(10 * 60_000).pool, fabric }, tokens, asked);
+    const store = sessionsEnding(10 * 60_000);
+    const socket = socketOf({ session: 'sessions', pool: store.pool }, tokens, asked);
     try {
       await socket(SOCKET, terminal({ offered: offerToken('the-token') }));
+      socket.sessionsTold.hearing(false);
       await vi.advanceTimersByTimeAsync(3 * 60_000);
       expect(asked.length).toBe(4);
+      socket.sessionsTold.hearing(true);
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      expect([asked.length, store.read.length]).toEqual([4, 2]);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('told that the sessions table was written, it reads every open session’s end in one query, and closes the ones that ended', async () => {
+    vi.useFakeTimers();
+    const tokens = new Map([['ada', 'usr_ada'], ['ben', 'usr_ben']]);
+    const store = sessionsEnding(10 * 60_000);
+    const socket = socketOf({ session: 'sessions', pool: store.pool }, tokens);
+    try {
+      const [ada, ben] = [terminal({ offered: offerToken('ada') }), terminal({ offered: offerToken('ben') })];
+      for (const connection of [ada, ben]) await socket(SOCKET, connection);
+      await vi.advanceTimersByTimeAsync(0);
+      const before = store.read.length;
+      tokens.delete('ada');
+      store.ended.add(createHash('sha256').update('ada').digest('hex'));
+      socket.sessionsTold.changed();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.read.length - before).toBe(1);
+      expect([ada.closed, ben.closed]).toEqual([[CLOSE_INVALID_TOKEN], []]);
     } finally {
       socket.stop();
     }
@@ -151,7 +182,7 @@ describe('the socket, as the server stands it up — what the runtime says reach
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const tokens = new Map([['the-token', 'usr_1']]);
     let up = false;
-    const pool = { query: async () => (up ? { rows: [{ remaining: 2 * 60_000 }] } : Promise.reject(new Error('no database'))) };
+    const pool = { query: async (_sql: string, params?: unknown[]) => (up ? rowsFor(params, 2 * 60_000) : Promise.reject(new Error('no database'))) };
     const socket = socketOf({ session: 'sessions', pool }, tokens);
     try {
       const connection = terminal({ offered: offerToken('the-token') });

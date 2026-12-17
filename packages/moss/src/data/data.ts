@@ -81,7 +81,12 @@ export type Data = {
   onWrite: (listener: WriteListener) => () => void;
   pointer: Pointer;
   dropOnChange: (changed: (listener: () => void) => () => void) => void;
-  // Ends every followed read, and the connection the engine listens to the database on.
+  // What the database tells this process each commit wrote: vex's `changes.watch`.
+  changes: QueryEngine['changes'];
+  rowsStats: QueryEngine['rows']['stats'];
+  // The tables a read's answer comes from; none for a fingerprint that is not a read.
+  tablesRead: (fingerprint: string) => Promise<readonly string[]>;
+  // Ends every followed read and watch, and the connection the engine listens to the database on.
   stop: () => Promise<void>;
 };
 
@@ -229,6 +234,12 @@ export const createDataWith = (
     grammars,
     askEntriesFirst: prepared.askFirst,
     stop: () => engine.rows.stop(),
+    changes: engine.changes,
+    rowsStats: engine.rows.stats,
+    tablesRead: async (fingerprint) => {
+      const entry = await engine.cache.get(fingerprint);
+      return entry?.kind === 'ok' ? engine.tablesRead(entry.dsl) : [];
+    },
     fingerprints: async () => (await engine.cache.keys?.()) ?? [],
     policyOf: policies.of,
     // Compiled afresh and not taken from the kept ones: the caller owns its

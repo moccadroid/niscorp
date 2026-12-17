@@ -50,7 +50,7 @@ const serving = async (app: NiscApp, principalOf: (token: string) => string | nu
     wire: () => async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' }),
   };
   const shells = standHost(hostConfig(context));
-  const socket = createSocket({ session: principalOf, catalog: catalogOf, shells, revalidateMs: 0, ...(lastsMs === undefined ? {} : { sessionLastsMs: () => lastsMs }) });
+  const socket = createSocket({ session: principalOf, catalog: catalogOf, shells, revalidateMs: 0, ...(lastsMs === undefined ? {} : { sessionsLastMs: async (tokens: readonly string[]) => new Map(tokens.map((token) => [token, lastsMs])) }) });
   const http = createHttp((_request, answer) => answer.end());
   attachSocket(http, socket);
   await new Promise<void>((ready) => http.listen(0, '127.0.0.1', ready));

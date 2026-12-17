@@ -23,6 +23,8 @@ type Deps = {
   tells: (table: string) => boolean;
   changed: (tables: readonly string[], transaction?: string) => void;
   allChanged: () => void;
+  /** Whether the link is proven to carry every change: told once it is first known, then at each change of it. */
+  heard?: (heard: boolean) => void;
   config?: ChangeFeedConfig;
   now?: () => number;
   warn?: (message: string) => void;
@@ -39,7 +41,7 @@ const unref = (timer: ReturnType<typeof setTimeout>): void => {
 // While the database is heard, it tells which tables each commit wrote. While it is not, and for a table it does not
 // tell about, Postgres's write counts are read once per `everyMs`: a table whose count moved, or that is counted for
 // the first time, has its followed reads read again.
-export const createChangeFeed = ({ source, followed, tells, changed, allChanged, config = {}, now = Date.now, warn = console.warn }: Deps): ChangeFeed => {
+export const createChangeFeed = ({ source, followed, tells, changed, allChanged, heard: onHeard = () => {}, config = {}, now = Date.now, warn = console.warn }: Deps): ChangeFeed => {
   const everyMs = config.everyMs ?? DEFAULT_EVERY_MS;
   const probeMs = config.probeMs ?? DEFAULT_PROBE_MS;
   const answerMs = config.answerMs ?? DEFAULT_ANSWER_MS;
@@ -54,6 +56,13 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
   let timer: ReturnType<typeof setInterval> | undefined;
   const answers = new Map<string, () => void>();
   const counts = new Map<string, string>();
+  let proved: boolean | undefined;
+
+  const prove = (value: boolean): void => {
+    if (stopped || proved === value) return;
+    proved = value;
+    onHeard(value);
+  };
 
   const heard = (change: Change): void => {
     lastHeard = now();
@@ -82,6 +91,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
 
   const drop = async (): Promise<void> => {
     up = false;
+    prove(false);
     const close = unlisten;
     unlisten = undefined;
     await close?.().catch(() => {});
@@ -120,6 +130,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
     const link = unlisten;
     if (await probe()) {
       warned = false;
+      if (unlisten === link) prove(true);
       return true;
     }
     if (unlisten !== link) return true;
@@ -130,6 +141,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
   const connect = async (): Promise<boolean> => {
     if ((await open()) && (await proven())) return true;
     unheard();
+    prove(false);
     return false;
   };
 
@@ -175,6 +187,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
         unref(timer);
         if (!opened) {
           unheard();
+          prove(false);
           return;
         }
         allChanged();

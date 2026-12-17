@@ -140,8 +140,8 @@ describe('a layout saved from a session', () => {
 
   it('tells whoever follows that principal, and nobody who follows what the app consists of: the generation pointer stays where it is', async () => {
     const moved = vi.fn(async () => true);
-    const { of, running } = world({ pointer: { read: async () => 0, move: moved, everyMs: 60_000 } });
-    running.watch();
+    const { of, running } = world({ pointer: { read: async () => 0, move: moved } });
+    running.watch()?.told.hearing(false);
     try {
       const changed = vi.fn();
       const changedFor = vi.fn();
@@ -471,8 +471,8 @@ describe('a layout published for everybody', () => {
       return rows.as('*').inForce();
     };
     const moved = vi.fn(async () => true);
-    const { published, storeOf, running } = world({ published: reader, pointer: { read: async () => 0, move: moved, everyMs: 60_000 } }, rows);
-    running.watch();
+    const { published, storeOf, running } = world({ published: reader, pointer: { read: async () => 0, move: moved } }, rows);
+    running.watch()?.told.hearing(false);
     try {
       const changed = vi.fn();
       running.onChange(changed);
@@ -604,8 +604,8 @@ describe('a layout published for everybody', () => {
 
   it('tells whoever follows what the app consists of, and nobody who follows one principal; the generation pointer moves, so that every process reads it', async () => {
     const moved = vi.fn(async () => true);
-    const { published, running } = world({ pointer: { read: async () => 0, move: moved, everyMs: 60_000 } });
-    running.watch();
+    const { published, running } = world({ pointer: { read: async () => 0, move: moved } });
+    running.watch()?.told.hearing(false);
     try {
       const changed = vi.fn();
       const changedFor = vi.fn();
@@ -649,7 +649,7 @@ describe('a layout published for everybody', () => {
 });
 
 describe('what is published, in a deployment of several processes', () => {
-  const EVERY_MS = 1_000;
+  const EVERY_MS = 60_000;
   const aMoment = (): Promise<unknown> => vi.advanceTimersByTimeAsync(EVERY_MS);
   beforeEach(() => {
     vi.useFakeTimers();
@@ -667,7 +667,6 @@ describe('what is published, in a deployment of several processes', () => {
         at.n += 1;
         return true;
       },
-      everyMs: EVERY_MS,
     };
     const rows = rowsDouble();
     const here = world({ pointer }, rows);
@@ -677,8 +676,8 @@ describe('what is published, in a deployment of several processes', () => {
       await there.running.readPublished();
       expect((await there.storeOf('ben'))['action/home']).toEqual(saying('home, as published'));
 
-      here.running.watch();
-      there.running.watch();
+      here.running.watch()?.told.hearing(false);
+      there.running.watch()?.told.hearing(false);
       await aMoment();
       const told = vi.fn();
       there.running.onChange(told);
