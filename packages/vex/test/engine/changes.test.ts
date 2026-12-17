@@ -186,6 +186,22 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(march.changes, [{ id: 1 }, { id: 2 }]);
   });
 
+  it('a read followed after the engine stopped opens no connection', async () => {
+    let listens = 0;
+    const world = await makeWorld(COUNTED, [COUPONS], {
+      source: (inner) => ({
+        ...inner,
+        listen: (heard, lost) => {
+          listens += 1;
+          return inner.listen!(heard, lost);
+        },
+      }),
+    });
+    await world.engine.rows.stop();
+    await follow(world, 'coupons/all');
+    expect(listens).toBe(0);
+  });
+
   it('rows read before the database was listened to are read again when a read is followed', async () => {
     const world = await makeWorld(COUNTED, [COUPONS]);
     const before = await handleQuery({ engine: world.engine, locked: true, scopePolicy: policy }, { fingerprint: 'coupons/all', context: {} }, { userId: 'u' });
@@ -259,13 +275,14 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(open.changes, [{ id: 'c1', used: 1 }]);
   });
 
-  it("the engine's own write that cannot change a read is not read again when the database tells of it", async () => {
+  it("the engine's own write that cannot change a read is not read again, not when the database tells of it, nor at the re-checks after", async () => {
     const world = await makeWorld(
       `CREATE TABLE notes (id TEXT PRIMARY KEY, owner TEXT NOT NULL); INSERT INTO notes VALUES ('n1', 'ada');`,
       [
         { fingerprint: 'notes/ada', refresh: 'reactive', dsl: { from: ['notes'], fields: ['notes.id'], filter: { eq: ['notes.owner', 'ada'] } } },
         { fingerprint: 'notes/add', mutation: { op: 'insert', table: 'notes', values: { id: { $context: 'id' }, owner: { $context: 'owner' } } } },
       ],
+      { ttlMs: 100 },
     );
     const open = await follow(world, 'notes/ada');
     const before = world.fetches();

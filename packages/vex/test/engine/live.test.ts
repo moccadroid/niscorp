@@ -358,9 +358,53 @@ describe('live rows — following', () => {
     live.invalidate(['t']);
     await flush();
     expect(calls).toBe(2);
-    live.stop();
+    const stopping = live.stop();
+    let stopped = false;
+    void stopping.then(() => (stopped = true));
+    await flush();
+    expect(stopped).toBe(false);
     landing.resolve([{ n: 2 }]);
     await flush(10_000);
+    expect(stopped).toBe(true);
     expect(calls).toBe(2);
+  });
+
+  it('where nothing says what was written, a re-check reads again, and a read slower than the TTL is waited for, not made again beside itself', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 100 }, () => {}, () => Date.now(), false);
+    let out = 0;
+    let most = 0;
+    let value = 0;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: async () => {
+        out += 1;
+        most = Math.max(most, out);
+        value += 1;
+        const read = value;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        out -= 1;
+        return [{ value: read }];
+      },
+    };
+    const reading = live.read('k', source);
+    await flush(1_000);
+    const told: Row[][] = [];
+    live.follow('k', source, await reading, { deliver: (next) => told.push(next) }, new AbortController().signal);
+    await flush(3_500);
+    expect(most).toBe(1);
+    expect(told.length).toBeGreaterThanOrEqual(3);
+    live.stop();
+  });
+
+  it('a write that cannot have changed a read leaves it unread at the re-checks after', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000 }, () => {}, () => Date.now());
+    const source = sourceOf(['t'], () => [{ n: 1 }]);
+    live.follow('k', source, await live.read('k', source), { deliver: () => {} }, new AbortController().signal);
+    live.invalidate(['t'], () => false);
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(source.calls()).toBe(1);
+    live.stop();
   });
 });

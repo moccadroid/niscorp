@@ -1766,7 +1766,7 @@ type `Refresh`).
   policy with those values, and its mapping reads them as `$.scope`. So a list
   of today's lessons is tomorrow's after midnight, a minute late at most. The
   database is asked only where that gives another statement or other values (a
-  new day, other roles), or a write moved a table the rows were read from:
+  new day, other roles), or a write that can have changed the rows was made:
   a read nobody wrote to costs no query however long it stays open. What
   `callerNow` leaves out stays as the call was given it; without `callerNow` all
   of it does. Where it throws, or its policy refuses the read, `rows.error` says
@@ -1836,7 +1836,8 @@ followed, outside `maxEntries` and the byte bounds: a re-check compares
 against them.
 
 `engine.rows.stop()` ends every follow and closes the listening connection; it
-settles once nothing of the engine's is reading the database. Close a PGlite
+settles once no read of a followed or stored result, and nothing of the listening,
+is still out. A snapshot read of your own is yours to wait for. Close a PGlite
 only after it has settled: one closed with a query still out blocks the process.
 
 A reactive entry should `sort`, and reads time from `$scope`, never context:

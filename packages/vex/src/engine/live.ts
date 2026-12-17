@@ -65,7 +65,8 @@ export type LiveRows = {
   /** The tables some stored, followed or fetching read reads. */
   tables: () => string[];
   stats: () => LiveRowsStats;
-  stop: () => void;
+  /** Settles once no fetch of this store is out. */
+  stop: () => Promise<void>;
 };
 
 const DEFAULT_TTL_MS = 60_000;
@@ -404,10 +405,16 @@ export const createLiveRows = (
     signal.addEventListener('abort', () => end(follower), { once: true });
   };
 
+  // Rows a write cannot have changed stay what a re-check would read: they are stamped with the versions after it.
   const invalidate: LiveRows['invalidate'] = (tables, concerned = () => true) => {
+    const keys = [...new Set(tables.flatMap((table) => [...(followsByTable.get(table) ?? [])]))];
+    const asked = new Set(keys.filter((key) => concerned(follows.get(key)?.source.places)));
+    const untouched = keys.filter((key) => !asked.has(key) && unwrittenRows(key) !== undefined);
     for (const table of tables) versions.set(table, versionOf(table) + 1);
-    for (const key of new Set(tables.flatMap((table) => [...(followsByTable.get(table) ?? [])]))) {
-      if (concerned(follows.get(key)?.source.places)) schedule(key);
+    for (const key of asked) schedule(key);
+    for (const key of untouched) {
+      const follow = follows.get(key);
+      if (follow?.latest !== undefined) follow.latest = { ...follow.latest, seen: snapshot(follow.latest.tables) };
     }
   };
 
@@ -417,11 +424,12 @@ export const createLiveRows = (
     return { entries: stored.size, bytes, follows: follows.size, followers, ...counts };
   };
 
-  const stop = (): void => {
+  const stop = async (): Promise<void> => {
     stopped = true;
     if (flushTimer !== undefined) clearTimeout(flushTimer);
     flushTimer = undefined;
     for (const { followers } of follows.values()) for (const follower of followers) end(follower);
+    await Promise.allSettled([...flights.values()].map((flight) => flight.promise));
   };
 
   const tables = (): string[] =>

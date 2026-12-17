@@ -153,9 +153,10 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     else unref(setTimeout(weigh, OWN_WRITE_ANSWERED_MS));
   };
   let feed: ChangeFeed | undefined;
+  let rowsStopped = false;
   // Begun before the first followed read is fetched, so an engine that follows nothing keeps no connection.
   const hearChanges = async (): Promise<void> => {
-    if (adapter.changes === undefined) return;
+    if (adapter.changes === undefined || rowsStopped) return;
     if (feed !== undefined) return feed.start();
     feed = createChangeFeed({
       source: adapter.changes,
@@ -775,8 +776,8 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     rows: {
       stats: live.stats,
       stop: async () => {
-        live.stop();
-        await feed?.stop();
+        rowsStopped = true;
+        await Promise.all([live.stop(), feed?.stop()]);
       },
     },
   };

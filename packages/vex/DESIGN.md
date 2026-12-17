@@ -679,7 +679,8 @@ were meanwhile:
   the query and its context stay those of the request, and no request is made
   again, so a write that came the same way cannot be repeated.
 - **The rows** are read again only where they may be other rows: the follower
-  moved to another key, or a write moved a table its rows were read from. Where
+  moved to another key, or a write that can have changed them was made (one
+  `mayChange` rules out leaves them as they are). Where
   neither happened the rows handed last are handed again, which tells nobody
   anything unless their mapping changed, and no query is sent. A read of the
   key that is still out is joined, so a slow database has one re-check of a key
