@@ -54,12 +54,13 @@ export const nextDue = async (deps: EngineDeps, now: number): Promise<number | u
     if (clock === undefined) continue;
     const state = states.get(loaded.reflex.id);
     // A bookmark moved under another clock or on/off is due now, so the next advance moves it. One that says
-    // nothing of what it was moved under (kept before it could, or by a store that keeps no such field) is gone on from.
+    // nothing of what it was moved under (kept before it could, or by a store that keeps no such field) is gone on
+    // from, and is due at the next occurrence while off too: only an advance then moves it past the pause.
     if (state?.materializedThrough === undefined || (state.materializedUnder !== undefined && state.materializedUnder !== materializedUnderOf(loaded.reflex))) {
       consider(now);
       continue;
     }
-    if (loaded.reflex.enabled) consider(occurrencesBetween(clock, state.materializedThrough, state.materializedThrough + CLOCK_HORIZON_MS, 1)[0]?.at);
+    if (loaded.reflex.enabled || state.materializedUnder === undefined) consider(occurrencesBetween(clock, state.materializedThrough, state.materializedThrough + CLOCK_HORIZON_MS, 1)[0]?.at);
   }
 
   return due;

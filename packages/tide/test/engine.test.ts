@@ -810,6 +810,9 @@ describe('a clock’s bookmark', () => {
     expect(await tide.nextDue(utc('2026-03-02T01:30:00Z'))).toBe(utc('2026-03-02T02:00:00Z'));
     await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
     expect(calls).toHaveLength(1);
+    await tide.load([{ ...daily, enabled: false }]);
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    expect(await tide.nextDue(utc('2026-03-02T04:00:00Z'))).toBe(utc('2026-03-03T02:00:00Z'));
   });
 
   it('a bookmark kept from before it said what it was moved under is gone on from once, and then recorded', async () => {
