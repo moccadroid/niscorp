@@ -59,6 +59,9 @@ export type TransportSettings = { compression?: boolean | Record<string, unknown
 
 export type SocketAccept = ((url: string, connection: Connection) => Promise<void>) & { stop: () => void; transport?: TransportSettings };
 
+// `askAbout`: a principal's sessions may have ended; every connection of theirs asks the store now.
+export type Socket = SocketAccept & { askAbout: (principal: string) => Promise<void> };
+
 // A transport tells a close only to whoever already listens, and opening a
 // session awaits. So the close is heard once, before those awaits, and kept:
 // an undo registered after it runs at once.
@@ -237,7 +240,7 @@ const open = async (state: SocketState, url: string, connection: Connection, sen
   connection.onMessage(messageHandler(attached, connection, send));
 };
 
-export const createSocket = (config: SocketConfig): SocketAccept => {
+export const createSocket = (config: SocketConfig): Socket => {
   const emit = emitterOf(config.telemetry);
   const revalidation = createRevalidation(config);
   const anonymousShells = createAnonymousShellLimit(config.anonymousShellMax ?? DEFAULT_ANONYMOUS_SHELL_MAX, config.anonymousShellMaxPerIp ?? Infinity);
@@ -265,5 +268,5 @@ export const createSocket = (config: SocketConfig): SocketAccept => {
     }
   };
 
-  return Object.assign(accept, { stop: revalidation.stop });
+  return Object.assign(accept, { stop: revalidation.stop, askAbout: revalidation.askAbout });
 };

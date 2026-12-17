@@ -3,13 +3,13 @@ import { createIdentity, isHeaderName, rememberSessions, sessionRemainingMs, ses
 import type { Identity, RememberedSessions } from '../identity';
 import { createData, featureTablesOf, startAging } from '../data';
 import type { Data } from '../data';
-import { SAVE_ENTRIES, SAVE_ROW_RULES, TOUCH_EVERY_MS, createRunningManifest, savedRowsOver } from '../artifactory';
+import { DEFAULT_GENERATION_POLL_MS, SAVE_ENTRIES, SAVE_ROW_RULES, TOUCH_EVERY_MS, createRunningManifest, savedRowsOver } from '../artifactory';
 import type { RunningManifest, SavedRowsOf } from '../artifactory';
 import { receiveManifest } from '../manifest';
 import type { NiscApp } from '../manifest';
 import type { NiscRuntime, SessionVerifier } from '../runtime';
 import { DEFAULT_REVALIDATE_MS, createSocket, visitorReader } from '../socket';
-import type { ReadVisitor, SocketAccept } from '../socket';
+import type { ReadVisitor, Socket, SocketAccept } from '../socket';
 import type { Env, MossServer } from './moss-server';
 import { composeWireWraps, emptyRegister, startFeatures } from './features';
 import { buildShellHosts, createInternalWire } from './hosts';
@@ -112,6 +112,12 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   stops.push(identity.stop);
   const remembered = rememberedOf(runtime, session);
   const lookUp = remembered?.lookUp ?? session;
+  // The socket is built last: a sign-out before then has no connection to ask about.
+  const sockets: { askAbout: (principal: string) => Promise<void> } = { askAbout: async () => {} };
+  const sessionsEnded = (principal: string): void => {
+    remembered?.forgetPrincipal(principal);
+    void sockets.askAbout(principal);
+  };
 
   const server = new Hono<Env>();
   // Filled by the features as they start, after this: its members are read
@@ -128,7 +134,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
     savedAs: saved.of,
     wire: createInternalWire(server),
     wrapWire: composeWireWraps(registered),
-    revokeSessions: forgettingRevoke(revokeSessions, remembered),
+    revokeSessions: endingSessions(revokeSessions, remembered, sessionsEnded),
   });
   stops.push(hosts.stop);
 
@@ -139,7 +145,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
     adopt: hosts.adoptFor,
     adoptAll: hosts.adopt,
     deliver: hosts.deliver,
-    ...(remembered !== undefined ? { forgetSessions: remembered.forgetPrincipal } : {}),
+    forgetSessions: sessionsEnded,
   });
 
   running.onChange(() => {
@@ -166,6 +172,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const visitorOf = visitorReader({ ipHeader: runtime.ipHeader, headers: app.visitor?.headers });
   const socket = buildSocket({ runtime, session, identity, running, hosts, visitorOf, ...(remembered !== undefined ? { remembered } : {}) });
   stops.push(socket.stop);
+  sockets.askAbout = socket.askAbout;
 
   return Object.assign(server, {
     socket,
@@ -212,7 +219,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
 export const buildRunningManifest = async (
   app: NiscApp,
-  runtime: Pick<NiscRuntime, 'sessionRevalidateMs'>,
+  runtime: Pick<NiscRuntime, 'generationPollMs' | 'fabric'>,
   data: Pick<Data, 'grants' | 'views' | 'dropOnChange' | 'pointer' | 'askEntriesFirst' | 'vexEntry' | 'compileQuery'>,
   saved?: Pick<SavedRowsOf, 'of' | 'published'>,
 ): Promise<RunningManifest> => {
@@ -220,8 +227,8 @@ export const buildRunningManifest = async (
     shipped: app,
     grants: data.grants,
     views: data.views,
-    // Polled on the clock a socket's credential is re-verified on.
-    pointer: { read: data.pointer.read, move: data.pointer.move, ...(runtime.sessionRevalidateMs !== undefined ? { everyMs: runtime.sessionRevalidateMs } : {}) },
+    // Only another process moves it, and a process that has a fabric has others.
+    pointer: { read: data.pointer.read, move: data.pointer.move, everyMs: runtime.generationPollMs ?? (runtime.fabric !== undefined ? DEFAULT_GENERATION_POLL_MS : 0) },
     shells: [...(app.shell !== undefined ? [app.shell] : []), ...Object.values(app.pages ?? {})],
     ...(saved !== undefined ? { published: saved.published().inForce, reads: { written: data.vexEntry, compile: data.compileQuery, savedOf: saved.of } } : {}),
     // Only where the app names upgradedColumns: vex refuses some reads of those when it compiles a read, and a seeded
@@ -270,25 +277,29 @@ const rememberedOf = (runtime: Pick<NiscRuntime, 'sessionRememberMs'>, session: 
   return rememberSessions({ verify: session, forMs });
 };
 
-// Forgotten once the store has been told: an ask before that read the row that
+// Ended once the store has been told: an ask before that read the row that
 // was still there. With a verifier of the app's own there is no store of
-// moss's to tell, and its tokens are forgotten all the same.
-const forgettingRevoke = (
+// moss's to tell, and its remembered tokens are forgotten all the same.
+const endingSessions = (
   revoke: ((principal: string) => Promise<void>) | undefined,
-  remembered: Pick<RememberedSessions, 'forgetPrincipal'> | undefined,
+  remembered: RememberedSessions | undefined,
+  ended: (principal: string) => void,
 ): ((principal: string) => Promise<void>) | undefined =>
-  remembered === undefined
-    ? revoke
+  revoke === undefined && remembered === undefined
+    ? undefined
     : async (principal) => {
         try {
           await revoke?.(principal);
         } finally {
-          remembered.forgetPrincipal(principal);
+          ended(principal);
         }
       };
 
 export type SocketDeps = {
-  runtime: Pick<NiscRuntime, 'pool' | 'session' | 'sessionRevalidateMs' | 'anonymousShellMax' | 'anonymousShellMaxPerIp' | 'telemetry' | 'origins' | 'socketCompression' | 'socketMaxMessageBytes'>;
+  runtime: Pick<
+    NiscRuntime,
+    'pool' | 'session' | 'sessionRevalidateMs' | 'fabric' | 'anonymousShellMax' | 'anonymousShellMaxPerIp' | 'telemetry' | 'origins' | 'socketCompression' | 'socketMaxMessageBytes'
+  >;
   session: SessionVerifier;
   identity: Pick<Identity, 'resolve'>;
   running: Pick<RunningManifest, 'catalogFor'>;
@@ -297,7 +308,7 @@ export type SocketDeps = {
   remembered?: RememberedSessions;
 };
 
-export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf, remembered }: SocketDeps): SocketAccept => {
+export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf, remembered }: SocketDeps): SocketAccept & Pick<Socket, 'askAbout'> => {
   const socket = createSocket({
     session,
     catalog: async (principal) => {
@@ -306,7 +317,7 @@ export const buildSocket = ({ runtime, session, identity, running, hosts, visito
     },
     ...(hosts.shells !== undefined ? { shells: hosts.shells } : {}),
     page: hosts.pageAt,
-    ...(runtime.sessionRevalidateMs !== undefined ? { revalidateMs: runtime.sessionRevalidateMs } : {}),
+    revalidateMs: runtime.sessionRevalidateMs ?? (runtime.session === 'sessions' && runtime.fabric === undefined ? 0 : DEFAULT_REVALIDATE_MS),
     ...(runtime.anonymousShellMax !== undefined ? { anonymousShellMax: runtime.anonymousShellMax } : {}),
     ...(runtime.anonymousShellMaxPerIp !== undefined ? { anonymousShellMaxPerIp: runtime.anonymousShellMaxPerIp } : {}),
     readVisitor: visitorOf,

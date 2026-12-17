@@ -658,9 +658,20 @@ for, which an open read does every minute.
 
 **A token verified is remembered, for a moment or for a connection.** With
 `sessionRememberMs` a process takes a token it verified as verified again for
-that long, and for as long as a socket it was upgraded with is open. That socket's
-re-check is what keeps it honest: it asks the store each `sessionRevalidateMs`,
-past the memory, and its answer is what is remembered. A refusal is never kept.
+that long, and for as long as a socket it was upgraded with is open where that
+socket's re-check runs on a timer. That re-check is what keeps it honest: it asks
+the store each `sessionRevalidateMs`, past the memory, and its answer is what is
+remembered.
+
+**A socket's session is asked about when it can have ended.** With moss's own
+sessions a session ends at its `expires_at`, at a sign-out through moss, or
+where the app deletes rows and says so with `invalidateIdentity`; in one process
+nothing else ends one. So a socket asks the store at those moments and at no
+minute between: the end is read once, when the socket is upgraded, and a timer
+is set for it. A timer every `sessionRevalidateMs` runs where another process
+can end a session unseen: there is a fabric, or the app's own verifier decides
+(moss cannot know when its tokens end), or the app sets the option. It used to
+run everywhere, and cost one query a minute for every open socket, all day. A refusal is never kept.
 A sign-out through moss forgets the person's tokens before the rows are deleted
 and again once they are, since an ask in between read the rows still there;
 `invalidateIdentity` forgets them too, and the fabric carries it. Off by default:
@@ -950,7 +961,8 @@ On the record, so nothing reads as finished that isn't:
   context management for models — one mechanism, two products.
 - **Scale-out** beyond sticky sessions pinned by session id. What crosses
   processes today is invalidation only: `refresh` moves a generation pointer
-  every process polls (`src/artifactory/generation.ts` keeps the clock; the row is
+  every process polls where there is more than one, which a fabric says, or
+  `generationPollMs` (`src/artifactory/generation.ts` keeps the clock; the row is
   read and moved through vex, `src/data/own-entries.ts`), and an optional fabric
   (`runtime.fabric`, `src/server/signals.ts`) carries identity invalidations, nudges, and the word to adopt for one principal.
   A set of actions does not cross: a process that follows the pointer reads

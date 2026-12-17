@@ -13,17 +13,26 @@ export type Credential = { token: string; principal: string } | null;
 export type Revalidation = {
   track: (connection: Connection, credential: Credential) => void;
   release: (connection: Connection) => void;
+  askAbout: (principal: string) => Promise<void>;
   stop: () => void;
 };
 
-export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered'>): Revalidation => {
+export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionLastsMs'>): Revalidation => {
   const live = new Map<Connection, Credential>();
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
+  // One timer for each token held, set at the end its store gives it.
+  const ends = new Map<string, ReturnType<typeof setTimeout> | 'asking'>();
 
   const forget = (connection: Connection): void => {
     const credential = live.get(connection);
-    if (credential !== null && credential !== undefined) config.remembered?.release(credential.token, connection);
     live.delete(connection);
+    if (credential === null || credential === undefined) return;
+    config.remembered?.release(credential.token, connection);
+    if (![...live.values()].some((held) => held?.token === credential.token)) {
+      const end = ends.get(credential.token);
+      if (end !== undefined && end !== 'asking') clearTimeout(end);
+      ends.delete(credential.token);
+    }
   };
 
   const expire = (connection: Connection): void => {
@@ -53,6 +62,49 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     } finally {
       for (const { connection } of presenting) asking.delete(connection);
     }
+  };
+
+  const holdersOf = (token: string): Presenting[] =>
+    [...live].flatMap(([connection, credential]) => (credential?.token === token ? [{ connection, principal: credential.principal }] : []));
+
+  const askNow = async (token: string): Promise<void> => {
+    const holders = holdersOf(token).filter(({ connection }) => !asking.has(connection));
+    if (holders.length === 0) return;
+    try {
+      await question(token, holders);
+    } catch (error) {
+      console.error('[moss/socket] the session verifier could not be asked about a token. Its connections stay open:', error);
+    }
+  };
+
+  const endAt = async (token: string): Promise<void> => {
+    const lastsMs = config.sessionLastsMs;
+    if (lastsMs === undefined || ends.has(token)) return;
+    ends.set(token, 'asking');
+    let remaining: number | null;
+    try {
+      remaining = await lastsMs(token);
+    } catch (error) {
+      ends.delete(token);
+      console.error('[moss/socket] could not read when a session ends. Its connections stay open, and are not closed at its end:', error);
+      return;
+    }
+    if (ends.get(token) !== 'asking') return;
+    if (remaining === null) {
+      ends.delete(token);
+      await askNow(token);
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        ends.delete(token);
+        // Read again rather than closed: the store's clock is the one that ends it.
+        void askNow(token).then(() => (holdersOf(token).length > 0 ? endAt(token) : undefined));
+      },
+      Math.min(Math.max(remaining, 0), MAX_INTERVAL_MS),
+    );
+    timer.unref?.();
+    ends.set(token, timer);
   };
 
   // A pass asks about every token at once, one question for each, and waits for the answers until the next pass is due.
@@ -126,14 +178,22 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   return {
     track: (connection, credential) => {
       live.set(connection, credential);
+      if (credential === null) return;
+      void endAt(credential.token);
       // A token is taken as verified for as long as a connection holds it only
       // where that connection is asked about it again.
-      if (credential !== null && sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
+      if (sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
     },
     release: forget,
+    askAbout: async (principal) => {
+      const tokens = new Set([...live.values()].flatMap((credential) => (credential?.principal === principal ? [credential.token] : [])));
+      await Promise.all([...tokens].map(askNow));
+    },
     stop: () => {
       if (sweeper !== undefined) clearInterval(sweeper);
       sweeper = undefined;
+      for (const end of ends.values()) if (end !== 'asking') clearTimeout(end);
+      ends.clear();
     },
   };
 };

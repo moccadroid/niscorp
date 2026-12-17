@@ -426,6 +426,44 @@ describe('the server, assembled — `sessionRememberMs`', () => {
     }
   });
 
+  it('a principal named to `invalidateIdentity` has their open connections asked about at once, with no poll', async () => {
+    const revoked = new Set<string>();
+    const server = await assemble(appWith({}), { session: 'sessions' }, (token) => (revoked.has(token) ? null : whoseToken(token)));
+    try {
+      const connection = new FakeConnection().offering('t_i_mara');
+      await server.socket(`/socket?protocol=${PROTOCOL}`, connection);
+      revoked.add('t_i_mara');
+      server.invalidateIdentity('i_mara');
+      await vi.waitFor(() => expect(connection.closed?.code).toBe(CLOSE_INVALID_TOKEN));
+    } finally {
+      server.close();
+    }
+  });
+
+  it('a sign-out through a function’s session asks every other connection of that person at once', async () => {
+    const revoked = new Set<string>();
+    const sessions = new Map<string | null, FunctionSession>();
+    const app = appWith({
+      functions: (session) => {
+        sessions.set(session.principal, session);
+        return {};
+      },
+      pages: { card: { path: '/card', canvases: [{ id: 'main', initial: 'home' }] } },
+    });
+    const server = await assemble(app, { session: 'sessions' }, (token) => (revoked.has(whoseToken(token) ?? '') ? null : whoseToken(token)), async (principal) => {
+      revoked.add(principal);
+    });
+    try {
+      const page = new FakeConnection().offering('t_i_mara');
+      await server.socket(`/socket?protocol=${PROTOCOL}&path=${encodeURIComponent('/card')}`, page);
+      await server.shells?.session('t_i_mara', 'i_mara');
+      await sessions.get('i_mara')?.revoke();
+      await vi.waitFor(() => expect(page.closed?.code).toBe(CLOSE_INVALID_TOKEN));
+    } finally {
+      server.close();
+    }
+  });
+
   it('a negative number, Infinity or something else is refused at boot', async () => {
     for (const wrong of [-1, Infinity, Number.NaN, '5000']) {
       await expect(assemble(appWith({}), { sessionRememberMs: wrong as number })).rejects.toThrow('`runtime.sessionRememberMs`');

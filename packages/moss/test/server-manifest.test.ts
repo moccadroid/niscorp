@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { scopeGrants } from '@niscorp/vex';
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import type { Data } from '../src/data';
@@ -31,6 +31,32 @@ const dataDouble = (): { data: Pick<Data, 'grants' | 'dropOnChange' | 'pointer' 
     },
   };
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the generation pointer, as the server stands it up', () => {
+  const readsOver = async (runtime: Parameters<typeof buildRunningManifest>[1]): Promise<number> => {
+    vi.useFakeTimers();
+    const { data } = dataDouble();
+    let reads = 0;
+    const running = await buildRunningManifest(appWith(), runtime, { ...data, pointer: { read: async () => (reads += 1, 0), move: async () => true } });
+    running.watch();
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    running.stop();
+    return reads;
+  };
+
+  it('with no fabric nobody else moves it: it is read once, at the start', async () => {
+    expect(await readsOver({})).toBe(1);
+  });
+
+  it('with a fabric it is read every minute, and `generationPollMs` sets how often', async () => {
+    expect(await readsOver({ fabric: { publish: () => undefined, subscribe: () => () => undefined } })).toBe(4);
+    expect(await readsOver({ generationPollMs: 90_000 })).toBe(3);
+  });
+});
 
 describe('the running manifest, as the server stands it up', () => {
   it('is what the data module asks for an entry: it answers the ones the app shipped, compiled', async () => {

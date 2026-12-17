@@ -169,8 +169,8 @@ describe('the server, assembled — a boot that fails stops what it started', ()
       const server = await assemble(appWith({}));
       return server;
     });
-    expect(made).toHaveLength(4);
-    expect(left).toHaveLength(4);
+    expect(made).toHaveLength(3);
+    expect(left).toHaveLength(3);
     const clear = vi.spyOn(globalThis, 'clearInterval');
     expect(outcome).toMatchObject({ close: expect.any(Function) });
     if (outcome !== null && typeof outcome === 'object' && 'close' in outcome && typeof outcome.close === 'function') outcome.close();
@@ -182,9 +182,9 @@ describe('the server, assembled — a boot that fails stops what it started', ()
     const page = { path: '/docs', canvases: [{ id: 'main', initial: 'home' }] };
     const { made, outcome } = await intervalsDuring(() => assemble(appWith({ pages: { page } })));
     try {
-      expect(made).toHaveLength(5);
+      expect(made).toHaveLength(4);
       const keepsAlive = made.map((handle) => (handle !== null && typeof handle === 'object' && 'hasRef' in handle && typeof handle.hasRef === 'function' ? Boolean(handle.hasRef()) : true));
-      expect(keepsAlive).toEqual([false, false, false, false, false]);
+      expect(keepsAlive).toEqual([false, false, false, false]);
     } finally {
       if (outcome !== null && typeof outcome === 'object' && 'close' in outcome && typeof outcome.close === 'function') outcome.close();
     }

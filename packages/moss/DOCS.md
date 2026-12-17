@@ -920,7 +920,8 @@ type NiscRuntime = {
   anonymousShellMaxPerIp?: number; // of those, how many one IP may have; default no limit
   ipHeader?: string;               // the header the proxy in front writes the visitor's IP into; default none: the address at the other end of the socket
   endpointTimeoutMs?: number;      // a server shell's endpoint call, and the build of a shell; default nova's, 30s
-  sessionRevalidateMs?: number;    // live-socket re-verify; default 60s, `0` disables
+  sessionRevalidateMs?: number;    // ask about a live socket's token this often; default 60s with a fabric or a verifier of the app's own, never with 'sessions' and no fabric; `0` disables
+  generationPollMs?: number;       // read the generation pointer this often; default 60s with a fabric, never without one; `0` disables
   sessionRememberMs?: number;      // take a token this process verified as verified again, this long; default 0: every request asks
   identityMax?: number;            // resident identity records; default 10,000; 0 or less refuses the boot
   identityIdleMs?: number;         // drop an unread identity record; default 30 min, `0` disables
@@ -1048,16 +1049,29 @@ its reply before it fails to the action's `onError`. An endpoint that names a
 `timeoutMs` of its own waits that long instead. The build of a shell is
 bounded by this number alone.
 
-`sessionRevalidateMs` is one clock for three things: a live socket's token is
-asked about again, an identity record older than it is resolved again when it
-is next read, and the generation pointer is polled
-([Many processes](#many-processes)). `0` turns off all three, and so does
-`Infinity` or any interval above 2^31 − 1 ms (24.8 days), the longest a timer
-of Node's can wait: a process then follows no `refresh`, `replaceActions` or
-approval of an integration that another process made.
+`sessionRevalidateMs` is how often a live socket's token is asked about again.
+Left out, that is every minute where the app has a `fabric` or a verifier of
+its own. With `session: 'sessions'` and no fabric there is no pass: a socket's
+token is asked about at its session's end (`expires_at`), when the person
+signs out through moss (`session.revoke()`), and when `invalidateIdentity`
+names them, and at no minute between, since in one process nothing else ends
+a session. An app that runs several processes with no fabric sets it, and a
+sign-out made in another process is seen at the next pass. `0` turns the pass
+off, and so does `Infinity` or any interval above 2^31 − 1 ms (24.8 days), the
+longest a timer of Node's can wait. It is also how old an identity record
+grows before it is resolved again, unless `identityRevalidateMs` is set: left
+out, 60 s.
 
-`identityRevalidateMs` takes the second of those off that clock. Left out, it
-is `sessionRevalidateMs`. `0` keeps who somebody is (their roles and scope)
+`generationPollMs` is how often this process reads the generation pointer
+([Many processes](#many-processes)). Left out, it is every minute where the
+app has a `fabric`, and never where it has none: in one process only that
+process moves the pointer, and it follows its own moves at once. An app that
+runs several processes with no fabric sets it, or a process follows no
+`refresh`, `replaceActions` or approval of an integration that another process
+made. `0`, `Infinity` and an interval above 2^31 − 1 ms turn it off.
+
+`identityRevalidateMs` takes the identity record off that clock. Left out, it
+is `sessionRevalidateMs`, or 60 s. `0` keeps who somebody is (their roles and scope)
 until `invalidateIdentity` or `invalidateTag` names them, a change of the app
 forgets it, or nobody has asked for it for `identityIdleMs`: never by time
 alone. That is for an app that calls `invalidateIdentity` wherever what its
@@ -1077,8 +1091,9 @@ asks `session` itself, and each answer keeps the token for
 `sessionRevalidateMs` + `sessionRememberMs` more (a `null` closes the socket,
 as before, and forgets the token). So a verifier that throws or does not answer
 keeps it no longer than that after its last answer, and once the socket closes
-it is kept no more than one `sessionRememberMs`. With `sessionRevalidateMs: 0`
-nothing re-checks, and a token is remembered for `sessionRememberMs` only. A
+it is kept no more than one `sessionRememberMs`. Where no pass re-checks
+(`sessionRevalidateMs: 0`, or left out with moss's sessions and no fabric), a
+token is remembered for `sessionRememberMs` only. A
 refusal is never remembered. Forgotten at once in this process: every token of
 a principal signed out through moss (`session.revoke()`), and every token of a
 principal named to `invalidateIdentity`, here or, through the fabric, in another
@@ -2295,8 +2310,9 @@ tables changed, so a reactive read over one of them answers again.
 - The generation pointer — the persistent counter `server.refresh()`,
   `server.replaceActions()`, `server.replaceEntries()` and a publish
   (`server.defaults`) move (`moss_generation`, one row, part of
-  `MOSS_SEQUENCE`). Each process polls it (on `sessionRevalidateMs`; 60s when
-  that is unset), and when it has moved it reads again every set of actions
+  `MOSS_SEQUENCE`). Each process reads it every `runtime.generationPollMs`
+  (every minute where there is a fabric, never where there is none: an app
+  that runs several processes with no fabric sets it), and when it has moved it reads again every set of actions
   it has a loader for, drops what it had read of what is published for
   everybody (the next shell it builds reads that again), runs the check
   boot runs over what it would then serve, drops what it derived (what each set of roles is granted, the compiled
@@ -2339,7 +2355,14 @@ tables changed, so a reactive read over one of them answers again.
   after its last answer). In
   that time the shell of that socket can still read and call as the person.
   `invalidateIdentity(principal)` after the sign-out, with a fabric, ends it at
-  once everywhere: each process forgets the tokens of whoever it names.
+  once everywhere: each process forgets the tokens of whoever it names, and
+  asks about every socket of theirs.
+- A socket's re-check with moss's sessions (`session: 'sessions'`) and no
+  fabric runs at the session's end, at a sign-out through moss and at
+  `invalidateIdentity`, never on a timer. An app that runs several processes
+  with no fabric sets `sessionRevalidateMs` (a minute is what it was), or a
+  sign-out in another process leaves this process's sockets of that person
+  open until their session ends.
 
 ### Telemetry
 
@@ -2677,9 +2700,12 @@ server.nudge('usr_ada', 'notes-changed');
   somebody is granted, and where a session comes from for the app and for each
   page. Neither its factory nor its type is exported by name: the type is
   `MossServer['socket']`.
-- **Identity is asked twice.** At upgrade, and then every
-  `runtime.sessionRevalidateMs` (default 60 seconds; `0` disables) for as long
-  as the connection lives. A token that stops resolving — or starts resolving to
+- **Identity is asked twice.** At upgrade, and then again for as long as the
+  connection lives: every `runtime.sessionRevalidateMs` where a pass runs
+  (left out, every 60 seconds with a fabric or a verifier of the app's own;
+  `0` disables), and with `session: 'sessions'` at the session's end, at a
+  sign-out through moss and when `invalidateIdentity` names the person. Moss's
+  sessions with no fabric run no pass. A token that stops resolving — or starts resolving to
   somebody else — gets an `invalid_token` error frame and a `4401` close, which
   is the recovery the terminal already performs: drop the token, reconnect
   anonymous, land on the served lock screen.

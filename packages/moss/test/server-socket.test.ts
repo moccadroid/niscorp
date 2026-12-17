@@ -25,11 +25,14 @@ const terminal = (upgrade?: Connection['upgrade']): Connection & { sent: ServerM
 const helloOf = (connection: { sent: ServerMessage[] }): string | null | undefined => connection.sent.flatMap((message) => (message.type === 'hello' ? [message.principal] : []))[0];
 const errorsOf = (connection: { sent: ServerMessage[] }): string[] => connection.sent.flatMap((message) => (message.type === 'error' ? [message.code] : []));
 
-const socketOf = (runtime: Partial<NiscRuntime>, tokens: Map<string, string> = new Map()) => {
+const socketOf = (runtime: Partial<NiscRuntime>, tokens: Map<string, string> = new Map(), asked: string[] = []) => {
   const session = { attach: () => undefined, detach: () => undefined, resync: () => undefined, dispatch: () => undefined, publish: () => undefined, reset: () => undefined, back: () => false, popTo: () => undefined };
   return buildSocket({
     runtime: { pool: { query: async () => ({ rows: [] }) }, session: 'dev-open', ...runtime },
-    session: (token) => tokens.get(token) ?? null,
+    session: (token) => {
+      asked.push(token);
+      return tokens.get(token) ?? null;
+    },
     identity: { resolve: async () => ({ roles: ['public'], scope: {}, installed: undefined, memoKey: 'public' }) },
     running: { catalogFor: () => ({ ids: ['home'], hash: 'h' }) },
     hosts: {
@@ -92,6 +95,66 @@ describe('the socket, as the server stands it up — what the runtime says reach
       await vi.advanceTimersByTimeAsync(200);
       expect(errorsOf(connection)).toEqual(['invalid_token']);
       expect(connection.closed).toEqual([CLOSE_INVALID_TOKEN]);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  const sessionsEnding = (inMs: number) => {
+    const read: string[] = [];
+    return { read, pool: { query: async (sql: string) => (read.push(sql), { rows: [{ remaining: inMs }] }) } };
+  };
+
+  it('with moss’s sessions and no fabric, a live connection’s token is asked about at its session’s end, and at no minute before', async () => {
+    vi.useFakeTimers();
+    const tokens = new Map([['the-token', 'usr_1']]);
+    const asked: string[] = [];
+    const store = sessionsEnding(10 * 60_000);
+    const socket = socketOf({ session: 'sessions', pool: store.pool }, tokens, asked);
+    try {
+      const connection = terminal({ offered: offerToken('the-token') });
+      await socket(SOCKET, connection);
+      expect(helloOf(connection)).toBe('usr_1');
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect([asked.length, store.read.length, connection.closed]).toEqual([1, 1, []]);
+      tokens.delete('the-token');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(asked.length).toBe(2);
+      expect(connection.closed).toEqual([CLOSE_INVALID_TOKEN]);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('with a fabric, other processes may sign somebody out: a live connection’s token is asked about every minute', async () => {
+    vi.useFakeTimers();
+    const tokens = new Map([['the-token', 'usr_1']]);
+    const asked: string[] = [];
+    const fabric = { publish: () => undefined, subscribe: () => () => undefined };
+    const socket = socketOf({ session: 'sessions', pool: sessionsEnding(10 * 60_000).pool, fabric }, tokens, asked);
+    try {
+      await socket(SOCKET, terminal({ offered: offerToken('the-token') }));
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      expect(asked.length).toBe(4);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('told that somebody’s sessions may have ended, every connection of theirs asks the store at once', async () => {
+    const tokens = new Map([['ada-phone', 'usr_ada'], ['ada-desk', 'usr_ada'], ['ben', 'usr_ben']]);
+    const socket = socketOf({ session: 'sessions', pool: sessionsEnding(10 * 60_000).pool }, tokens);
+    try {
+      const phone = terminal({ offered: offerToken('ada-phone') });
+      const desk = terminal({ offered: offerToken('ada-desk') });
+      const ben = terminal({ offered: offerToken('ben') });
+      for (const connection of [phone, desk, ben]) await socket(SOCKET, connection);
+      tokens.delete('ada-phone');
+      tokens.delete('ada-desk');
+      tokens.delete('ben');
+      await socket.askAbout('usr_ada');
+      expect([phone.closed, desk.closed, ben.closed]).toEqual([[CLOSE_INVALID_TOKEN], [CLOSE_INVALID_TOKEN], []]);
     } finally {
       socket.stop();
     }

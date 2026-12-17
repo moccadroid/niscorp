@@ -26,6 +26,7 @@ export type NiscRuntime = {
   ipHeader?: string;
   endpointTimeoutMs?: number;
   sessionRevalidateMs?: number;
+  generationPollMs?: number;
   sessionRememberMs?: number;
   identityMax?: number;
   identityIdleMs?: number;
