@@ -9,7 +9,7 @@ import type { Place } from './affects.js';
 
 export type LiveRowsConfig = {
   ttlMs?: number;
-  /** How old a followed read's rows may grow before a re-check reads them again though nothing wrote. Left out, never. */
+  /** A re-check reads a followed read's rows again, though nothing wrote, where they would be older than this by the next re-check. Left out, never. */
   healMs?: number;
   maxEntries?: number;
   /** Measured as the length of each result's JSON. */
@@ -270,10 +270,12 @@ export const createLiveRows = (
     if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
   };
 
-  // Rows nothing has written over since they were read are what a re-check would read again.
+  // Rows nothing has written over since they were read are what a re-check would read again. Their age
+  // is weighed as it will be at the next re-check, which comes a little less than a TTL after their read
+  // finished: `healMs` equal to the TTL reads them at every re-check.
   const current = (key: string): Fetched | undefined => {
     const latest = follows.get(key)?.latest;
-    return latest !== undefined && unchanged(latest.tables, latest.seen) && now() - latest.at < healMs ? latest : undefined;
+    return latest !== undefined && unchanged(latest.tables, latest.seen) && now() - latest.at + ttlMs <= healMs ? latest : undefined;
   };
 
   const join = (follower: Following, source: RowsSource): void => {

@@ -1778,8 +1778,8 @@ type `Refresh`).
   deleted one. Writes vex never sees (raw SQL, a trigger that writes another
   table, another process) are the host's to announce with `engine.invalidate`;
   nothing else reads them again. A host that cannot announce them all sets
-  `rows.healMs`, and a followed read whose rows are that old is read again at
-  its next minute. A read of a [view](#views) follows the tables under it, and a
+  `rows.healMs`: a followed read's rows are read again at the minute after
+  which they would be older than that (`healMs: ttlMs` is every minute). A read of a [view](#views) follows the tables under it, and a
   view whose answer moves with the database's clock (`now()`, `current_date`)
   is not followed by that clock: take the day from `$scope`.
 - **What a write leaves alone.** A followed read with a condition
@@ -1799,7 +1799,7 @@ type `Refresh`).
 ```typescript
 type LiveRowsConfig = {
   ttlMs?: number;          // how long stored rows are trusted, and how often who follows a read is asked again; default 60_000
-  healMs?: number;         // how old a followed read's rows grow before they are read again with nothing written; default never
+  healMs?: number;         // a re-check reads a followed read's rows again, with nothing written, where they would be older than this by the next one; `ttlMs` is every re-check; default never
   maxEntries?: number;     // default 5_000
   maxBytes?: number;       // JSON length of stored results; default 64 MiB
   maxEntryBytes?: number;  // largest single result stored; default maxBytes / 10

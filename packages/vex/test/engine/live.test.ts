@@ -384,6 +384,26 @@ describe('live rows — following', () => {
     live.stop();
   });
 
+  it('`healMs` as long as the TTL reads at every re-check, however long the read takes', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000, healMs: 1_000 });
+    let calls = 0;
+    const source: RowsSource = {
+      tables: ['t'],
+      fetch: async () => {
+        calls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return [{ n: calls }];
+      },
+    };
+    const reading = live.read('k', source);
+    await flush(100);
+    live.follow('k', source, await reading, { deliver: () => {} }, new AbortController().signal);
+    await flush(5_050);
+    expect(calls).toBe(6);
+    live.stop();
+  });
+
   it('nothing is read after a stop, though a re-check was on its way', async () => {
     vi.useFakeTimers();
     const live = createLiveRows({ ttlMs: 1_000, healMs: 1_000 });

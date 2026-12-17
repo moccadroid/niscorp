@@ -644,8 +644,9 @@ followed key per minute, all day, for a screen nobody touched: on a one-process
 app whose writes all pass vex it never once found anything. A write vex does
 not see is now the host's to announce (`engine.invalidate`), and a host that
 cannot announce them all — raw SQL, a trigger that writes another table,
-another process — sets `healMs`: rows that old are read again at
-the next re-check, which gives back the old behaviour at the rate it chooses. A
+another process — sets `healMs`: rows that would be older than it by the next
+re-check are read again, which gives back the old behaviour at the rate it
+chooses (`healMs` equal to the TTL is every re-check). A
 view whose answer moves with the database's clock (`now()`, `current_date`)
 changes with no write at all, and is followed by its scope, not by `healMs`:
 the day comes from `$scope`.
