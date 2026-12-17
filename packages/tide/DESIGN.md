@@ -650,8 +650,8 @@ left.
 
 **The watermark is written only when it moves for a reason**: an occurrence was made or
 skipped, or what it was written under changed. Beside it the state row keeps that:
-`materialized_under`, the clock and whether the reflex was on. Another clock, or a reflex
-turned on or off, starts from the moment it is seen: `at` on the load, or the first
+`materialized_under`, the clock (none, for a reflex that has none) and whether the reflex was on.
+Another clock, a clock taken out and put back, or a reflex turned on or off, starts from the moment it is seen: `at` on the load, or the first
 advance after it. It used to be written on every advance, a read and a write for every
 clock every five minutes whatever was due, and the steady move was what kept a changed
 schedule from minting the occurrences since the last one: weekly made daily on a Thursday

@@ -68,10 +68,7 @@ const canonical = (value: unknown): string => {
 };
 
 // Another one than a bookmark was moved under means the clock changed, or the reflex was turned on or off.
-export const materializedUnderOf = (reflex: Reflex): string | undefined => {
-  const clock = clockOf(reflex.on);
-  return clock === undefined ? undefined : canonical({ clock, enabled: reflex.enabled });
-};
+export const materializedUnderOf = (reflex: Reflex): string => canonical({ clock: clockOf(reflex.on) ?? null, enabled: reflex.enabled });
 
 export const versionOf = (reflex: Reflex): string => {
   const { enabled: _enabled, ...definition } = reflex;

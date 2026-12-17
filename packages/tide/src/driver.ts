@@ -52,6 +52,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let stopped = false;
   let cycle: Promise<void> | undefined;
   let scheduling: Promise<void> | undefined;
+  let beating: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const drain = async (): Promise<void> => {
@@ -62,24 +63,32 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     console.error(`[tide:driver] a drain exceeded ${MAX_STEPS_PER_DRAIN} steps — stopping this pass; the janitor will resume it`);
   };
 
-  // Never rejects: it runs detached, and an unhandled rejection would take the host's process down.
-  const schedule = async (): Promise<void> => {
-    if (stopped) return;
-    let due: number | undefined;
-    try {
-      due = await tide.nextDue(now());
-    } catch (err) {
-      if (!stopped) console.error('[tide:driver] next due', err);
-      return;
-    }
-    if (stopped) return;
+  const arm = (due: number | undefined): void => {
     if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
     if (due === undefined) return;
     const delay = due - now();
     // Still due after a drain means advance cannot progress it (facts waiting for reflexes
     // to load, say): retry on the janitor's beat, not in a hot loop.
     timer = setTimeout(() => void wake(), delay > 0 ? waitable(delay) : janitorMs);
     letProcessEnd(timer);
+  };
+
+  // A failed read is undefined; `{ due: undefined }` is nothing due.
+  const askNextDue = async (): Promise<{ due: number | undefined } | undefined> => {
+    try {
+      return { due: await tide.nextDue(now()) };
+    } catch (err) {
+      if (!stopped) console.error('[tide:driver] next due', err);
+      return undefined;
+    }
+  };
+
+  // Never rejects: it runs detached, and an unhandled rejection would take the host's process down.
+  const schedule = async (): Promise<void> => {
+    if (stopped) return;
+    const asked = await askNextDue();
+    if (!stopped && asked !== undefined) arm(asked.due);
   };
 
   const wake = (): Promise<void> => {
@@ -104,23 +113,20 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     return cycle;
   };
 
-  // The beat's question is one `nextDue`: a full advance only when something is due by now.
+  // The beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set
+  // for it, so a `schedule` that failed is made good by the next beat.
   const beat = async (): Promise<void> => {
-    let due: number | undefined;
-    try {
-      due = await tide.nextDue(now());
-    } catch (err) {
-      if (!stopped) console.error('[tide:driver] next due', err);
-      return;
-    }
-    if (due !== undefined && due <= now()) await wake();
+    const asked = await askNextDue();
+    if (stopped || asked === undefined) return;
+    if (asked.due !== undefined && asked.due <= now()) await wake();
+    else if (!running) arm(asked.due);
   };
 
   const janitor = setInterval(() => {
     if (config.retention !== undefined) {
       void tide.sweep(now(), config.retention).catch((err) => console.error('[tide:driver] sweep', err));
     }
-    void beat();
+    beating = beat();
   }, janitorMs);
   letProcessEnd(janitor);
 
@@ -140,6 +146,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
       stopped = true;
       clearInterval(janitor);
       if (timer !== undefined) clearTimeout(timer);
+      await beating;
       await cycle;
       await scheduling;
     },

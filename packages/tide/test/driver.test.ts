@@ -115,7 +115,6 @@ describe('a delay longer than a timer can hold', () => {
     await vi.advanceTimersByTimeAsync(A_MINUTE);
     expect(engine.advances()).toBe(1);
     await vi.advanceTimersByTimeAsync(TOO_LONG_FOR_A_TIMER);
-    expect(engine.advancedAt()).toContain(started + 2 ** 31 - 1);
     expect(engine.advancedAt()).toContain(due);
     expect(engine.advances()).toBeLessThan(6);
     await driver.stop();
@@ -149,6 +148,45 @@ describe('the janitor’s beat', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(engine.advances()).toBeGreaterThan(0);
     await driver.stop();
+  });
+
+  it('sets the timer for what is due later, so a next due that failed after a drain fires on time', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const due = Date.now() + 150_000;
+    let asked = 0;
+    const engine = countedEngine(async () => {
+      asked += 1;
+      if (asked === 1) throw new Error('the pool timed out');
+      return due;
+    });
+    const driver = createTideDriver({ tide: engine.tide, janitorMs: 60_000 });
+    await driver.wake();
+    await vi.advanceTimersByTimeAsync(151_000);
+    expect(engine.advancedAt()).toEqual([due - 150_000, due]);
+    await driver.stop();
+  });
+
+  it('stop waits for a beat still asking what is due', async () => {
+    vi.useFakeTimers();
+    let answer = (_due: number | undefined): void => {};
+    const engine = countedEngine(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const driver = createTideDriver({ tide: engine.tide, janitorMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    let stopped = false;
+    const stopping = driver.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    answer(undefined);
+    await stopping;
+    expect(stopped).toBe(true);
   });
 });
 

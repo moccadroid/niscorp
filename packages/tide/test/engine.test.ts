@@ -759,6 +759,21 @@ describe('a clock’s bookmark', () => {
     expect(on.calls).toHaveLength(1);
   });
 
+  it('a clock taken out of a reflex and put back does not replay the days it had none', async () => {
+    const calls: unknown[] = [];
+    const tide = createTide({ store: createMemoryStore(), transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) } } });
+    await tide.load([daily], { at: utc('2026-03-02T00:00:00Z') });
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    expect(calls).toHaveLength(1);
+    await tide.load([{ ...daily, on: { manual: {} } }], { at: utc('2026-03-02T12:00:00Z') });
+    await tide.advance({ now: utc('2026-03-05T12:00:00Z') });
+    await tide.load([daily], { at: utc('2026-03-05T12:00:00Z') });
+    await tide.advance({ now: utc('2026-03-05T13:00:00Z') });
+    expect(calls).toHaveLength(1);
+    await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
+    expect(calls).toHaveLength(2);
+  });
+
   it('a run settled by an advance that stopped before its fact was admitted is due now, so the janitor still finishes it', async () => {
     const store = createMemoryStore();
     const { tide } = await engineOn(store, []);
