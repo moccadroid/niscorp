@@ -213,23 +213,6 @@ describe('live rows — following', () => {
     live.stop();
   });
 
-  it('with `healMs`, rows that old are read again though nothing wrote — a lost invalidation heals', async () => {
-    vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 1_000, healMs: 3_000 }, () => {}, () => Date.now());
-    let rows: Row[] = [{ n: 1 }];
-    const source = sourceOf(['t'], () => rows);
-    const first = await live.read('k', source);
-    const delivered: Row[][] = [];
-    live.follow('k', source, first, { deliver: (next) => delivered.push(next) }, new AbortController().signal);
-    rows = [{ n: 2 }];
-    await vi.advanceTimersByTimeAsync(2_001);
-    expect(source.calls()).toBe(1);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(source.calls()).toBe(2);
-    expect(delivered).toEqual([[{ n: 2 }]]);
-    live.stop();
-  });
-
   it('a refetch that fails keeps the last answer', async () => {
     vi.useFakeTimers();
     const events: LiveRowsEvent[] = [];
@@ -356,57 +339,9 @@ describe('live rows — following', () => {
     live.stop();
   });
 
-  it('a read slower than the TTL is waited for, not made again beside itself', async () => {
+  it('nothing is read after a stop, though a read was on its way', async () => {
     vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 100, healMs: 100 });
-    let out = 0;
-    let most = 0;
-    let value = 0;
-    const source: RowsSource = {
-      tables: ['t'],
-      fetch: async () => {
-        out += 1;
-        most = Math.max(most, out);
-        value += 1;
-        const read = value;
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
-        out -= 1;
-        return [{ value: read }];
-      },
-    };
-    const reading = live.read('k', source);
-    await flush(1_000);
-    const told: Row[][] = [];
-    live.follow('k', source, await reading, { deliver: (next) => told.push(next) }, new AbortController().signal);
-    await flush(3_500);
-    expect(most).toBe(1);
-    expect(told.length).toBeGreaterThanOrEqual(3);
-    live.stop();
-  });
-
-  it('`healMs` as long as the TTL reads at every re-check, however long the read takes', async () => {
-    vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 1_000, healMs: 1_000 });
-    let calls = 0;
-    const source: RowsSource = {
-      tables: ['t'],
-      fetch: async () => {
-        calls += 1;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        return [{ n: calls }];
-      },
-    };
-    const reading = live.read('k', source);
-    await flush(100);
-    live.follow('k', source, await reading, { deliver: () => {} }, new AbortController().signal);
-    await flush(5_050);
-    expect(calls).toBe(6);
-    live.stop();
-  });
-
-  it('nothing is read after a stop, though a re-check was on its way', async () => {
-    vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 1_000, healMs: 1_000 });
+    const live = createLiveRows({ ttlMs: 1_000 });
     let landing = deferred<Row[]>();
     let calls = 0;
     const source: RowsSource = {
@@ -420,7 +355,8 @@ describe('live rows — following', () => {
     const first = await live.read('k', source);
     live.follow('k', source, first, { deliver: () => {} }, new AbortController().signal);
     landing = deferred<Row[]>();
-    await flush(1_001);
+    live.invalidate(['t']);
+    await flush();
     expect(calls).toBe(2);
     live.stop();
     landing.resolve([{ n: 2 }]);

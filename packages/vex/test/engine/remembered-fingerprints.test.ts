@@ -26,7 +26,7 @@ describe('an engine that mints a fingerprint for every generated query', () => {
     await engine.execute({ fingerprint: first, context: {} });
 
     expect(warn.mock.calls.filter(([line]) => String(line).includes(`"${String(first)}"`))).toHaveLength(2);
-    engine.rows.stop();
+    await engine.rows.stop();
     await db.close();
   });
 });

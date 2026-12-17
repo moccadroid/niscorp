@@ -493,6 +493,6 @@ describe('$returned — what the rest of the stack is told', () => {
     expect(refused.body).toMatchObject({ error: 'execution_error', details: { returned: 'lists.id', rows: 0 } });
     expect(onWrite).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledTimes(1);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });

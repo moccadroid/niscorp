@@ -122,9 +122,9 @@ beforeEach(async () => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   controller.abort();
-  engine.rows.stop();
+  await engine.rows.stop();
   vi.useRealTimers();
 });
 

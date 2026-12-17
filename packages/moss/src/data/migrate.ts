@@ -1,4 +1,4 @@
-import { createPostgresAdapter, createPostgresCache, mutationMisfits, pruneOptional, resolve, viewMisfits } from '@niscorp/vex';
+import { createPostgresAdapter, createPostgresCache, installChangeTriggers, mutationMisfits, pruneOptional, resolve, viewMisfits } from '@niscorp/vex';
 import type { CacheBackend, DatabaseSchema, PgPool, SeedEntry, SeedMutation } from '@niscorp/vex';
 import { migrate, status } from '@niscorp/strata/postgres';
 import type { MigrateReport } from '@niscorp/strata/postgres';
@@ -160,6 +160,8 @@ export const migrateTables = async (
       return options.allowRemoval === true ? refused : [...refused, ...removalsRefused(changes)];
     },
   });
+  // Each table tells a running server what it wrote, whoever wrote it, so a followed read needs no timer.
+  if (options.dryRun !== true) await installChangeTriggers(runtime.pool);
   return { ...report, ...found };
 };
 

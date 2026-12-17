@@ -22,6 +22,9 @@ import { isEntryFresh, isTouchDue, fireAndForget, touchEntry } from '../cache/ut
 import { buildValidationContext, resolveParams } from '../utils/context.js';
 import { canonicalHash } from '../utils/canonical.js';
 import { createLiveRows } from './live.js';
+import { createChangeFeed } from './changes.js';
+import type { ChangeFeed } from './changes.js';
+import type { WriteResult } from '../mutations/engine.js';
 import { bindPlaces, mayChange, placesOf } from './affects.js';
 import type { Place } from './affects.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
@@ -76,6 +79,15 @@ const followedTables = (entities: Iterable<string>, schema: DatabaseSchema): str
   ...new Set([...entities].flatMap((name) => [name, ...(schema.entities.find((e) => e.name === name)?.view?.reads ?? [])])),
 ];
 
+// The database tells of this engine's writes too. Their transactions are noted when their answer arrives, which can
+// come a little after the database's word, so that word is weighed this much later; and kept this long.
+const OWN_WRITE_ANSWERED_MS = 10;
+const OWN_WRITE_KEPT_MS = 60_000;
+
+const unref = (timer: ReturnType<typeof setTimeout>): void => {
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
+};
+
 const forgetOldest = (noted: Map<string, unknown> | Set<string>): void => {
   if (noted.size <= REMEMBERED_FINGERPRINTS) return;
   const oldest = noted.keys().next();
@@ -114,6 +126,59 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
   };
 
   const live = createLiveRows(engineConfig.rows, emit);
+  const own = new Map<string, { tables: Set<string>; at: number }>();
+  const noteOwn = (writes: readonly WriteResult[]): void => {
+    const at = Date.now();
+    for (const [transaction, noted] of own) {
+      if (at - noted.at < OWN_WRITE_KEPT_MS) break;
+      own.delete(transaction);
+    }
+    for (const { transaction, table } of writes) {
+      if (transaction === undefined) continue;
+      const noted = own.get(transaction) ?? { tables: new Set<string>(), at };
+      own.set(transaction, noted);
+      noted.tables.add(table);
+    }
+  };
+  const sharing = (table: string): readonly string[] => cachedSchema?.effects?.[table]?.sharesRowsWith ?? [];
+  // What this engine wrote itself was weighed row by row when its answer arrived (`mayChange`): the rest of what the
+  // transaction wrote, and every write of anybody else, has each followed read of its tables read again.
+  const changed = (tables: readonly string[], transaction?: string): void => {
+    const weigh = (): void => {
+      const reached = new Set(tables.flatMap((table) => [table, ...sharing(table)]));
+      for (const table of (transaction === undefined ? undefined : own.get(transaction)?.tables) ?? []) reached.delete(table);
+      if (reached.size > 0) live.invalidate([...reached]);
+    };
+    if (transaction === undefined) weigh();
+    else unref(setTimeout(weigh, OWN_WRITE_ANSWERED_MS));
+  };
+  let feed: ChangeFeed | undefined;
+  // Begun before the first followed read is fetched, so an engine that follows nothing keeps no connection.
+  const hearChanges = async (): Promise<void> => {
+    if (adapter.changes === undefined) return;
+    if (feed !== undefined) return feed.start();
+    feed = createChangeFeed({
+      source: adapter.changes,
+      followed: () => {
+        const effects = cachedSchema?.effects ?? {};
+        return [...new Set(live.followed().flatMap((table) => [table, ...sharing(table)]))].filter((table) => effects[table] !== undefined);
+      },
+      tells: (table) => cachedSchema?.effects?.[table]?.told === true,
+      changed,
+      everything: () => live.invalidate(live.followed()),
+      ...(engineConfig.rows?.changes !== undefined ? { config: engineConfig.rows.changes } : {}),
+    });
+    await feed.start();
+    if (feed.hearing()) {
+      const untold = (cachedSchema?.entities ?? []).filter((entity) => entity.view === undefined && cachedSchema?.effects?.[entity.name]?.told === false);
+      if (untold.length > 0) {
+        console.warn(
+          `[vex] ${untold.length} table${untold.length === 1 ? '' : 's'} the database does not tell of (${untold.map((entity) => entity.name).join(', ')}): ` +
+            "a change made outside this engine shows within a minute. vex's `installChangeTriggers` makes the database tell.",
+        );
+      }
+    }
+  };
 
   let cachedSchema: DatabaseSchema | undefined;
   let cachedFingerprint: string | undefined;
@@ -625,6 +690,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
 
       const reading = await readAs(scope, { compiled, places, warnings, upgrades, engineLimit });
       const execStart = Date.now();
+      if (signal !== undefined && onChange !== undefined) await hearChanges();
       const rows = await live.read(reading.key, reading.source);
       const executionMs = Date.now() - execStart;
       emit({ type: 'query.rows', count: rows.length, executionMs });
@@ -702,7 +768,16 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     getSchema,
     cache,
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
-    invalidate: (tables, writes) => live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places, tables)),
-    rows: { stats: live.stats, stop: live.stop },
+    invalidate: (tables, writes) => {
+      if (writes !== undefined) noteOwn(writes);
+      live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places));
+    },
+    rows: {
+      stats: live.stats,
+      stop: async () => {
+        live.stop();
+        await feed?.stop();
+      },
+    },
   };
 };

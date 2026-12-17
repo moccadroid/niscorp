@@ -691,9 +691,9 @@ over on subscribe.
 This retires most of "writers announce, viewers react" for data: a screen whose
 reads are reactive needs no channel to stay current. Channels stay for signals
 that are not data — a deck moving to its next slide mounts an action, which no
-data update can do. Not built yet: carrying invalidations between processes
-(the fabric would gain an `invalidate-tables` signal; until then each process's
-rows TTL bounds it).
+data update can do. Between processes the database carries them: `nisc migrate`
+has every table tell what each commit wrote (vex's `installChangeTriggers`), and
+each process's engine listens, so the fabric needs no signal for it.
 
 **Reads a shell makes at one moment look its session up once.** A screen that
 opens asks for a dozen things together, all with the one token of its shell, and

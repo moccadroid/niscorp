@@ -51,7 +51,7 @@ describe('an adapter given a schema and qualifyTables', () => {
   it('reads through a join and an exists in that schema', async () => {
     const { engine } = await engineOver(true);
     expect((await engine.execute({ fingerprint: 'tasks/tagged', context: {} })).result).toEqual([{ title: 'dig', name: 'garden' }]);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('inserts, updates and deletes there, a $lookup included', async () => {
@@ -66,7 +66,7 @@ describe('an adapter given a schema and qualifyTables', () => {
     expect((await db.query('SELECT project_id, title FROM app.tasks WHERE id = $1', ['t3'])).rows).toEqual([{ project_id: 'p1', title: 'prune hard' }]);
     await write({ op: 'delete', table: 'tasks', where: { eq: ['tasks.id', 't3'] } });
     expect((await db.query('SELECT id FROM app.tasks WHERE id = $1', ['t3'])).rows).toEqual([]);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('keeps the schema fingerprint of an adapter without it', async () => {
@@ -75,8 +75,8 @@ describe('an adapter given a schema and qualifyTables', () => {
     expect(qualified.schema.namespace).toBe('app');
     expect(bare.schema.namespace).toBeUndefined();
     expect(computeSchemaFingerprint(qualified.schema)).toBe(computeSchemaFingerprint(bare.schema));
-    qualified.engine.rows.stop();
-    bare.engine.rows.stop();
+    await qualified.engine.rows.stop();
+    await bare.engine.rows.stop();
   });
 });
 
@@ -87,6 +87,6 @@ describe('an adapter given a schema, without qualifyTables', () => {
     await expect(
       executeWrites(pool, { op: 'insert', table: 'projects', values: { id: 'p2', name: 'shed' } }, { context: {}, scope: {}, policy: open, schema }),
     ).rejects.toThrow('relation "projects" does not exist');
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });

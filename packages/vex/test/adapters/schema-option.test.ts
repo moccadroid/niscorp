@@ -33,7 +33,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  engine.rows.stop();
+  await engine.rows.stop();
   await db.close();
 });
 

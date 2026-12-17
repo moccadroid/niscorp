@@ -125,7 +125,7 @@ describe('a stamp writes lastUsedAt alone', () => {
       expect(stored?.intent).toBe(`edit ${edits}`);
       expect(stored?.lastUsedAt).toBeTypeOf('number');
     } finally {
-      engine.rows.stop();
+      await engine.rows.stop();
     }
   });
 });

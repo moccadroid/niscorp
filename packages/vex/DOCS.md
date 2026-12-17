@@ -1772,22 +1772,30 @@ type `Refresh`).
   of it does. Where it throws, or its policy refuses the read, `rows.error` says
   so and the follower keeps its last answer: nothing is delivered, not after a
   write either, until a later minute answers.
-- **Invalidation.** The handler calls
-  `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every committed
-  mutation; `tablesChangedBy` adds every table that references a row deleted
-  or updated where a foreign key passes that on, and for any
-  write what the database writes besides it: the tables a trigger of the
-  written table writes (read from its body), the update triggers of an insert,
-  and the partitions, inheritance children and parents whose rows it shares,
-  on through what those set off. A table
-  with a rewrite rule, and a trigger body vex cannot place (unreadable,
-  `EXECUTE` or `TRUNCATE`, another schema's table, a function or view of your
-  schema, an extension's function installed there too), write every table. Writes vex never sees (raw SQL, another process) are the host's to announce with `engine.invalidate`;
-  nothing else reads them again. A host that cannot announce them all sets
-  `rows.healMs`: a followed read's rows are read again at the minute after
-  which they would be older than that (`healMs: ttlMs` is every minute). A read of a [view](#views) follows the tables under it, and a
-  view whose answer moves with the database's clock (`now()`, `current_date`)
-  is not followed by that clock: take the day from `$scope`.
+- **Who says a table was written: the database.** Run
+  `installChangeTriggers(pool, schema?)` after your migrations (moss does, in
+  `nisc migrate`, and at boot under `migrations: 'apply'`; it is idempotent and
+  takes up a table made since): every table of the schema then sends
+  `pg_notify('vex_changes', …)` naming itself and the transaction, once per
+  transaction that wrote it. From its first followed read on, the engine listens
+  on one connection of its pool (`createPgPool` and `createPglitePool` can; a
+  `PgPool` of your own needs `listen`) and reads again every followed read of a
+  table it is told of. So whatever wrote it shows at once: a vex mutation and
+  what its triggers, cascades, rules and column defaults wrote, raw SQL, another
+  process, an edit by hand. The handler also calls
+  `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every
+  committed mutation, for the rows (below); the engine knows the transaction of
+  each of its writes and does not read a table again for the database's word on
+  it. `engine.invalidate(tables)` stays for a host that knows of a change no
+  table records.
+- **Where the database is not heard** (a table without the trigger, a pool that
+  cannot listen, a pooler in transaction mode, a lost link) the engine reads
+  Postgres's write counts for the followed tables once a minute in one query,
+  and reads again the reads of a table whose count moved: a change shows within
+  about a minute. It says so once with `console.warn`. A read of a
+  [view](#views) follows the tables under it, and a view whose answer moves with
+  the database's clock (`now()`, `current_date`) changes with no write at all:
+  take the day from `$scope`.
 - **What a write leaves alone.** A followed read with a condition
   `column = value` (its own, or a row rule) is not made again by a write whose
   rows all have another value there, before and after it. So give a read of one
@@ -1805,7 +1813,11 @@ type `Refresh`).
 ```typescript
 type LiveRowsConfig = {
   ttlMs?: number;          // how long stored rows are trusted, and how often who follows a read is asked again; default 60_000
-  healMs?: number;         // a re-check reads a followed read's rows again, with nothing written, where they would be older than this by the next one; `ttlMs` is every re-check; default never
+  changes?: {              // where the database's word of what it wrote is heard (Postgres)
+    everyMs?: number;      // how often tables nobody tells of are counted, and a lost link opened again; default 60_000
+    probeMs?: number;      // silence after which a notification is sent round the link to show it carries them; 0 never; default 600_000
+    answerMs?: number;     // how long that notification may take to come back; default 5_000
+  };
   maxEntries?: number;     // default 5_000
   maxBytes?: number;       // JSON length of stored results; default 64 MiB
   maxEntryBytes?: number;  // largest single result stored; default maxBytes / 10
@@ -1816,6 +1828,10 @@ type LiveRowsConfig = {
 A followed read's last rows are kept with its follow for as long as it is
 followed, outside `maxEntries` and the byte bounds: a re-check compares
 against them.
+
+`engine.rows.stop()` ends every follow and closes the listening connection; it
+settles once nothing of the engine's is reading the database. Close a PGlite
+only after it has settled: one closed with a query still out blocks the process.
 
 A reactive entry should `sort`, and reads time from `$scope`, never context:
 context stays what the request said. A delivery whose `onChange` throws is

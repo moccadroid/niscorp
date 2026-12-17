@@ -1,0 +1,303 @@
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { createPglitePool } from '../../src/adapters/pglite/index.js';
+import { createPostgresAdapter, installChangeTriggers } from '../../src/adapters/postgres/index.js';
+import type { ChangeSource } from '../../src/adapters/postgres/index.js';
+import { createMemoryCache } from '../../src/cache/memory.js';
+import { seedCache } from '../../src/cache/seed.js';
+import type { SeedEntry, SeedMutation } from '../../src/cache/seed.js';
+import { createQueryEngine } from '../../src/engine/runtime.js';
+import { handleQuery } from '../../src/handler.js';
+import type { QueryEngine } from '../../src/types.js';
+import type { DatabaseAdapter } from '../../src/adapters/adapter.types.js';
+import type { ScopePolicy } from '../../src/scope/scope.types.js';
+import type { QueryResponse } from '../../src/schemas/request.schema.js';
+import type { PgPool } from '../../src/adapters/postgres/introspect.js';
+import { freshDatabase } from '../fresh-database';
+
+// No minute passes in these tests: what reaches a followed read is what the database told, or what was counted.
+const policy: ScopePolicy = { default: 'allow', entities: {} };
+
+const reading = (fingerprint: string, table: string, fields: string[]): SeedEntry => ({
+  fingerprint,
+  refresh: 'reactive',
+  dsl: { from: [table], fields: fields.map((field) => `${table}.${field}`), sort: [{ field: `${table}.${fields[0] ?? 'id'}`, dir: 'asc' }] },
+});
+
+type World = { db: PGlite; pool: PgPool; engine: QueryEngine; fetches: () => number; warned: string[] };
+
+const engines: QueryEngine[] = [];
+const controller = { current: new AbortController() };
+
+afterEach(async () => {
+  controller.current.abort();
+  controller.current = new AbortController();
+  await Promise.all(engines.splice(0).map((engine) => engine.rows.stop()));
+  vi.restoreAllMocks();
+});
+
+const makeWorld = async (
+  ddl: string,
+  entries: (SeedEntry | SeedMutation)[],
+  { told = true, db = freshDatabase(), source, entities }: { told?: boolean; db?: PGlite; source?: (inner: ChangeSource) => ChangeSource; entities?: string[] } = {},
+): Promise<World> => {
+  if (ddl !== '') await db.exec(ddl);
+  const pool = createPglitePool(db);
+  if (told) await installChangeTriggers(pool);
+  const inner = createPostgresAdapter({ pool });
+  let fetches = 0;
+  const adapter: DatabaseAdapter = {
+    ...inner,
+    execute: (query, params) => {
+      fetches += 1;
+      return inner.execute(query, params);
+    },
+    ...(source !== undefined && inner.changes !== undefined ? { changes: source(inner.changes) } : {}),
+  };
+  const cache = createMemoryCache();
+  await seedCache(cache, entries);
+  const warned: string[] = [];
+  vi.spyOn(console, 'warn').mockImplementation((message: string) => void warned.push(message));
+  const engine = createQueryEngine({
+    adapter,
+    cache,
+    rows: { debounceMs: 1, changes: { everyMs: 50, probeMs: 0, answerMs: 300 } },
+    ...(entities !== undefined ? { config: { entities } } : {}),
+  });
+  engines.push(engine);
+  await engine.introspect();
+  return { db, pool, engine, fetches: () => fetches, warned };
+};
+
+const follow = async (world: World, fingerprint: string): Promise<{ result: unknown; changes: unknown[] }> => {
+  const changes: unknown[] = [];
+  const res = await handleQuery({ engine: world.engine, locked: true, scopePolicy: policy }, { fingerprint, context: {} }, { userId: 'u' }, {
+    signal: controller.current.signal,
+    onChange: (response: QueryResponse) => changes.push(response.result),
+  });
+  expect(res.status).toBe(200);
+  return { result: (res.body as QueryResponse).result, changes };
+};
+
+const write = async (world: World, fingerprint: string, context: Record<string, unknown>): Promise<void> => {
+  const res = await handleQuery({ engine: world.engine, locked: true, scopePolicy: policy, mutations: { client: world.db, policy } }, { fingerprint, context }, { userId: 'u' });
+  expect(res.status).toBe(200);
+};
+
+const shows = async (changes: unknown[], expected: unknown): Promise<void> => {
+  await vi.waitFor(() => expect(changes.at(-1)).toEqual(expected), { timeout: 3_000, interval: 10 });
+};
+
+const COUNTED = `
+  CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
+  CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL REFERENCES coupons (id));
+  CREATE FUNCTION count_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE coupons SET used = used + 1 WHERE id = NEW.coupon; RETURN NULL; END $$;
+  CREATE TRIGGER count_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION count_use();
+  INSERT INTO coupons VALUES ('c1', 0);
+`;
+const COUPONS = reading('coupons/all', 'coupons', ['id', 'used']);
+const USE_COUPON: SeedMutation = { fingerprint: 'coupon-uses/add', mutation: { op: 'insert', table: 'coupon_uses', values: { id: { $context: 'id' }, coupon: { $context: 'coupon' } } } };
+
+describe('the database tells which tables each commit wrote', () => {
+  it('a write made outside vex reaches a followed read', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS]);
+    const open = await follow(world, 'coupons/all');
+    expect(open.result).toEqual([{ id: 'c1', used: 0 }]);
+    await world.db.query(`UPDATE coupons SET used = 7`);
+    await shows(open.changes, [{ id: 'c1', used: 7 }]);
+  });
+
+  it("a vex write whose trigger updates another table reaches that table's followed reads", async () => {
+    const world = await makeWorld(COUNTED, [COUPONS, USE_COUPON]);
+    const open = await follow(world, 'coupons/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await shows(open.changes, [{ id: 'c1', used: 1 }]);
+  });
+
+  it('an insert that meets a conflict fires the update triggers, and what they write is told', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE stock (id TEXT PRIMARY KEY, n INT NOT NULL);
+       CREATE TABLE moves (id SERIAL PRIMARY KEY, what TEXT NOT NULL);
+       CREATE FUNCTION log_move() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO moves (what) VALUES (NEW.id); RETURN NULL; END $$;
+       CREATE TRIGGER log_move AFTER UPDATE ON stock FOR EACH ROW EXECUTE FUNCTION log_move();
+       INSERT INTO stock VALUES ('s1', 1);`,
+      [reading('moves/all', 'moves', ['what'])],
+    );
+    const open = await follow(world, 'moves/all');
+    await world.db.query(`INSERT INTO stock VALUES ('s1', 2) ON CONFLICT (id) DO UPDATE SET n = EXCLUDED.n`);
+    await shows(open.changes, [{ what: 's1' }]);
+  });
+
+  it('a key changed under ON UPDATE CASCADE reaches the reads of the rows that refer to it', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE teams (code TEXT PRIMARY KEY);
+       CREATE TABLE players (id TEXT PRIMARY KEY, team TEXT REFERENCES teams (code) ON UPDATE CASCADE);
+       INSERT INTO teams VALUES ('red'); INSERT INTO players VALUES ('p1', 'red');`,
+      [reading('players/all', 'players', ['id', 'team'])],
+    );
+    const open = await follow(world, 'players/all');
+    await world.db.query(`UPDATE teams SET code = 'blue'`);
+    await shows(open.changes, [{ id: 'p1', team: 'blue' }]);
+  });
+
+  it('a TRUNCATE of two tables reaches both', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY); INSERT INTO a VALUES (1); INSERT INTO b VALUES (2);`,
+      [reading('a/all', 'a', ['id']), reading('b/all', 'b', ['id'])],
+    );
+    const [a, b] = [await follow(world, 'a/all'), await follow(world, 'b/all')];
+    await world.db.query(`TRUNCATE a, b`);
+    await shows(a.changes, []);
+    await shows(b.changes, []);
+  });
+
+  it('a row written to a partition directly, or to an inheritance child, reaches the reads of its parent', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE events (id INT, at DATE NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+       CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+       CREATE TABLE people (id TEXT PRIMARY KEY); CREATE TABLE kids () INHERITS (people);`,
+      [reading('events/all', 'events', ['id']), reading('people/all', 'people', ['id'])],
+    );
+    const [events, people] = [await follow(world, 'events/all'), await follow(world, 'people/all')];
+    await world.db.query(`INSERT INTO events_2026 VALUES (1, '2026-03-01')`);
+    await world.db.query(`INSERT INTO kids VALUES ('k1')`);
+    await shows(events.changes, [{ id: 1 }]);
+    await shows(people.changes, [{ id: 'k1' }]);
+  });
+
+  it('what a rewrite rule writes is told', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE ruled (id INT PRIMARY KEY); CREATE TABLE audit (what INT);
+       CREATE RULE copy AS ON INSERT TO ruled DO ALSO INSERT INTO audit VALUES (NEW.id);`,
+      [reading('audit/all', 'audit', ['what'])],
+    );
+    const open = await follow(world, 'audit/all');
+    await world.db.query(`INSERT INTO ruled VALUES (5)`);
+    await shows(open.changes, [{ what: 5 }]);
+  });
+
+  it('what a column default writes through a function is told', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE counters (name TEXT PRIMARY KEY, n INT NOT NULL); INSERT INTO counters VALUES ('invoice', 0);
+       CREATE FUNCTION next_invoice_no() RETURNS INT LANGUAGE plpgsql AS $$ DECLARE v INT; BEGIN UPDATE counters SET n = n + 1 WHERE name = 'invoice' RETURNING n INTO v; RETURN v; END $$;
+       CREATE TABLE invoices (id TEXT PRIMARY KEY, no INT NOT NULL DEFAULT next_invoice_no());`,
+      [reading('counters/all', 'counters', ['name', 'n']), { fingerprint: 'invoices/add', mutation: { op: 'insert', table: 'invoices', values: { id: { $context: 'id' } } } }],
+    );
+    const open = await follow(world, 'counters/all');
+    await write(world, 'invoices/add', { id: 'i1' });
+    await shows(open.changes, [{ name: 'invoice', n: 1 }]);
+  });
+
+  it('a statement trigger fires on a write that touched no row, and what it writes is told', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE audit_log (id SERIAL PRIMARY KEY, what TEXT NOT NULL);
+       CREATE FUNCTION log_statement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO audit_log (what) VALUES (TG_OP); RETURN NULL; END $$;
+       CREATE TRIGGER log_statement AFTER UPDATE ON notes FOR EACH STATEMENT EXECUTE FUNCTION log_statement();`,
+      [reading('audit/all', 'audit_log', ['what']), { fingerprint: 'notes/edit', mutation: { op: 'update', table: 'notes', set: { body: { $context: 'body' } }, where: { eq: ['notes.id', { $context: 'id' }] } } }],
+    );
+    const open = await follow(world, 'audit/all');
+    await write(world, 'notes/edit', { id: 'nobody', body: 'x' });
+    await shows(open.changes, [{ what: 'UPDATE' }]);
+  });
+
+  it('a cascade through a table the engine was not given still reaches the reads past it', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE projects (id TEXT PRIMARY KEY);
+       CREATE TABLE milestones (id TEXT PRIMARY KEY, project TEXT REFERENCES projects (id) ON DELETE CASCADE);
+       CREATE TABLE tasks (id TEXT PRIMARY KEY, milestone TEXT REFERENCES milestones (id) ON DELETE CASCADE);
+       INSERT INTO projects VALUES ('p1'); INSERT INTO milestones VALUES ('m1', 'p1'); INSERT INTO tasks VALUES ('t1', 'm1');`,
+      [reading('tasks/all', 'tasks', ['id']), { fingerprint: 'projects/remove', mutation: { op: 'delete', table: 'projects', where: { eq: ['projects.id', { $context: 'id' }] } } }],
+      { entities: ['projects', 'tasks'] },
+    );
+    const open = await follow(world, 'tasks/all');
+    await write(world, 'projects/remove', { id: 'p1' });
+    await shows(open.changes, []);
+  });
+
+  it("another engine's write on the same database reaches this one's followed reads", async () => {
+    const db = freshDatabase();
+    const first = await makeWorld(COUNTED, [COUPONS], { db });
+    const second = await makeWorld('', [USE_COUPON], { db, told: false });
+    const open = await follow(first, 'coupons/all');
+    await write(second, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await shows(open.changes, [{ id: 'c1', used: 1 }]);
+  });
+
+  it("the engine's own write that cannot change a read is not read again when the database tells of it", async () => {
+    const world = await makeWorld(
+      `CREATE TABLE notes (id TEXT PRIMARY KEY, owner TEXT NOT NULL); INSERT INTO notes VALUES ('n1', 'ada');`,
+      [
+        { fingerprint: 'notes/ada', refresh: 'reactive', dsl: { from: ['notes'], fields: ['notes.id'], filter: { eq: ['notes.owner', 'ada'] } } },
+        { fingerprint: 'notes/add', mutation: { op: 'insert', table: 'notes', values: { id: { $context: 'id' }, owner: { $context: 'owner' } } } },
+      ],
+    );
+    const open = await follow(world, 'notes/ada');
+    const before = world.fetches();
+    await write(world, 'notes/add', { id: 'n2', owner: 'ben' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(world.fetches()).toBe(before);
+    expect(open.changes).toEqual([]);
+  });
+});
+
+describe('where the database is not heard, its write counts are read', () => {
+  it('a table without the trigger is counted while the rest are told', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS], { told: false });
+    const open = await follow(world, 'coupons/all');
+    await vi.waitFor(() => expect(world.warned.some((message) => /does not tell of \(.*\bcoupons\b/.test(message))).toBe(true));
+    await world.db.query(`UPDATE coupons SET used = 3`);
+    await shows(open.changes, [{ id: 'c1', used: 3 }]);
+  });
+
+  it('a pool that cannot listen counts', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS], { source: ({ listen: _, ...rest }) => rest });
+    const open = await follow(world, 'coupons/all');
+    expect(world.warned.some((message) => message.includes('not telling this process'))).toBe(true);
+    await world.db.query(`UPDATE coupons SET used = 4`);
+    await shows(open.changes, [{ id: 'c1', used: 4 }]);
+  });
+
+  it('a link that takes LISTEN and passes nothing on is found out, and counted', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS], { source: (inner) => ({ ...inner, listen: (_heard, lost) => inner.listen!(() => {}, lost) }) });
+    const open = await follow(world, 'coupons/all');
+    await vi.waitFor(() => expect(world.warned.some((message) => message.includes('not telling this process'))).toBe(true));
+    await world.db.query(`UPDATE coupons SET used = 5`);
+    await shows(open.changes, [{ id: 'c1', used: 5 }]);
+  });
+
+  it('a link that is lost is counted meanwhile, listened to again, and what was written meanwhile is read', async () => {
+    const losses: (() => void)[] = [];
+    let listens = 0;
+    const world = await makeWorld(COUNTED, [COUPONS], {
+      source: (inner) => ({
+        ...inner,
+        listen: (heard, lost) => {
+          listens += 1;
+          losses.push(lost);
+          return inner.listen!(heard, lost);
+        },
+      }),
+    });
+    const open = await follow(world, 'coupons/all');
+    await world.db.query(`UPDATE coupons SET used = 6`);
+    await shows(open.changes, [{ id: 'c1', used: 6 }]);
+    losses[0]?.();
+    await world.db.query(`UPDATE coupons SET used = 8`);
+    await shows(open.changes, [{ id: 'c1', used: 8 }]);
+    await vi.waitFor(() => expect(listens).toBe(2));
+    await world.db.query(`UPDATE coupons SET used = 9`);
+    await shows(open.changes, [{ id: 'c1', used: 9 }]);
+  });
+});
+
+describe('installChangeTriggers', () => {
+  it('has every table told once, and one made later told at the next run', async () => {
+    const db = freshDatabase();
+    await db.exec(`CREATE TABLE a (id INT); CREATE TABLE b (id INT);`);
+    const pool = createPglitePool(db);
+    expect((await installChangeTriggers(pool)).sort()).toEqual(['a', 'b']);
+    expect(await installChangeTriggers(pool)).toEqual([]);
+    await db.exec(`CREATE TABLE c (id INT)`);
+    expect(await installChangeTriggers(pool)).toEqual(['c']);
+  });
+});

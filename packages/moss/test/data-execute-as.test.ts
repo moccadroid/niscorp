@@ -118,7 +118,7 @@ describe('executeAs — a write that would move a row out of its update rule', (
   });
 
   it('runs as the update alone with checkMovedRows: false', async () => {
-    expect(await move(false)).toEqual(['UPDATE notes SET studio_id = $1 WHERE (notes.id = $2 AND notes.studio_id = $3) RETURNING *']);
+    expect(await move(false)).toEqual(['UPDATE notes SET studio_id = $1 WHERE (notes.id = $2 AND notes.studio_id = $3) RETURNING *, pg_current_xact_id()::text AS "vex:transaction"']);
   });
 });
 

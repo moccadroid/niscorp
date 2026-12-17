@@ -95,7 +95,7 @@ describe('without answerReadableRows', () => {
       { fingerprint: 'tasks/rename', context: { id: 't2', title: 'as today' } },
       { userId: 'u1', tenantId: 'A' },
     );
-    expect(statements).toEqual([{ sql: 'UPDATE tasks SET title = $1 WHERE (tasks.id = $2 AND tasks.tenant_id = $3) RETURNING *', params: ['as today', 't2', 'A'] }]);
+    expect(statements).toEqual([{ sql: 'UPDATE tasks SET title = $1 WHERE (tasks.id = $2 AND tasks.tenant_id = $3) RETURNING *, pg_current_xact_id()::text AS "vex:transaction"', params: ['as today', 't2', 'A'] }]);
     expect(out.body).toMatchObject({ result: { id: 't2', owner_id: 'u2', title: 'as today' } });
     expect(seen.map((event) => event.writes)).toMatchObject([[{ table: 'tasks', op: 'update', rows: [{ id: 't2' }] }]]);
   });

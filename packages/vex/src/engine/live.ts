@@ -1,6 +1,7 @@
 import type { Row } from '../adapters/adapter.types.js';
 import { hashText } from '../utils/canonical.js';
 import type { Place } from './affects.js';
+import type { ChangeFeedConfig } from './changes.js';
 
 // Stored rows are a cache: evicting one costs a query and breaks nothing. A
 // follow is not one, and ends only when its last follower's signal aborts, so
@@ -9,8 +10,8 @@ import type { Place } from './affects.js';
 
 export type LiveRowsConfig = {
   ttlMs?: number;
-  /** A re-check reads a followed read's rows again, though nothing wrote, where they would be older than this by the next re-check. Left out, never. */
-  healMs?: number;
+  /** How the database's word of what it wrote is kept heard (Postgres). */
+  changes?: ChangeFeedConfig;
   maxEntries?: number;
   /** Measured as the length of each result's JSON. */
   maxBytes?: number;
@@ -59,6 +60,8 @@ export type LiveRows = {
   follow: (key: string, source: RowsSource, rows: Row[], follower: RowsFollower, signal: AbortSignal) => void;
   /** `concerned` says which of the followed reads of these tables are asked again. Left out, all of them. */
   invalidate: (tables: readonly string[], concerned?: (places: readonly Place[] | undefined) => boolean) => void;
+  /** The tables some followed read reads. */
+  followed: () => string[];
   stats: () => LiveRowsStats;
   stop: () => void;
 };
@@ -100,7 +103,6 @@ export const createLiveRows = (
   now: () => number = Date.now,
 ): LiveRows => {
   const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
-  const healMs = config.healMs ?? Infinity;
   const maxEntries = config.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxBytes = config.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxEntryBytes = config.maxEntryBytes ?? Math.floor(maxBytes / 10);
@@ -270,12 +272,10 @@ export const createLiveRows = (
     if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
   };
 
-  // Rows nothing has written over since they were read are what a re-check would read again. Their age
-  // is weighed as it will be at the next re-check, which comes a little less than a TTL after their read
-  // finished: `healMs` equal to the TTL reads them at every re-check.
+  // Rows nothing has written over since they were read are what a re-check would read again.
   const unwrittenRows = (key: string): Fetched | undefined => {
     const latest = follows.get(key)?.latest;
-    return latest !== undefined && unchanged(latest.tables, latest.seen) && now() - latest.at + ttlMs <= healMs ? latest : undefined;
+    return latest !== undefined && unchanged(latest.tables, latest.seen) ? latest : undefined;
   };
 
   const join = (follower: Following, source: RowsSource): void => {
@@ -314,8 +314,7 @@ export const createLiveRows = (
 
   // Once per TTL: who is following may read something else by now (a day
   // passed, a role was lost). The rows are read again only where that moved
-  // the follower to another key, a write moved their tables, or they are older
-  // than `healMs`.
+  // the follower to another key, or a write moved their tables.
   const recheck = (follow: Follow): void => {
     const asked: Recheck = { since: fetches, refetched: new Map() };
     for (const follower of follow.followers) follower.recheck(asked);
@@ -420,5 +419,5 @@ export const createLiveRows = (
     for (const { followers } of follows.values()) for (const follower of followers) end(follower);
   };
 
-  return { read, follow, invalidate, stats, stop };
+  return { read, follow, invalidate, followed: () => [...followsByTable.keys()], stats, stop };
 };

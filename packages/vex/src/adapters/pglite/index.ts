@@ -12,6 +12,7 @@ type PgliteQuery = (
 type PgliteLike = {
   query: PgliteQuery;
   transaction?: <T>(fn: (tx: { query: PgliteQuery }) => Promise<T>) => Promise<T>;
+  listen?: (channel: string, callback: (payload: string) => void) => Promise<() => Promise<void>>;
 };
 
 export const createPglitePool = (db: PgliteLike, parsers?: TypeParsers): PgPool => {
@@ -24,6 +25,8 @@ export const createPglitePool = (db: PgliteLike, parsers?: TypeParsers): PgPool 
   // method that needs its receiver.
   if (db.transaction !== undefined)
     pool.transaction = (fn) => db.transaction!((tx) => fn({ query: (text, values) => tx.query(text, values, options) }));
+  // PGlite runs in this process: its link cannot be lost.
+  if (db.listen !== undefined) pool.listen = (channel, heard) => db.listen!(channel, heard);
 
   return pool;
 };

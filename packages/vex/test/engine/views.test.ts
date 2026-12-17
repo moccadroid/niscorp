@@ -59,8 +59,8 @@ const engineOf = (db: PGlite, views?: readonly string[], cache = createMemoryCac
   return engine;
 };
 
-afterEach(() => {
-  for (const engine of engines.splice(0)) engine.rows.stop();
+afterEach(async () => {
+  await Promise.all(engines.splice(0).map((engine) => engine.rows.stop()));
 });
 
 const allow: ScopePolicy = { default: 'allow', entities: {} };

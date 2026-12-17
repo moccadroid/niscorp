@@ -396,13 +396,15 @@ const movedRefusal = (table: string, rule: ScopeMatch): VexScopeError =>
   );
 
 const READABLE = 'vex:readable';
+const TRANSACTION = 'vex:transaction';
 
 type Readable = ScopeMatch[] | 'all' | 'none';
 
 const returning = (readable: Readable, ctx: WriteContext): string => {
-  if (readable === 'all') return ' RETURNING *';
-  if (readable === 'none') return ` RETURNING *, FALSE AS "${READABLE}"`;
-  return ` RETURNING *, (${readable.map((r) => `${sqlName(r.match)} ${scopeSlot(r, ctx)}`).join(' AND ')}) AS "${READABLE}"`;
+  const transaction = `pg_current_xact_id()::text AS "${TRANSACTION}"`;
+  if (readable === 'all') return ` RETURNING *, ${transaction}`;
+  if (readable === 'none') return ` RETURNING *, ${transaction}, FALSE AS "${READABLE}"`;
+  return ` RETURNING *, ${transaction}, (${readable.map((r) => `${sqlName(r.match)} ${scopeSlot(r, ctx)}`).join(' AND ')}) AS "${READABLE}"`;
 };
 
 // The read rules' scope slots come after the statement's own: `ownSlots` is
@@ -543,7 +545,16 @@ const pinnedRules = (m: ResolvedMutation, policy: ScopePolicy): ScopeMatch[] => 
   return gate.rules.flatMap((r) => ('match' in r && !stamped.has(r.match) ? [r] : []));
 };
 
-export type WriteResult = { table: string; op: 'insert' | 'update' | 'delete'; rows: Row[]; readable?: Row[]; /** What is known of the rows as they stood before. Left out where other rows may have changed too. */ before?: Row[] };
+export type WriteResult = {
+  table: string;
+  op: 'insert' | 'update' | 'delete';
+  rows: Row[];
+  readable?: Row[];
+  /** What is known of the rows as they stood before. Left out where other rows may have changed too. */
+  before?: Row[];
+  /** The id of the transaction that wrote the rows, as the database tells it. Left out when no row was written. */
+  transaction?: string;
+};
 
 // A plain insert answers the row it created: nothing in it is anybody else's.
 const readableRules = (m: ResolvedMutation, policy: ScopePolicy): Readable => {
@@ -634,18 +645,22 @@ export const executeWrites = async (client: MutationClient, def: MutationDefinit
         if (broken !== undefined) throw movedRefusal(c.table, broken);
       }
       const res = await q.query(c.sql, await bindParams(c, results));
-      const result = (rows: Row[]): WriteResult => ({ table: c.table, op: c.op, rows, ...(c.before === undefined ? {} : { before: c.before(rows) }) });
-      if (!c.marked) {
-        results.push(result(res.rows as Row[]));
-        continue;
-      }
       const rows: Row[] = [];
       const readable: Row[] = [];
-      for (const { [READABLE]: seen, ...row } of res.rows as Row[]) {
+      let transaction: unknown;
+      for (const { [READABLE]: seen, [TRANSACTION]: id, ...row } of res.rows as Row[]) {
         rows.push(row);
+        transaction = id;
         if (seen === true) readable.push(row);
       }
-      results.push({ ...result(rows), readable });
+      results.push({
+        table: c.table,
+        op: c.op,
+        rows,
+        ...(c.before === undefined ? {} : { before: c.before(rows) }),
+        ...(typeof transaction === 'string' ? { transaction } : {}),
+        ...(c.marked ? { readable } : {}),
+      });
     }
     return results;
   };

@@ -109,7 +109,7 @@ type Write = { scope?: Record<string, unknown>; policy?: ScopePolicy; context?: 
 // How often the read was asked again after the write, and what its follower was told.
 const after = async (read: Read, write: MutationDefinition, by: Write = {}, adapter: DatabaseAdapter = inner): Promise<{ asked: number; told: unknown }> => {
   await db.exec(`SET session_replication_role = replica; TRUNCATE ${ALL.join(', ')} CASCADE; ${ROWS} SET session_replication_role = origin;`);
-  engine?.rows.stop();
+  await engine?.rows.stop();
   const fields = read.fields ?? [`${read.from[0]}.id`, `${read.from[0]}.body`];
   const dsl: SeedEntry['dsl'] = { from: read.from, fields, ...(read.filter === undefined ? {} : { filter: read.filter }) };
   const cache = createMemoryCache();

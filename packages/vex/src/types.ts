@@ -78,7 +78,8 @@ export type QueryEngine = {
   readonly scopePolicy?: ScopePolicy;
   // `writes`, where they are all that changed these tables: a reactive read none of them can have changed is not asked again.
   invalidate: (tables: readonly string[], writes?: readonly WriteResult[]) => void;
-  rows: { stats: () => LiveRowsStats; stop: () => void };
+  /** `stop` ends every follow, and settles once nothing of the engine's is left reading the database. */
+  rows: { stats: () => LiveRowsStats; stop: () => Promise<void> };
 };
 
 export type ExecuteOptions = {

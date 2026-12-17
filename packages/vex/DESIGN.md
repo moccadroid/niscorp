@@ -553,33 +553,56 @@ poison it: rows fetched by a read that started before a write and finished
 after it carry the versions from before, so they are stale the moment they
 land, and a new read does not join that fetch.
 
-**Who invalidates: the handler, after every committed mutation** —
-`engine.invalidate(tablesChangedBy(writes, schema), writes)`. It sits there, and not in
-any host's observer, because this is the one door every vex write passes: an
-HTTP request, a host's in-process machinery write, a reflex's effect. A read
-that heard about only some writes would be live only sometimes, which is worse
-than a snapshot that says what it is. `tablesChangedBy` adds, for a delete or an update,
-every table that references the row, transitively — a cascade changes
-rows vex never wrote, and a relation carries the reference but not its rule,
-so a delete or an update of a table whose foreign keys pass that operation on
-is assumed to reach them all (over-telling costs a refetch;
-under-telling leaves a screen stale). It adds too what the database writes
-besides the statement: what a trigger of a written table writes (the Postgres
-adapter reads each trigger's body, `effectsOf`, for the tables it names after
-`INSERT INTO`, `UPDATE`, `DELETE FROM` and `MERGE INTO`, by the operations that
-fire it), the update triggers of an insert (one that met a conflict fires
-them), and the partitions, inheritance children and parents whose rows a
-written table shares. Each table reached is followed on the same way, and a
-read of one the statement did not write is asked again at once: no condition
-of the statement's rows can rule it out. What it cannot place is taken to write every
-table: a table with a rewrite rule, and a body it cannot read, or that runs
-`EXECUTE` or `TRUNCATE`, writes a table of another schema, or names a function
-or view of the app's schema (an extension's function installed there too). A
-trigger counter
-(a tally kept under `FOR UPDATE`, a stock decremented in place) stays in the
-database, where it is atomic, and its screens still follow it. Writes vex never
-sees — raw SQL, another process — are not invalidations; a host that makes them
-calls `engine.invalidate` itself, or sets `rows.healMs`.
+**Who invalidates: the database, for every commit; the handler, at once and row
+by row, for vex's own writes.** Each table of the schema tells: a statement
+trigger, `vex_changed`, installed by `installChangeTriggers` (moss runs it in
+`nisc migrate`, and at boot under `migrations: 'apply'`), sends
+`pg_notify('vex_changes', …)` with the table and the transaction for each table
+a committed transaction wrote. Postgres folds a transaction's notifications for
+one table into one, and sends none for a transaction rolled back. The engine
+listens on one connection of its pool from its first followed read on, before
+that read is fetched, so nothing written after the fetch goes unheard, and it
+reads again every followed read of a table it is told of, and of the
+partitions, inheritance children and parents that share its rows. Nothing is
+parsed: whatever wrote the rows is told the same way, a trigger, a cascade, a
+rewrite rule, a column default, raw SQL, another process, an edit by hand.
+
+The handler still calls `engine.invalidate(tablesChangedBy(writes, schema),
+writes)` after every committed mutation, because it knows more than the table:
+the rows, which let a write that cannot change a read pass it by (below). It
+sits there, and not in any host's observer, because this is the one door every
+vex write passes. Each vex write answers its transaction's id
+(`pg_current_xact_id()` in its `RETURNING`), and the engine notes which tables
+that transaction wrote through vex; when the database tells of those tables,
+they were weighed already. What the same transaction wrote elsewhere, a
+trigger's table or a cascade's, is read again like anybody's write. The
+database's word is weighed 10 ms after it arrives, because the write's own
+answer comes on another connection and can come after it; one later still costs
+a read too many, never one too few. A write whose answer has no row has no id,
+and is weighed as somebody else's.
+
+Where the database is not heard, its own write counts are read instead: a table
+without the trigger (an app on `migrations: 'verify'` before `nisc migrate`), a
+pool that cannot listen, a pooler in transaction mode (it takes `LISTEN` and
+passes nothing on), a link lost. Once a minute (`rows.changes.everyMs`) one
+query reads `pg_stat_user_tables` (rows inserted, updated, deleted, live, dead)
+for the followed tables not told, and a table whose count moved has its followed
+reads read again. A table counted for the first time is read again once, for
+what was written before it was counted. A server publishes a transaction's
+counts within seconds of its commit, so a change shows within about a minute, as
+every change did before. A notification sent round the link shows it carries
+them: when it is opened, and after 10 minutes of silence (`changes.probeMs`); a
+pooler that swallows them is found so, and is counted. When a lost link is back,
+every followed read is read once.
+
+What it costs: each write some 40 µs more, one notification per table per
+transaction. Commits that notify pass Postgres's notification queue one at a
+time: some 13,000–15,000 a second measured on a local disk, about one per disk
+flush on network storage. The engine keeps one connection of its pool while
+anything is followed. An idle server with screens open sends nothing, apart from
+the check of a silent link. A trigger counter (a tally kept under `FOR UPDATE`,
+a stock decremented in place) stays in the database, where it is atomic, and its
+screens follow it.
 
 **A followed read is not asked again by a write that cannot have changed it**
 (`engine/affects.ts`). Most tables carry everybody's rows, and most followed
@@ -619,13 +642,15 @@ Everything rests on what is known of the write, and what is not known asks:
   Text under a nondeterministic collation, the column's or a unique index's, is
   not compared.
 
-What this gives up: a row changed by something vex never saw used to show up
-early when an unrelated write to the same table happened to ask. It now waits
-for the re-check, which is what was promised. The same goes for what Postgres
-does not let vex see from a write: a function of the app's behind a column
-default, a row security policy, an operator, a cast or a trigger's `WHEN` that
-writes to other rows of a table, a built-in that runs a text as SQL
-(`query_to_xml`), and a trigger added after the introspection.
+What this gives up: the database's word on a table vex's own write wrote is
+taken as said already, so other rows of that same table, changed by what Postgres
+does not let vex see from the write, wait for the next write to that table that
+reaches the read, or for the screen to be opened again: a function of the app's
+behind a column default, a row security policy, an operator, a cast or a
+trigger's `WHEN` that writes to other rows of the table it is on, a built-in that
+runs a text as SQL (`query_to_xml`), and a trigger added after the
+introspection (`nisc migrate` has every followed read read once, but the engine
+learns what the new trigger does only at its next start).
 
 **Followed reads refetch once per burst** (`debounceMs`, trailing) — thirty
 writes are one query — and fetches are numbered, so a slow refetch landing
@@ -656,14 +681,10 @@ were meanwhile:
 The re-check used to read the rows again every time, bypassing what was
 stored, so a lost invalidation healed within one TTL. That was a query per
 followed key per minute, all day, for a screen nobody touched: on a one-process
-app whose writes all pass vex it never once found anything. A write vex does
-not see is now the host's to announce (`engine.invalidate`), and a host that
-cannot announce them all — raw SQL, another process — sets `healMs`: rows that would be older than it by the next
-re-check are read again, which gives back the old behaviour at the rate it
-chooses (`healMs` equal to the TTL is every re-check). A
-view whose answer moves with the database's clock (`now()`, `current_date`)
-changes with no write at all: take the day from `$scope`, which moves the read
-at the minute, rather than leave it to `healMs`.
+app whose writes all pass vex it never once found anything. What it was there
+for, a write vex did not see, the database now tells (above). A view whose
+answer moves with the database's clock (`now()`, `current_date`) changes with no
+write at all: take the day from `$scope`, which moves the read at the minute.
 
 The re-check belongs to the key, not to the follower: everybody on one key is
 asked in one pass, each in the async context they followed from, and those who
@@ -1085,9 +1106,6 @@ byte for byte, so nothing a cache already holds under one has moved.
 - ~~Intent-aware positive caching~~ — superseded: collisions did bite, and the
   answer is identity, not intent-matching. See **Cache v2 — fingerprints**.
 - Cross-process cache coherence for the tiered backend (an L1 TTL refresh).
-- Cross-process invalidation for reactive reads — a host carries
-  `engine.invalidate` between processes (moss's fabric); until then a host with
-  several processes sets `rows.healMs`, which bounds the staleness.
 - Adapter-owned vector serialization — the pgvector `[...]` literal is currently
   formed in the generic binding step; a second adapter would move it behind the
   adapter.

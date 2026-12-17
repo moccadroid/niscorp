@@ -53,9 +53,9 @@ export const WriteEffectsSchema = z.object({
   rewrites: z.object({ insert: z.array(z.string()), update: z.array(z.string()) }),
   // Columns in which two texts can be spelled differently and count as one.
   loose: z.array(z.string()),
-  // What a trigger of the table writes elsewhere: a write of `on` here may make writes of `ops` to `table`.
-  triggered: z.array(z.object({ on: WriteOpSchema, table: z.string(), ops: z.array(WriteOpSchema) })).optional(),
-  // The tables whose rows are rows of this one, or the other way: a partition or an inheritance child and its parent.
+  // Whether the database tells \`vex_changes\` of each write to the table.
+  told: z.boolean().optional(),
+  // A partition or inheritance child and its parent: the rows of one are rows of the other.
   sharesRowsWith: z.array(z.string()).optional(),
 });
 

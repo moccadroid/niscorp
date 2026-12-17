@@ -5,6 +5,7 @@ import { introspectPostgres } from './introspect.js';
 import type { PgPool } from './introspect.js';
 import { compileQuery } from './compile.js';
 import { enforcementFor, type TimeoutEnforcement } from './statement-timeout.js';
+import { changeSourceOf } from './changes.js';
 
 export type PostgresAdapterConfig = {
   pool: PgPool;
@@ -99,5 +100,6 @@ export const createPostgresAdapter = (config: PostgresAdapterConfig): DatabaseAd
     execute,
     capabilities,
     limitReads,
+    changes: changeSourceOf(pool, schema),
   };
 };

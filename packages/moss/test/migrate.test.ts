@@ -7,6 +7,7 @@ import type { Sequence } from '@niscorp/strata';
 import { defineApp } from '../src/manifest';
 import { createServer } from '../src/server';
 import { migrateTables } from '../src/data/migrate';
+import { createDataLayer } from '../src/data/engine';
 import type { NiscRuntime } from '../src/runtime';
 import { pristineDatabases } from './pristine-database';
 
@@ -61,6 +62,28 @@ const quietly = async <T>(run: () => Promise<T>): Promise<T> => {
 };
 
 describe('migrateTables — the step', () => {
+  it('leaves every table telling a running server what was written, so a write made outside it reaches a followed read', async () => {
+    const { runtimeOf, pool } = database();
+    const told = async (): Promise<number> =>
+      Number((await pool.query(`SELECT count(*) AS n FROM pg_trigger WHERE tgname = 'vex_changed' AND tgrelid = 'notes'::regclass`)).rows[0]?.['n']);
+    await migrateTables(runtimeOf(tables(NOTES)), appOf(read('notes/all', 'id', 'body'), add('body')), { dryRun: true });
+    await pool.query(`CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, body text NOT NULL, stars integer)`);
+    expect(await told()).toBe(0);
+    await pool.query(`DROP TABLE notes`);
+    await migrateTables(runtimeOf(tables(NOTES)), appOf(read('notes/all', 'id', 'body'), add('body')));
+    expect(await told()).toBe(1);
+
+    const layer = await createDataLayer({ pool, cache: createMemoryCache() });
+    await layer.engine.cache.set('notes/all', { kind: 'ok', dsl: { from: ['notes'], fields: ['notes.body'] }, refresh: 'reactive', requestHash: 'written-here', createdAt: 0 });
+    const seen: unknown[] = [];
+    const open = new AbortController();
+    await layer.engine.execute({ fingerprint: 'notes/all', context: {} }, { signal: open.signal, onChange: (response) => seen.push(response.result), callerNow: () => ({}) });
+    await pool.query(`INSERT INTO notes (body) VALUES ('from elsewhere')`);
+    await vi.waitFor(() => expect(seen).toEqual([[{ body: 'from elsewhere' }]]), { timeout: 3_000 });
+    open.abort();
+    await layer.engine.rows.stop();
+  });
+
   it("runs every owner's tables, the app's own with them — and a verifying boot then starts, with the views and extensions the app lists", async () => {
     const { runtimeOf } = database();
     const app = defineApp({ ...appOf(read('notes/all', 'id', 'body'), add('body')), charter: { public: { actions: [], data: ['note_bodies.read'] } }, views: ['note_bodies'], viewExtensions: ['plpgsql'] });
@@ -250,12 +273,14 @@ describe('migrateTables — the step', () => {
     // One release, stepped twice at once: the other run gets the lock first.
     const dropped = { description: 'stars go', steps: [sql('ALTER TABLE notes DROP COLUMN stars')] };
     const runtime = runtimeOf(tables(NOTES, dropped));
+    let first = true;
     const waited: NiscRuntime = {
       ...runtime,
       pool: {
         ...runtime.pool,
         transaction: async (fn) => {
-          expect((await migrateTables(runtime, app, { allowRemoval: true })).removed).toEqual(['notes.stars']);
+          if (first) expect((await migrateTables(runtime, app, { allowRemoval: true })).removed).toEqual(['notes.stars']);
+          first = false;
           if (runtime.pool.transaction === undefined) throw new Error('the test pool transacts');
           return runtime.pool.transaction(fn);
         },

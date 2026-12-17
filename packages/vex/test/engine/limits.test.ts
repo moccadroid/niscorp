@@ -54,14 +54,14 @@ describe('limits — a seeded entry gets the limit its author wrote', () => {
     const response = await replay(engine, 'people/book');
     expect(rowsOf(response)).toBe(10);
     expect(cutWarnings(response)).toEqual([]);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a seeded entry that states no limit still gets the default', async () => {
     const { engine, cache } = await world();
     await seed(cache, 'people/unbounded', all);
     expect(rowsOf(await replay(engine, 'people/unbounded'))).toBe(5);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('capAuthored: true clamps it again', async () => {
@@ -70,14 +70,14 @@ describe('limits — a seeded entry gets the limit its author wrote', () => {
     const response = await replay(engine, 'people/book');
     expect(rowsOf(response)).toBe(8);
     expect(cutWarnings(response)).toHaveLength(1);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a reactive entry is read with its own limit too', async () => {
     const { engine, cache } = await world();
     await seed(cache, 'people/live', { ...all, limit: 10 }, { refresh: 'reactive' });
     expect(rowsOf(await replay(engine, 'people/live'))).toBe(10);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });
 
@@ -90,7 +90,7 @@ describe('limits — the same over the durable cache, where an entry is read bac
     const generated = pinOf(await engine.execute({ intent: 'everybody', shape, context: {} }));
     await handleFingerprintPatch({ engine }, generated, { protected: true });
     expect(rowsOf(await replay(engine, generated))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });
 
@@ -103,14 +103,14 @@ describe('limits — a generated query stays under maxLimit, however it is store
     const first = await engine.execute(ask);
     expect(rowsOf(first)).toBe(8);
     expect(rowsOf(await replay(engine, pinOf(first)))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('into a slot the caller named', async () => {
     const { engine } = await world(undefined, big);
     expect(rowsOf(await engine.execute({ ...ask, fingerprint: 'mine/slot' }))).toBe(8);
     expect(rowsOf(await replay(engine, 'mine/slot'))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('protected afterwards — the one field a wire call can change', async () => {
@@ -118,7 +118,7 @@ describe('limits — a generated query stays under maxLimit, however it is store
     const fingerprint = pinOf(await engine.execute(ask));
     expect((await handleFingerprintPatch({ engine }, fingerprint, { protected: true })).status).toBe(200);
     expect(rowsOf(await replay(engine, fingerprint))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a request that carries `protected` and `requestHash` itself changes nothing', async () => {
@@ -127,21 +127,21 @@ describe('limits — a generated query stays under maxLimit, however it is store
     const forged = { fingerprint, context: {}, protected: true, requestHash: null, kind: 'ok' };
     expect(rowsOf(await engine.execute(forged))).toBe(8);
     expect(rowsOf(await replay(engine, fingerprint))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a row the host stored itself, protected and with no request hash, is the host\'s as a seeded one is', async () => {
     const { engine, cache } = await world();
     await cache.set('host/stored', { kind: 'ok', dsl: big, shape, createdAt: Date.now(), protected: true });
     expect(rowsOf(await replay(engine, 'host/stored'))).toBe(10);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a stored row with no request hash that nobody protected', async () => {
     const { engine, cache } = await world();
     await cache.set('legacy/row', { kind: 'ok', dsl: big, shape, createdAt: Date.now() });
     expect(rowsOf(await replay(engine, 'legacy/row'))).toBe(8);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a seeded entry somebody unprotected is clamped until it is seeded again', async () => {
@@ -151,14 +151,14 @@ describe('limits — a generated query stays under maxLimit, however it is store
     expect(rowsOf(await replay(engine, 'people/book'))).toBe(8);
     await seed(cache, 'people/book', big);
     expect(rowsOf(await replay(engine, 'people/book'))).toBe(10);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('compile(), which no stored entry stands behind, clamps as it did', async () => {
     const { engine } = await world();
     expect(engine.compile(big).sql).toMatch(/LIMIT 8$/);
     expect(engine.compile(all).sql).toMatch(/LIMIT 5$/);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });
 
@@ -170,7 +170,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     const response = await replay(engine, 'people/unbounded');
     expect(cutWarnings(response)).toEqual(["This list states no limit, so it ran with the engine's defaultLimit of 5, and exactly 5 rows came back — it may have been cut. State a `limit`."]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[vex] "people/unbounded": This list states no limit'));
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('the maximum cut a generated one, and the line names both numbers', async () => {
@@ -178,7 +178,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const response = await engine.execute({ intent: 'everybody', shape, context: {} });
     expect(cutWarnings(response)).toEqual(["This query asks for 10 rows, the engine's maxLimit is 8, and exactly 8 came back — the list may have been cut. Raise `maxLimit` to read more."]);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('says nothing when the author\'s own limit ended the list', async () => {
@@ -190,7 +190,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     expect(cutWarnings(await replay(engine, 'people/five'))).toEqual([]);
     expect(cutWarnings(await replay(engine, 'people/three'))).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('says nothing when fewer rows came back than the engine\'s number', async () => {
@@ -199,7 +199,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     const response = await replay(engine, 'people/unbounded');
     expect(rowsOf(response)).toBe(PEOPLE);
     expect(cutWarnings(response)).toEqual([]);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('says nothing for a single-row answer, which uses one row and cannot be cut', async () => {
@@ -210,7 +210,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     expect(response.result).toEqual({ id: 1 });
     expect(cutWarnings(response)).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('the console hears it once per entry; the reply says it every time', async () => {
@@ -223,7 +223,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     expect(warn).toHaveBeenCalledTimes(1);
     await replay(engine, 'people/also');
     expect(warn).toHaveBeenCalledTimes(2);
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a query nobody named is told in its reply and not on the console', async () => {
@@ -232,7 +232,7 @@ describe('limits — the reply says when the engine\'s number may have ended the
     const response = await engine.execute({ intent: 'everybody', shape, context: {} });
     expect(cutWarnings(response)).toHaveLength(1);
     expect(warn).not.toHaveBeenCalled();
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('a followed list says so when it grows to the engine\'s number, and stops when it shrinks', async () => {
@@ -261,6 +261,6 @@ describe('limits — the reply says when the engine\'s number may have ended the
     expect(rowsOf(shrunk)).toBe(6);
     expect(cutWarnings(shrunk)).toEqual([]);
     following.abort();
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });

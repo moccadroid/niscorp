@@ -18,6 +18,8 @@ export type PgPool = {
   query: PgQuery;
   transaction?: <T>(fn: (tx: { query: PgQuery }) => Promise<T>) => Promise<T>;
   statementTimeouts?: false;
+  /** Hears a channel's notifications on a connection of its own until the returned function is called. `lost` is called once if that connection ends. */
+  listen?: (channel: string, heard: (payload: string) => void, lost: () => void) => Promise<() => Promise<void>>;
 };
 
 const normalizeType = (pgType: string): NormalizedType => {

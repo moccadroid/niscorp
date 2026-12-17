@@ -5,7 +5,7 @@ export { executeQuery, buildContextContract, findMissingContext } from './engine
 export { pruneOptional, presenceOf, optionalKeysOf } from './engine/optional.js';
 export { viewMisfits } from './engine/views.js';
 
-export { createPostgresAdapter } from './adapters/postgres/index.js';
+export { createPostgresAdapter, installChangeTriggers } from './adapters/postgres/index.js';
 export { compileFilter, compileFieldOrValue } from './adapters/postgres/operators.js';
 export type { CompilationContext } from './adapters/postgres/operators.js';
 
@@ -36,6 +36,7 @@ export type { Refresh } from './cache/cache.types.js';
 export { UNREADABLE_MODES, UpgradedColumnsSchema } from './engine/upgraded-columns.js';
 export type { ColumnUpgrader, UpgradedColumn, UpgradedColumns } from './engine/upgraded-columns.js';
 export type { LiveRowsConfig, LiveRowsStats } from './engine/live.js';
+export type { ChangeFeedConfig } from './engine/changes.js';
 
 export { MutationSchema, MutationDefinitionSchema, executeMutation, executeWrites, mutationMisfits, identityValueMisfits, collectMutationContext, collectQueryContext, mutationEffect, requiredContextKeys, lintMutation } from './mutations/index.js';
 export type { Mutation, MutationDefinition, CoreMutation, ResolvedMutation, ResolvedOnConflict, MutationValue, LookupValue, ReturnedRef, ItemRef, MutationClient, MutationTx, MutationContext, ContextField, ContextSignature, MutationEffect, WriteResult } from './mutations/index.js';

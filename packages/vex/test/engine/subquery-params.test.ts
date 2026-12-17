@@ -68,7 +68,7 @@ describe('subqueries — each binds its own parameters', () => {
     await seedCache(cache, [{ fingerprint: 'counts/both', shape, dsl: bothCounts }]);
     const answer = await engine.execute({ fingerprint: 'counts/both', context: { city: 'Vienna', status: 'paid' } });
     expect(answer.result).toEqual({ customers: 2, orders: 3 });
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 
   it('two subqueries over scoped tables are each held to their own scope value', async () => {
@@ -78,6 +78,6 @@ describe('subqueries — each binds its own parameters', () => {
     await seedCache(cache, [{ fingerprint: 'counts/mine', shape, dsl: ownRows }]);
     const answer = await engine.execute({ fingerprint: 'counts/mine', context: {} }, { scope: { city: 'Graz', userId: 'u1' } });
     expect(answer.result).toEqual({ customers: 1, orders: 3 });
-    engine.rows.stop();
+    await engine.rows.stop();
   });
 });

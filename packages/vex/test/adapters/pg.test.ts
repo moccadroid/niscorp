@@ -144,3 +144,46 @@ describe('the node-postgres pool shim', () => {
     await real.end();
   });
 });
+
+describe('the node-postgres pool shim — listening', () => {
+  const listeningPool = (max?: number) => {
+    const sent: string[] = [];
+    const released: (boolean | undefined)[] = [];
+    const client = Object.assign(new EventEmitter(), {
+      query: async (config: Sent) => {
+        sent.push(config.text);
+        return { rows: [], fields: [] };
+      },
+      release: (destroy?: boolean) => void released.push(destroy),
+    });
+    const pool = { query: async () => ({ rows: [], fields: [] }), connect: async () => client, ...(max === undefined ? {} : { options: { max } }) };
+    return { pool, client, sent, released };
+  };
+
+  it("hears its channel's notifications on a connection of its own, and ends that connection when closed", async () => {
+    const { pool, client, sent, released } = listeningPool();
+    const heard: string[] = [];
+    const close = await createPgPool(pool).listen!('vex_changes', (payload) => heard.push(payload), () => heard.push('lost'));
+    client.emit('notification', { channel: 'vex_changes', payload: 'a' });
+    client.emit('notification', { channel: 'other', payload: 'b' });
+    await close();
+    client.emit('notification', { channel: 'vex_changes', payload: 'c' });
+    expect(heard).toEqual(['a']);
+    expect(sent).toEqual(['LISTEN "vex_changes"', 'UNLISTEN *']);
+    expect(released).toEqual([true]);
+  });
+
+  it('says once that the connection was lost', async () => {
+    const { pool, client } = listeningPool();
+    let lost = 0;
+    await createPgPool(pool).listen!('vex_changes', () => {}, () => (lost += 1));
+    client.emit('end');
+    client.emit('error', new Error('gone'));
+    expect(lost).toBe(1);
+  });
+
+  it('a pool of one connection does not listen: every other query would wait for it', () => {
+    expect(createPgPool(listeningPool(1).pool).listen).toBeUndefined();
+    expect(createPgPool(listeningPool(2).pool).listen).toBeTypeOf('function');
+  });
+});

@@ -355,7 +355,7 @@ describe('the operator approves an integration', () => {
 
     await setBackToPending(replay, 'belts', 'Error: the app would not serve this');
 
-    expect(written).toEqual([{ sql: "UPDATE integrations SET status = 'pending', last_error = $1 WHERE integrations.id = $2 RETURNING *", params: ['Error: the app would not serve this', 'belts'] }]);
+    expect(written).toEqual([{ sql: "UPDATE integrations SET status = 'pending', last_error = $1 WHERE integrations.id = $2 RETURNING *, pg_current_xact_id()::text AS \"vex:transaction\"", params: ['Error: the app would not serve this', 'belts'] }]);
   });
 
   it('one that is not there is a 404, and nothing is written', async () => {

@@ -166,12 +166,12 @@ describe('what a write on the vex surfaces answers', () => {
   it('is every row it wrote, as before, unless the app asks otherwise', async () => {
     const { body, sql } = await dropNote(undefined);
     expect(body).toEqual({ result: { id: 7, body: 'written' } });
-    expect(sql).toEqual(['DELETE FROM notes WHERE notes.id = $1 RETURNING *']);
+    expect(sql).toEqual(['DELETE FROM notes WHERE notes.id = $1 RETURNING *, pg_current_xact_id()::text AS "vex:transaction"']);
   });
 
   it('is only the rows the read rules show, with answerReadableRows', async () => {
     const { body, sql } = await dropNote(true);
-    expect(sql).toEqual(['DELETE FROM notes WHERE notes.id = $1 RETURNING *, (studio_id = $2) AS "vex:readable"']);
+    expect(sql).toEqual(['DELETE FROM notes WHERE notes.id = $1 RETURNING *, pg_current_xact_id()::text AS "vex:transaction", (studio_id = $2) AS "vex:readable"']);
     expect(body).toEqual({ result: [] });
   });
 });
@@ -203,7 +203,7 @@ describe('a write on the vex surfaces that would move a row out of its update ru
 
   it('runs as the update alone with checkMovedRows: false', async () => {
     const { body, sql } = await moveNote(false);
-    expect(sql).toEqual(['UPDATE notes SET studio_id = $1 WHERE (notes.id = $2 AND notes.studio_id = $3) RETURNING *']);
+    expect(sql).toEqual(['UPDATE notes SET studio_id = $1 WHERE (notes.id = $2 AND notes.studio_id = $3) RETURNING *, pg_current_xact_id()::text AS "vex:transaction"']);
     expect(body).toEqual({ result: { id: 7, body: 'written' } });
   });
 });

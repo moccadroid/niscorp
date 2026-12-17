@@ -905,7 +905,7 @@ type NiscRuntime = {
   db: MutationClient;              // writes
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
-  vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `healMs`, bounds); default vex's own, but `healMs` a minute with a fabric
+  vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `changes`, bounds); default vex's own
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -954,15 +954,16 @@ integrations' registry) read the tables that are theirs off the database
 whatever the list names, and know no other table.
 
 `vexRows` is vex's `rows` (vex DOCS, "Reactive reads"). A followed read is read
-again only when a write through vex moves its tables, or once a minute moves
-who follows it to another statement (a new day, other roles). A write vex never
-sees — raw SQL on `pool`, another process of the app — reaches nobody's open screen
-until the next write through vex to the same table, or until the screen is
-opened again. Make such a write a vex mutation, or set `vexRows.healMs`: a
-followed read's rows are read again at the minute after which they would be
-older than that (`healMs: 60_000` is every minute, as before). With a
-`fabric`, `healMs` is a minute unless `vexRows` sets it: the fabric does not
-carry other processes' writes.
+again when the database says one of its tables was written, or once a minute
+moves who follows it to another statement (a new day, other roles). `nisc
+migrate` has every table of the schema tell (vex's `installChangeTriggers`), and
+so does a boot under `migrations: 'apply'`: a write shows on every open screen
+at once, whoever made it, raw SQL on `pool` and another process of the app
+among them. A table that does not tell yet (an app on `'verify'` whose last
+`nisc migrate` ran before this version) is counted once a minute while it is
+followed, and so is every table while the database cannot be heard (a pooler in
+transaction mode does not pass notifications on): a change then shows within
+about a minute. `close()` ends the connection the engine listens on.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -2369,10 +2370,9 @@ tables changed, so a reactive read over one of them answers again.
   with no fabric sets `sessionRevalidateMs` (a minute is what it was), or a
   sign-out in another process leaves this process's sockets of that person
   open until their session ends.
-- The fabric does not carry writes. With a fabric, moss sets vex's
-  `healMs` to a minute (unless `vexRows` sets it), so another process's write
-  reaches an open screen within a minute, as before. With no fabric, set
-  `vexRows: { healMs: 60_000 }` for the same.
+- The fabric does not carry writes, and need not: the database tells every
+  process what each commit wrote (vex DOCS, "Reactive reads"), with a fabric
+  or without.
 
 ### Telemetry
 

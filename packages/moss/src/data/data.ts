@@ -1,6 +1,6 @@
 import type { Context, Env, Hono } from 'hono';
 import { migrate, upgradeStore } from '@niscorp/strata/postgres';
-import { handleDiscovery } from '@niscorp/vex';
+import { handleDiscovery, installChangeTriggers } from '@niscorp/vex';
 import { StrataError } from '@niscorp/strata';
 import type { Sequence, Upgrader } from '@niscorp/strata';
 import type { DocumentStore } from '@niscorp/strata/postgres';
@@ -81,6 +81,8 @@ export type Data = {
   onWrite: (listener: WriteListener) => () => void;
   pointer: Pointer;
   dropOnChange: (changed: (listener: () => void) => () => void) => void;
+  // Ends every followed read, and the connection the engine listens to the database on.
+  stop: () => Promise<void>;
 };
 
 const callerOfRoles = (roles: readonly string[]): Caller => ({ memoKey: memoKey(roles, undefined), roles });
@@ -95,7 +97,8 @@ export type PreparedEngine = Pick<Data, 'grants' | 'views' | 'grammars'> & {
 const prepareEngine = async (config: DataConfig): Promise<PreparedEngine> => {
   // The tables exist before the engine introspects: a table created after
   // that is one no grant can reach, and nothing says so.
-  await migrate(config.pool, tableSequencesOf(config), { mode: config.migrations ?? 'verify', complete: true }).catch((error: unknown) => {
+  const mode = config.migrations ?? 'verify';
+  await migrate(config.pool, tableSequencesOf(config), { mode, complete: true }).catch((error: unknown) => {
     if (!(error instanceof StrataError) || error.code !== 'PENDING') throw error;
     throw new StrataError(
       'PENDING',
@@ -106,6 +109,8 @@ const prepareEngine = async (config: DataConfig): Promise<PreparedEngine> => {
       { cause: error },
     );
   });
+  // As `nisc migrate` does; under 'verify' a table that does not tell yet is counted once a minute while it is followed.
+  if (mode === 'apply') await installChangeTriggers(config.pool);
   const grammars = await createGrammarUpgrader({ grammars: config.grammars });
   const layer = await createDataLayer({ ...config, upgrader: grammars });
   return {
@@ -223,6 +228,7 @@ export const createDataWith = (
     views,
     grammars,
     askEntriesFirst: prepared.askFirst,
+    stop: () => engine.rows.stop(),
     fingerprints: async () => (await engine.cache.keys?.()) ?? [],
     policyOf: policies.of,
     // Compiled afresh and not taken from the kept ones: the caller owns its
