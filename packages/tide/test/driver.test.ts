@@ -167,6 +167,26 @@ describe('the janitor’s beat', () => {
     await driver.stop();
   });
 
+  it('does not set the timer from an answer older than a wake that came while it asked', async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const answers: ((due: number | undefined) => void)[] = [];
+    const engine = countedEngine(() => new Promise((resolve) => void answers.push(resolve)));
+    const driver = createTideDriver({ tide: engine.tide, janitorMs: 300_000 });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(answers).toHaveLength(1);
+    void driver.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toHaveLength(2);
+    answers[1]?.(start + 330_000);
+    await vi.advanceTimersByTimeAsync(0);
+    answers[0]?.(start + 86_400_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(engine.advancedAt()).toContain(start + 330_000);
+    for (const answer of answers) answer(undefined);
+    await driver.stop();
+  });
+
   it('stop waits for a beat still asking what is due', async () => {
     vi.useFakeTimers();
     let answer = (_due: number | undefined): void => {};

@@ -53,6 +53,8 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let cycle: Promise<void> | undefined;
   let scheduling: Promise<void> | undefined;
   let beating: Promise<void> | undefined;
+  // Moved by every wake and every timer set: a beat sets the timer only if nothing did while it asked.
+  let moves = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const drain = async (): Promise<void> => {
@@ -64,6 +66,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   };
 
   const arm = (due: number | undefined): void => {
+    moves += 1;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     if (due === undefined) return;
@@ -93,6 +96,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
 
   const wake = (): Promise<void> => {
     if (stopped) return Promise.resolve();
+    moves += 1;
     queued = true;
     if (running) return cycle ?? Promise.resolve();
     running = true;
@@ -116,10 +120,11 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   // The beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set
   // for it, so a `schedule` that failed is made good by the next beat.
   const beat = async (): Promise<void> => {
+    const before = moves;
     const asked = await askNextDue();
     if (stopped || asked === undefined) return;
     if (asked.due !== undefined && asked.due <= now()) await wake();
-    else if (!running) arm(asked.due);
+    else if (moves === before && !running) arm(asked.due);
   };
 
   const janitor = setInterval(() => {

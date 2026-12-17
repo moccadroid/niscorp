@@ -146,6 +146,8 @@ export const createTide = (config: TideConfig): Tide => {
       const changed = stored?.materializedUnder !== undefined && stored.materializedUnder !== under;
       if ((entering || changed) && stored?.materializedThrough !== undefined && options?.at !== undefined)
         await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at), materializedUnder: under });
+      // No advance materializes a reflex with no clock, so only the load can record that its clock was taken out.
+      else if (changed && clockOf(reflex.on) === undefined) await config.store.cas('state', reflex.id, {}, { materializedUnder: under });
 
       next.set(reflex.id, { reflex, version: versionOf(reflex), armedAt });
     }
