@@ -261,11 +261,11 @@ export const createLiveRows = (
     if (follow === undefined) return;
     const fetched = await refetch(key, follow.source, 0);
     if (fetched === undefined) return;
-    note(key, fetched);
+    keepLatest(key, fetched);
     for (const follower of follow.followers) hand(follower, fetched);
   };
 
-  const note = (key: string, fetched: Fetched): void => {
+  const keepLatest = (key: string, fetched: Fetched): void => {
     const follow = follows.get(key);
     if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
   };
@@ -365,7 +365,7 @@ export const createLiveRows = (
     refetched.set(key, rows);
     const fetched = await rows;
     if (fetched === undefined || follower.deliver === undefined || follower.key !== key) return;
-    note(key, fetched);
+    keepLatest(key, fetched);
     hand(follower, fetched);
     if (!unchanged(fetched.tables, fetched.seen)) schedule(key);
   };
@@ -393,7 +393,7 @@ export const createLiveRows = (
       answered: 0,
     };
     join(follower, source);
-    if (fetched !== undefined) note(key, fetched);
+    if (fetched !== undefined) keepLatest(key, fetched);
     void waitForRechecks(follower);
     // A write that landed while these rows were read told nobody who was not following yet.
     if (fetched === undefined || !unchanged(fetched.tables, fetched.seen)) schedule(key);

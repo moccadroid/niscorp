@@ -803,7 +803,8 @@ a host that does not write its own.
   before its own wake ran. It is how work is *recovered*, never how it moves.
   Each beat asks `nextDue` and advances only when something is due by then
   (a lapsed lease, a run settled but not yet told, a retry, a clock): a beat
-  that finds nothing reads and writes nothing more.
+  that finds nothing reads and writes nothing more (with `retention`, the
+  beat's sweep still deletes what is past it).
 
 A `TideDriver` is `{ ingest, fire, wake, stop }`. Hand a host's intake the
 driver, not the bare engine, so a fact wakes it instead of waiting for

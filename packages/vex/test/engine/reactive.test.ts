@@ -247,4 +247,50 @@ describe('a trigger’s writes', () => {
     expect(tablesChangedBy([{ table: 'votes', op: 'delete', rows: [{}] }], schema)).toEqual(['votes']);
     expect(tablesChangedBy([{ table: 'notes', op: 'delete', rows: [{}] }], schema).sort()).toEqual(['notes', 'polls', 'vote_options', 'votes']);
   });
+
+  it('tablesChangedBy follows an upsert’s update triggers, an update’s cascades, a partition’s parent and a rule, and takes a write it cannot place for every table', async () => {
+    const PASSED_ON = `
+      CREATE TABLE teams (code TEXT PRIMARY KEY);
+      CREATE TABLE players (id TEXT PRIMARY KEY, team_code TEXT REFERENCES teams (code) ON UPDATE CASCADE);
+      CREATE TABLE badges (id TEXT PRIMARY KEY, team_code TEXT REFERENCES teams (code));
+      CREATE TABLE clubs (code TEXT PRIMARY KEY);
+      CREATE TABLE fans (id TEXT PRIMARY KEY, club_code TEXT REFERENCES clubs (code));
+      CREATE TABLE tallies (id TEXT PRIMARY KEY, n INT NOT NULL DEFAULT 0);
+      CREATE TABLE counted (id TEXT PRIMARY KEY);
+      CREATE FUNCTION counted_tallied() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM tallies WHERE id = NEW.id FOR UPDATE;
+        INSERT INTO tallies VALUES (NEW.id, 1) ON CONFLICT (id) DO UPDATE SET n = tallies.n + 1;
+        RETURN NULL;
+      END $$;
+      CREATE TRIGGER counted_tallied AFTER UPDATE ON counted FOR EACH ROW EXECUTE FUNCTION counted_tallied();
+      CREATE TABLE events (id INT, at DATE NOT NULL) PARTITION BY RANGE (at);
+      CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+      CREATE TABLE logged (id TEXT PRIMARY KEY);
+      CREATE RULE logged_also AS ON INSERT TO logged DO ALSO INSERT INTO tallies VALUES (NEW.id, 0);
+      CREATE TABLE emptied (id TEXT PRIMARY KEY);
+      CREATE FUNCTION emptied_all() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN TRUNCATE tallies, counted; RETURN NULL; END $$;
+      CREATE TRIGGER emptied_all AFTER DELETE ON emptied FOR EACH ROW EXECUTE FUNCTION emptied_all();
+      CREATE SCHEMA audit;
+      CREATE TABLE audit.log (id TEXT);
+      CREATE TABLE audited (id TEXT PRIMARY KEY);
+      CREATE FUNCTION audited_logged() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO audit.log VALUES (NEW.id); RETURN NULL; END $$;
+      CREATE TRIGGER audited_logged AFTER INSERT ON audited FOR EACH ROW EXECUTE FUNCTION audited_logged();
+    `;
+    controller.abort();
+    world.engine.rows.stop();
+    world = await makeWorld(PASSED_ON, []);
+    controller = new AbortController();
+    const schema = world.engine.getSchema();
+    const changed = (table: string, op: 'insert' | 'update' | 'delete') => tablesChangedBy([{ table, op, rows: [{}] }], schema).sort();
+    const everyTable = [...new Set((schema?.entities ?? []).filter((entity) => entity.view === undefined).map((entity) => entity.name))].sort();
+    expect(changed('counted', 'insert')).toEqual(['counted', 'tallies']);
+    expect(changed('counted', 'update')).toEqual(['counted', 'tallies']);
+    expect(changed('teams', 'update')).toEqual(['badges', 'players', 'teams']);
+    expect(changed('clubs', 'update')).toEqual(['clubs']);
+    expect(changed('events_2026', 'insert')).toEqual(['events', 'events_2026']);
+    expect(changed('logged', 'insert')).toEqual(everyTable);
+    expect(changed('emptied', 'delete')).toEqual(everyTable);
+    expect(changed('audited', 'insert')).toEqual(everyTable);
+  });
 });

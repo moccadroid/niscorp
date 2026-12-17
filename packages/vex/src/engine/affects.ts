@@ -94,8 +94,10 @@ export const mayChange = (writes: readonly WriteResult[], places: readonly Place
     ),
   );
 
-// Besides the written tables: what their triggers write, and a delete is taken
-// to change every table that references its own (ON DELETE CASCADE or SET NULL
+// Besides the written tables: what their triggers and rules write (an insert
+// that met a conflict fires the update triggers), the parents a partition's or a
+// child's rows are rows of, and every table that references one deleted, or one
+// updated where a write may pass on (ON DELETE or ON UPDATE CASCADE or SET NULL
 // changes rows vex never wrote, and a relation carries the reference but not its
 // rule), each followed on through what that write sets off in turn.
 export const tablesChangedBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
@@ -112,11 +114,18 @@ export const tablesChangedBy = (writes: readonly WriteResult[], schema: Database
     (schema?.entities.find((entity) => entity.name === table)?.relations ?? [])
       .filter((relation) => relation.type !== 'belongsTo')
       .map((relation) => relation.entity);
-  for (const write of writes) if (write.rows.length > 0) reach(write.table, write.op);
+  for (const write of writes) {
+    if (write.rows.length === 0) continue;
+    reach(write.table, write.op);
+    if (write.op === 'insert') reach(write.table, 'update');
+  }
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const [table, op] = next;
-    for (const set of schema?.effects?.[table]?.triggered ?? []) if (set.on === op) for (const then of set.ops) reach(set.table, then);
-    if (op === 'delete') for (const child of referencing(table)) for (const then of ['delete', 'update'] as const) reach(child, then);
+    const effects = schema?.effects?.[table];
+    for (const set of effects?.triggered ?? []) if (set.on === op) for (const then of set.ops) reach(set.table, then);
+    for (const parent of effects?.parents ?? []) reach(parent, op);
+    const passesOn = op === 'delete' || (op === 'update' && (effects === undefined || effects.spreads.includes('update')));
+    if (passesOn) for (const child of referencing(table)) for (const then of ['delete', 'update'] as const) reach(child, then);
   }
   return [...changed];
 };

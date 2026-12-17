@@ -1775,10 +1775,13 @@ type `Refresh`).
 - **Invalidation.** The handler calls
   `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every committed
   mutation; for a delete, `tablesChangedBy` adds every table that references a
-  deleted one, and for any write, the tables a trigger of the written table
-  writes (read from its body; one vex cannot read, or that runs `EXECUTE` or
-  names a function or view of yours, writes every table), on through the
-  triggers those fire. Writes vex never sees (raw SQL, another process) are the host's to announce with `engine.invalidate`;
+  deleted one, or updated where a foreign key passes updates on, and for any
+  write what the database writes besides it: the tables a trigger of the
+  written table writes (read from its body), the update triggers of an insert,
+  and a partition's or child's parent, on through what those set off. A table
+  with a rewrite rule, and a trigger body vex cannot place (unreadable,
+  `EXECUTE` or `TRUNCATE`, another schema's table, a function or view of your
+  schema, an extension's function installed there too), write every table. Writes vex never sees (raw SQL, another process) are the host's to announce with `engine.invalidate`;
   nothing else reads them again. A host that cannot announce them all sets
   `rows.healMs`: a followed read's rows are read again at the minute after
   which they would be older than that (`healMs: ttlMs` is every minute). A read of a [view](#views) follows the tables under it, and a

@@ -55,6 +55,8 @@ export const WriteEffectsSchema = z.object({
   loose: z.array(z.string()),
   // What a trigger of the table writes elsewhere: a write of `on` here may make writes of `ops` to `table`.
   triggered: z.array(z.object({ on: WriteOpSchema, table: z.string(), ops: z.array(WriteOpSchema) })).optional(),
+  // The tables a row written here is also a row of: a partition's, an inheritance child's.
+  parents: z.array(z.string()).optional(),
 });
 
 export const DatabaseSchemaSchema = z.object({
