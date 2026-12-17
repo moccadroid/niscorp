@@ -29,6 +29,7 @@ export type DataConfig = {
   db: MutationClient;
   cache?: CacheBackend;
   vexConfig?: QueryEngineConfig['config'];
+  vexRows?: QueryEngineConfig['rows'];
   embed?: QueryEngineConfig['embed'];
   views?: NiscApp['views'];
   viewExtensions?: NiscApp['viewExtensions'];

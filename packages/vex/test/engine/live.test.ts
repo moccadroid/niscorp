@@ -194,7 +194,7 @@ describe('live rows — following', () => {
     expect(source.calls()).toBe(1);
   });
 
-  it('re-checks a followed read once per TTL when nothing wrote — a lost invalidation heals', async () => {
+  it('a re-check reads nothing again where nothing wrote and who follows reads what they read', async () => {
     vi.useFakeTimers();
     const live = createLiveRows({ ttlMs: 1_000 }, () => {}, () => Date.now());
     let rows: Row[] = [{ n: 1 }];
@@ -203,7 +203,29 @@ describe('live rows — following', () => {
     const delivered: Row[][] = [];
     live.follow('k', source, first, { deliver: (next) => delivered.push(next) }, new AbortController().signal);
     rows = [{ n: 2 }];
-    await vi.advanceTimersByTimeAsync(1_001);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(source.calls()).toBe(1);
+    expect(delivered).toEqual([]);
+    live.invalidate(['t']);
+    await flush();
+    expect(source.calls()).toBe(2);
+    expect(delivered).toEqual([[{ n: 2 }]]);
+    live.stop();
+  });
+
+  it('with `healMs`, rows that old are read again though nothing wrote — a lost invalidation heals', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1_000, healMs: 3_000 }, () => {}, () => Date.now());
+    let rows: Row[] = [{ n: 1 }];
+    const source = sourceOf(['t'], () => rows);
+    const first = await live.read('k', source);
+    const delivered: Row[][] = [];
+    live.follow('k', source, first, { deliver: (next) => delivered.push(next) }, new AbortController().signal);
+    rows = [{ n: 2 }];
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(source.calls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(source.calls()).toBe(2);
     expect(delivered).toEqual([[{ n: 2 }]]);
     live.stop();
   });
@@ -336,7 +358,7 @@ describe('live rows — following', () => {
 
   it('a read slower than the TTL is waited for, not made again beside itself', async () => {
     vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 100 });
+    const live = createLiveRows({ ttlMs: 100, healMs: 100 });
     let out = 0;
     let most = 0;
     let value = 0;
@@ -364,7 +386,7 @@ describe('live rows — following', () => {
 
   it('nothing is read after a stop, though a re-check was on its way', async () => {
     vi.useFakeTimers();
-    const live = createLiveRows({ ttlMs: 1_000 });
+    const live = createLiveRows({ ttlMs: 1_000, healMs: 1_000 });
     let landing = deferred<Row[]>();
     let calls = 0;
     const source: RowsSource = {

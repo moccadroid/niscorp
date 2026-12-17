@@ -199,7 +199,7 @@ describe('a followed read and who is following it', () => {
       await vi.advanceTimersByTimeAsync(MINUTE);
     }
     expect(open.changes).toEqual([]);
-    expect(queries).toBe(4);
+    expect(queries).toBe(1);
   });
 
   it('an answer whose delivery threw is delivered at the next re-check', async () => {
@@ -260,7 +260,7 @@ describe('a followed read and who is following it', () => {
     expect(ben.changes).toEqual([]);
   });
 
-  it('a hundred on one answer are one query a minute, also when they move to another day together', async () => {
+  it('a hundred on one answer are one query, and one more when they move to another day together', async () => {
     let today = 'mon';
     const everybody = Array.from({ length: 100 }, (_, i) => `p${i}`);
     for (const name of everybody) people[name] = { scope: () => ({ today, userId: name }), policy: OPEN };
@@ -271,13 +271,13 @@ describe('a followed read and who is following it', () => {
     expect(queries).toBe(2);
     expect(open.every((one) => one.changes.length === 1)).toBe(true);
     await vi.advanceTimersByTimeAsync(MINUTE);
-    expect(queries).toBe(3);
+    expect(queries).toBe(2);
   });
 
   it('what was asked in words is embedded once, not at every re-check', async () => {
     await ask('ada', 'lessons/like', { said: 'with a blade' });
     await vi.advanceTimersByTimeAsync(3 * MINUTE);
-    expect(queries).toBe(4);
+    expect(queries).toBe(1);
     expect(embedded).toEqual(['with a blade']);
   });
 

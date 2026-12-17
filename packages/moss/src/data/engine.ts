@@ -88,6 +88,7 @@ export type DataLayerDeps = {
   pool: PgPool;
   cache?: CacheBackend;
   vexConfig?: QueryEngineConfig['config'];
+  vexRows?: QueryEngineConfig['rows'];
   embed?: QueryEngineConfig['embed'];
   views?: readonly string[];
   viewExtensions?: readonly string[];
@@ -119,6 +120,7 @@ export const createDataLayer = async (deps: DataLayerDeps): Promise<DataLayer> =
     cache,
     onEvent: createOpenReadLog(),
     ...(config !== undefined ? { config } : {}),
+    ...(deps.vexRows !== undefined ? { rows: deps.vexRows } : {}),
     ...(deps.embed !== undefined ? { embed: deps.embed } : {}),
     ...(deps.upgradedColumns !== undefined && deps.upgrader !== undefined ? { upgradedColumns: deps.upgradedColumns, upgrader: deps.upgrader } : {}),
   });

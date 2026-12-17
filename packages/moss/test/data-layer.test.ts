@@ -61,6 +61,16 @@ describe('the data layer — runtime.vexConfig', () => {
     logged.mockRestore();
   });
 
+  it('`vexRows` is the engine’s rows cache', async () => {
+    const { pool } = await layerWith();
+    const layer = await createDataLayer({ pool, cache: createMemoryCache(), vexRows: { maxEntries: 1 } });
+    for (const fingerprint of ['members/a', 'members/b']) {
+      await layer.engine.cache.set(fingerprint, { kind: 'ok', dsl: { ...members, filter: { eq: ['members.id', fingerprint] } }, refresh: 'reactive', requestHash: 'written-here', createdAt: 0 });
+      await layer.engine.execute({ fingerprint, context: {} });
+    }
+    expect(layer.engine.rows.stats()).toMatchObject({ entries: 1, evictions: 1 });
+  });
+
   it('set, its numbers are the engine\'s', async () => {
     const layer = await layerWith({ defaultLimit: 20, maxLimit: 5000 });
     expect(layer.engine.compile(members).sql).toMatch(/LIMIT 20$/);

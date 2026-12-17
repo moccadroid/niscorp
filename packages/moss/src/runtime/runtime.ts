@@ -1,5 +1,5 @@
 import type { Context, Next } from 'hono';
-import type { CacheBackend, MutationClient, PgPool, QueryEngineConfig } from '@niscorp/vex';
+import type { CacheBackend, LiveRowsConfig, MutationClient, PgPool, QueryEngineConfig } from '@niscorp/vex';
 import type { Sequence } from '@niscorp/strata';
 import { z } from 'zod';
 
@@ -10,6 +10,7 @@ export type NiscRuntime = {
   db: MutationClient;
   cache?: CacheBackend;
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'> | undefined;
+  vexRows?: LiveRowsConfig;
   embed?: QueryEngineConfig['embed'];
   answerReadableRows?: boolean;
   checkMovedRows?: boolean;

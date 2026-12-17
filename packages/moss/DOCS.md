@@ -905,6 +905,7 @@ type NiscRuntime = {
   db: MutationClient;              // writes
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
+  vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `healMs`, bounds); default vex's own
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -950,6 +951,14 @@ the `data` universe its charter is resolved over. It says nothing about moss's
 own reads and writes. The generation counter and a feature's own entries (the
 integrations' registry) read the tables that are theirs off the database
 whatever the list names, and know no other table.
+
+`vexRows` is vex's `rows` (vex DOCS, "Reactive reads"). A followed read is read
+again only when a write through vex moves its tables, or once a minute moves
+who follows it to another statement (a new day, other roles). A write vex never
+sees — raw SQL on `pool`, a trigger that writes another table, another process
+of the app — reaches nobody's open screen
+until the app calls `invalidate` on the engine, or sets `vexRows.healMs`: a
+followed read whose rows are that old is read again at its next minute.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the

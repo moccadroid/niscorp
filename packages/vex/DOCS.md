@@ -1761,20 +1761,27 @@ type `Refresh`).
   `app.request`) and answers `callerNow` itself, by asking `getScope`,
   `getPolicy` and `getPolicyForReach` again, in that order. What they
   answer then is what a request would get: no policy means the engine's own.
-- **Once a minute** (`ttlMs`) a followed read is made again for who is following
-  it by then: `callerNow` answers the scope and policy of now, the read runs
-  under that policy with those values, and its mapping reads them as `$.scope`.
-  So a list of today's lessons is tomorrow's after midnight, a minute late at
-  most. What `callerNow` leaves out stays as the call was given it; without
-  `callerNow` all of it does, and only the rows are read again. Where it throws,
-  or its policy refuses the read, `rows.error` says so and the follower keeps
-  its last answer: nothing is delivered, not after a write either, until a later
-  minute answers.
+- **Once a minute** (`ttlMs`) who is following a read is asked again:
+  `callerNow` answers the scope and policy of now, the read is built under that
+  policy with those values, and its mapping reads them as `$.scope`. So a list
+  of today's lessons is tomorrow's after midnight, a minute late at most. The
+  database is asked only where that gives another statement or other values (a
+  new day, other roles), or a write moved a table the rows were read from:
+  a read nobody wrote to costs no query however long it stays open. What
+  `callerNow` leaves out stays as the call was given it; without `callerNow` all
+  of it does. Where it throws, or its policy refuses the read, `rows.error` says
+  so and the follower keeps its last answer: nothing is delivered, not after a
+  write either, until a later minute answers.
 - **Invalidation.** The handler calls
   `engine.invalidate(tablesChangedBy(writes, schema), writes)` after every committed
   mutation; for a delete, `tablesChangedBy` adds every table that references a
-  deleted one. Writes vex never sees are the host's to announce with
-  `engine.invalidate`. A read of a [view](#views) follows the tables under it.
+  deleted one. Writes vex never sees (raw SQL, a trigger that writes another
+  table, another process) are the host's to announce with `engine.invalidate`;
+  nothing else reads them again. A host that cannot announce them all sets
+  `rows.healMs`, and a followed read whose rows are that old is read again at
+  its next minute. A read of a [view](#views) follows the tables under it, and a
+  view whose answer moves with the database's clock (`now()`, `current_date`)
+  is not followed by that clock: take the day from `$scope`.
 - **What a write leaves alone.** A followed read with a condition
   `column = value` (its own, or a row rule) is not made again by a write whose
   rows all have another value there, before and after it. So give a read of one
@@ -1791,7 +1798,8 @@ type `Refresh`).
 
 ```typescript
 type LiveRowsConfig = {
-  ttlMs?: number;          // how long stored rows are trusted, and how often a followed read is made again; default 60_000
+  ttlMs?: number;          // how long stored rows are trusted, and how often who follows a read is asked again; default 60_000
+  healMs?: number;         // how old a followed read's rows grow before they are read again with nothing written; default never
   maxEntries?: number;     // default 5_000
   maxBytes?: number;       // JSON length of stored results; default 64 MiB
   maxEntryBytes?: number;  // largest single result stored; default maxBytes / 10

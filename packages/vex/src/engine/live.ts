@@ -9,6 +9,8 @@ import type { Place } from './affects.js';
 
 export type LiveRowsConfig = {
   ttlMs?: number;
+  /** How old a followed read's rows may grow before a re-check reads them again though nothing wrote. Left out, never. */
+  healMs?: number;
   maxEntries?: number;
   /** Measured as the length of each result's JSON. */
   maxBytes?: number;
@@ -85,7 +87,8 @@ type Following = {
   asks: number;
   answered: number;
 };
-type Follow = { source: RowsSource; followers: Set<Following>; timer?: ReturnType<typeof setInterval> };
+// `latest`: the newest rows of this key handed to its followers.
+type Follow = { source: RowsSource; followers: Set<Following>; latest?: Fetched; timer?: ReturnType<typeof setInterval> };
 
 const unref = (timer: ReturnType<typeof setTimeout>): void => {
   if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
@@ -97,6 +100,7 @@ export const createLiveRows = (
   now: () => number = Date.now,
 ): LiveRows => {
   const ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
+  const healMs = config.healMs ?? Infinity;
   const maxEntries = config.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxBytes = config.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxEntryBytes = config.maxEntryBytes ?? Math.floor(maxBytes / 10);
@@ -257,7 +261,19 @@ export const createLiveRows = (
     if (follow === undefined) return;
     const fetched = await refetch(key, follow.source, 0);
     if (fetched === undefined) return;
+    note(key, fetched);
     for (const follower of follow.followers) hand(follower, fetched);
+  };
+
+  const note = (key: string, fetched: Fetched): void => {
+    const follow = follows.get(key);
+    if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
+  };
+
+  // Rows nothing has written over since they were read are what a re-check would read again.
+  const current = (key: string): Fetched | undefined => {
+    const latest = follows.get(key)?.latest;
+    return latest !== undefined && unchanged(latest.tables, latest.seen) && now() - latest.at < healMs ? latest : undefined;
   };
 
   const join = (follower: Following, source: RowsSource): void => {
@@ -294,9 +310,10 @@ export const createLiveRows = (
     }
   };
 
-  // Once per TTL, whatever was written meanwhile: who is following may read
-  // something else by now (a day passed, a role was lost), and a write may have
-  // been lost (one vex never saw, one another process made).
+  // Once per TTL: who is following may read something else by now (a day
+  // passed, a role was lost). The rows are read again only where that moved
+  // the follower to another key, a write moved their tables, or they are older
+  // than `healMs`.
   const recheck = (follow: Follow): void => {
     const asked: Recheck = { since: fetches, refetched: new Map() };
     for (const follower of follow.followers) follower.recheck(asked);
@@ -341,10 +358,12 @@ export const createLiveRows = (
       follower.deliver = deliver;
       follower.told = undefined;
     }
-    const rows = refetched.get(key) ?? refetch(key, source, since);
+    const kept = current(key);
+    const rows = refetched.get(key) ?? (kept !== undefined ? Promise.resolve(kept) : refetch(key, source, since));
     refetched.set(key, rows);
     const fetched = await rows;
     if (fetched === undefined || follower.deliver === undefined || follower.key !== key) return;
+    note(key, fetched);
     hand(follower, fetched);
     if (!unchanged(fetched.tables, fetched.seen)) schedule(key);
   };
@@ -372,6 +391,7 @@ export const createLiveRows = (
       answered: 0,
     };
     join(follower, source);
+    if (fetched !== undefined) note(key, fetched);
     void waitForRechecks(follower);
     // A write that landed while these rows were read told nobody who was not following yet.
     if (fetched === undefined || !unchanged(fetched.tables, fetched.seen)) schedule(key);

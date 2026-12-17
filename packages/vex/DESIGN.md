@@ -564,7 +564,7 @@ rows vex never wrote, and a relation carries the reference but not its rule,
 so a delete is assumed to reach them all (over-telling costs a
 refetch; under-telling leaves a screen stale). Writes vex never sees — raw SQL,
 a database trigger — are not invalidations; a host that makes them calls
-`engine.invalidate` itself, and the TTL heals the rest.
+`engine.invalidate` itself, or sets `rows.healMs`.
 
 **A followed read is not asked again by a write that cannot have changed it**
 (`engine/affects.ts`). Most tables carry everybody's rows, and most followed
@@ -622,24 +622,39 @@ next refetch. Rows that a write overtook while they were read are refetched as
 soon as somebody follows them.
 
 **Every followed read is re-checked once per TTL**, however many writes there
-were meanwhile, and the re-check asks two things again:
+were meanwhile:
 
-- **The rows**, bypassing what is stored: a lost invalidation heals within one
-  TTL. A read of the key that is still out is joined, so a slow database has one
-  re-check of a key at a time.
-- **Who is following** (`callerNow`): the scope values and the policy as they
-  are by then. The statement is built, bound and keyed anew from the answer, so
-  the follower moves to the key of what it may read now, and its mapping reads
-  the new `$.scope`. This is how a read left open gets to the next day, and how
-  a lost role stops giving rows. Only the caller is asked again: the query and
-  its context stay those of the request, and no request is made again, so a
-  write that came the same way cannot be repeated.
+- **Who is following** (`callerNow`) is asked again: the scope values and the
+  policy as they are by then. The statement is built, bound and keyed anew from
+  the answer, so the follower moves to the key of what it may read now, and its
+  mapping reads the new `$.scope`. This is how a read left open gets to the next
+  day, and how a lost role stops giving rows. Only the caller is asked again:
+  the query and its context stay those of the request, and no request is made
+  again, so a write that came the same way cannot be repeated.
+- **The rows** are read again only where they may be other rows: the follower
+  moved to another key, or a write moved a table its rows were read from. Where
+  neither happened the rows handed last are handed again, which tells nobody
+  anything unless their mapping changed, and no query is sent. A read of the
+  key that is still out is joined, so a slow database has one re-check of a key
+  at a time.
+
+The re-check used to read the rows again every time, bypassing what was
+stored, so a lost invalidation healed within one TTL. That was a query per
+followed key per minute, all day, for a screen nobody touched: on a one-process
+app whose writes all pass vex it never once found anything. A write vex does
+not see is now the host's to announce (`engine.invalidate`), and a host that
+cannot announce them all — raw SQL, a trigger that writes another table,
+another process — sets `healMs`: rows that old are read again at
+the next re-check, which gives back the old behaviour at the rate it chooses. A
+view whose answer moves with the database's clock (`now()`, `current_date`)
+changes with no write at all, and is followed by its scope, not by `healMs`:
+the day comes from `$scope`.
 
 The re-check belongs to the key, not to the follower: everybody on one key is
 asked in one pass, each in the async context they followed from, and those who
 still agree share one query. A scope value that
 differs per person or per second is in the key, and costs one query per follower
-and minute. A write is not a reason to ask who is following: it refetches with
+and minute; one that stays the same costs none. A write is not a reason to ask who is following: it refetches with
 the values asked for last.
 
 A refetch that fails keeps the last good answer and says so (`rows.error`).
@@ -1056,8 +1071,8 @@ byte for byte, so nothing a cache already holds under one has moved.
   answer is identity, not intent-matching. See **Cache v2 — fingerprints**.
 - Cross-process cache coherence for the tiered backend (an L1 TTL refresh).
 - Cross-process invalidation for reactive reads — a host carries
-  `engine.invalidate` between processes (moss's fabric); until then each
-  process's TTL bounds the staleness.
+  `engine.invalidate` between processes (moss's fabric); until then a host with
+  several processes sets `rows.healMs`, which bounds the staleness.
 - Adapter-owned vector serialization — the pgvector `[...]` literal is currently
   formed in the generic binding step; a second adapter would move it behind the
   adapter.
