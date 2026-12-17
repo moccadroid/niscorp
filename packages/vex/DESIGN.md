@@ -562,9 +562,17 @@ than a snapshot that says what it is. `tablesChangedBy` adds, for a delete,
 every table that references a deleted one, transitively — a cascade changes
 rows vex never wrote, and a relation carries the reference but not its rule,
 so a delete is assumed to reach them all (over-telling costs a
-refetch; under-telling leaves a screen stale). Writes vex never sees — raw SQL,
-a database trigger — are not invalidations; a host that makes them calls
-`engine.invalidate` itself, or sets `rows.healMs`.
+refetch; under-telling leaves a screen stale). It adds too what a trigger of a
+written table writes: the Postgres adapter reads each trigger's body
+(`effectsOf`) for the tables it names after `INSERT INTO`, `UPDATE`,
+`DELETE FROM`, `MERGE INTO` and `TRUNCATE`, by the operations that fire it, and
+each table reached is followed on through its own triggers and, for a delete,
+its cascades. A body it cannot read, or one that runs `EXECUTE` or names a
+function or view of the app, is taken to write every table. A trigger counter
+(a tally kept under `FOR UPDATE`, a stock decremented in place) stays in the
+database, where it is atomic, and its screens still follow it. Writes vex never
+sees — raw SQL, another process — are not invalidations; a host that makes them
+calls `engine.invalidate` itself, or sets `rows.healMs`.
 
 **A followed read is not asked again by a write that cannot have changed it**
 (`engine/affects.ts`). Most tables carry everybody's rows, and most followed
@@ -643,8 +651,7 @@ stored, so a lost invalidation healed within one TTL. That was a query per
 followed key per minute, all day, for a screen nobody touched: on a one-process
 app whose writes all pass vex it never once found anything. A write vex does
 not see is now the host's to announce (`engine.invalidate`), and a host that
-cannot announce them all — raw SQL, a trigger that writes another table,
-another process — sets `healMs`: rows that would be older than it by the next
+cannot announce them all — raw SQL, another process — sets `healMs`: rows that would be older than it by the next
 re-check are read again, which gives back the old behaviour at the rate it
 chooses (`healMs` equal to the TTL is every re-check). A
 view whose answer moves with the database's clock (`now()`, `current_date`)

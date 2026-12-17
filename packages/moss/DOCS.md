@@ -956,8 +956,7 @@ whatever the list names, and know no other table.
 `vexRows` is vex's `rows` (vex DOCS, "Reactive reads"). A followed read is read
 again only when a write through vex moves its tables, or once a minute moves
 who follows it to another statement (a new day, other roles). A write vex never
-sees — raw SQL on `pool`, a trigger that writes another table, another process
-of the app — reaches nobody's open screen
+sees — raw SQL on `pool`, another process of the app — reaches nobody's open screen
 until the next write through vex to the same table, or until the screen is
 opened again. Make such a write a vex mutation, or set `vexRows.healMs`: a
 followed read's rows are read again at the minute after which they would be

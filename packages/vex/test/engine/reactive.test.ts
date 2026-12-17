@@ -67,15 +67,15 @@ const policy: ScopePolicy = { default: 'allow', entities: {} };
 
 type World = { engine: QueryEngine; db: PGlite; queries: () => number };
 
-const makeWorld = async (): Promise<World> => {
+const makeWorld = async (ddl = DDL, entries = ENTRIES): Promise<World> => {
   const db = freshDatabase();
-  await db.exec(DDL);
+  await db.exec(ddl);
   const pool = createPglitePool(db);
   const inner = createPostgresAdapter({ pool });
   let queries = 0;
   const adapter: DatabaseAdapter = { ...inner, execute: (query, params) => { queries += 1; return inner.execute(query, params); } };
   const cache = createMemoryCache();
-  await seedCache(cache, ENTRIES);
+  await seedCache(cache, entries);
   const engine = createQueryEngine({ adapter, cache, rows: { debounceMs: 1 } });
   await engine.introspect();
   return { engine, db, queries: () => queries };
@@ -189,5 +189,62 @@ describe('tablesChangedBy', () => {
     expect(tablesChangedBy([{ table: 'members', op: 'update', rows: [{}] }], schema)).toEqual(['members']);
     expect(tablesChangedBy([{ table: 'houses', op: 'delete', rows: [{}] }], schema).sort()).toEqual(['houses', 'members']);
     expect(tablesChangedBy([{ table: 'houses', op: 'delete', rows: [] }], schema)).toEqual([]);
+  });
+});
+
+describe('a trigger’s writes', () => {
+  const TALLIED = `
+    CREATE TABLE polls (id TEXT PRIMARY KEY, votes INT NOT NULL DEFAULT 0);
+    CREATE TABLE vote_options (id TEXT PRIMARY KEY, poll_id TEXT NOT NULL, votes INT NOT NULL DEFAULT 0);
+    CREATE TABLE votes (id TEXT PRIMARY KEY, option_id TEXT NOT NULL);
+    CREATE TABLE notes (id TEXT PRIMARY KEY);
+    INSERT INTO polls VALUES ('p1', 0);
+    INSERT INTO vote_options VALUES ('o1', 'p1', 0);
+    CREATE FUNCTION votes_tallied() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      -- one more for the option
+      UPDATE vote_options SET votes = votes + 1 WHERE id = NEW.option_id;
+      RETURN NULL;
+    END $$;
+    CREATE TRIGGER votes_tallied AFTER INSERT ON votes FOR EACH ROW EXECUTE FUNCTION votes_tallied();
+    CREATE FUNCTION options_tallied() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      UPDATE public.polls SET votes = votes + 1 WHERE id = NEW.poll_id;
+      RETURN NULL;
+    END $$;
+    CREATE TRIGGER options_tallied AFTER UPDATE ON vote_options FOR EACH ROW EXECUTE FUNCTION options_tallied();
+    CREATE FUNCTION notes_unread() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      EXECUTE 'UPDATE ' || 'polls SET votes = 0';
+      RETURN NULL;
+    END $$;
+    CREATE TRIGGER notes_unread AFTER DELETE ON notes FOR EACH ROW EXECUTE FUNCTION notes_unread();
+  `;
+  const TALLY: (SeedEntry | SeedMutation)[] = [
+    { fingerprint: 'options/tally', refresh: 'reactive', shape: [{ id: '', votes: 0 }], dsl: { from: ['vote_options'], fields: ['vote_options.id', 'vote_options.votes'], sort: [{ field: 'vote_options.id', dir: 'asc' }] } },
+    { fingerprint: 'votes/cast', mutation: { op: 'insert', table: 'votes', values: { id: { $context: 'id' }, option_id: { $context: 'option' } } } },
+  ];
+
+  it('a write whose trigger updates another table reaches the reads of that table, with no re-check', async () => {
+    controller.abort();
+    world.engine.rows.stop();
+    world = await makeWorld(TALLIED, TALLY);
+    controller = new AbortController();
+    const tally = await follow(world, 'options/tally', { userId: 'm1' }, controller.signal);
+    expect(tally.result).toEqual([{ id: 'o1', votes: 0 }]);
+    await write(world, 'votes/cast', { id: 'v1', option: 'o1' });
+    await settle();
+    expect(tally.changes).toEqual([[{ id: 'o1', votes: 1 }]]);
+  });
+
+  it('tablesChangedBy follows a trigger’s writes on through the next table’s triggers, and a body it cannot read writes every table', async () => {
+    controller.abort();
+    world.engine.rows.stop();
+    world = await makeWorld(TALLIED, TALLY);
+    controller = new AbortController();
+    const schema = world.engine.getSchema();
+    expect(tablesChangedBy([{ table: 'votes', op: 'insert', rows: [{}] }], schema).sort()).toEqual(['polls', 'vote_options', 'votes']);
+    expect(tablesChangedBy([{ table: 'votes', op: 'delete', rows: [{}] }], schema)).toEqual(['votes']);
+    expect(tablesChangedBy([{ table: 'notes', op: 'delete', rows: [{}] }], schema).sort()).toEqual(['notes', 'polls', 'vote_options', 'votes']);
   });
 });

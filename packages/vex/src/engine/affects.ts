@@ -1,6 +1,6 @@
 import type { Row } from '../adapters/adapter.types.js';
 import type { WriteResult } from '../mutations/engine.js';
-import type { DatabaseSchema } from '../schemas/database.schema.js';
+import type { DatabaseSchema, WriteOp } from '../schemas/database.schema.js';
 import type { Filter } from '../schemas/filter.schema.js';
 import { isFieldPathShape } from '../schemas/identifier.schema.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
@@ -94,27 +94,29 @@ export const mayChange = (writes: readonly WriteResult[], places: readonly Place
     ),
   );
 
-// A delete is taken to change every table that references its own,
-// transitively: ON DELETE CASCADE or SET NULL changes rows vex never wrote,
-// and a relation carries the reference but not its rule.
+// Besides the written tables: what their triggers write, and a delete is taken
+// to change every table that references its own (ON DELETE CASCADE or SET NULL
+// changes rows vex never wrote, and a relation carries the reference but not its
+// rule), each followed on through what that write sets off in turn.
 export const tablesChangedBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
   const changed = new Set<string>();
+  const reached = new Set<string>();
+  const pending: [string, WriteOp][] = [];
+  const reach = (table: string, op: WriteOp): void => {
+    if (reached.has(`${table} ${op}`)) return;
+    reached.add(`${table} ${op}`);
+    changed.add(table);
+    pending.push([table, op]);
+  };
   const referencing = (table: string): string[] =>
     (schema?.entities.find((entity) => entity.name === table)?.relations ?? [])
       .filter((relation) => relation.type !== 'belongsTo')
       .map((relation) => relation.entity);
-  for (const write of writes) {
-    if (write.rows.length === 0) continue;
-    changed.add(write.table);
-    if (write.op !== 'delete') continue;
-    const pending = [write.table];
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      for (const table of referencing(next)) {
-        if (changed.has(table)) continue;
-        changed.add(table);
-        pending.push(table);
-      }
-    }
+  for (const write of writes) if (write.rows.length > 0) reach(write.table, write.op);
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [table, op] = next;
+    for (const set of schema?.effects?.[table]?.triggered ?? []) if (set.on === op) for (const then of set.ops) reach(set.table, then);
+    if (op === 'delete') for (const child of referencing(table)) for (const then of ['delete', 'update'] as const) reach(child, then);
   }
   return [...changed];
 };

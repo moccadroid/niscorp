@@ -53,6 +53,8 @@ export const WriteEffectsSchema = z.object({
   rewrites: z.object({ insert: z.array(z.string()), update: z.array(z.string()) }),
   // Columns in which two texts can be spelled differently and count as one.
   loose: z.array(z.string()),
+  // What a trigger of the table writes elsewhere: a write of `on` here may make writes of `ops` to `table`.
+  triggered: z.array(z.object({ on: WriteOpSchema, table: z.string(), ops: z.array(WriteOpSchema) })).optional(),
 });
 
 export const DatabaseSchemaSchema = z.object({

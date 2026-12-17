@@ -50,12 +50,32 @@ const readBody = (language: unknown, body: string): { text: string; names: Reado
   return { text, names: new Set(text.match(/[a-z_][\w$]*/g)) };
 };
 
+const ALL_OPS: readonly WriteOp[] = ['insert', 'update', 'delete'];
+// What runs statements a body does not spell out.
+const DYNAMIC = new Set(['execute', 'call', 'copy', 'create']);
+const WRITE_TO = /\b(insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?(?:[a-z_][\w$]*\s*\.\s*)?([a-z_][\w$]*)/g;
+const OPS_OF: Record<string, readonly WriteOp[]> = { insert: ['insert', 'update'], update: ['update'], delete: ['delete'], merge: ALL_OPS, truncate: ['delete'] };
+
+// The tables a body writes, and how. One it cannot read, or that runs a statement it does not spell out, writes every table.
+const writtenBy = (read: { text: string; names: ReadonlySet<string> } | undefined, called: ReadonlySet<string>, tables: ReadonlySet<string>): { table: string; ops: WriteOp[] }[] => {
+  if (read === undefined || [...read.names].some((name) => DYNAMIC.has(name) || called.has(name))) return [...tables].map((table) => ({ table, ops: [...ALL_OPS] }));
+  const written = new Map<string, Set<WriteOp>>();
+  for (const [, keyword, table] of read.text.matchAll(WRITE_TO)) {
+    if (keyword === undefined || table === undefined || !tables.has(table)) continue;
+    const ops = written.get(table) ?? new Set<WriteOp>();
+    for (const op of OPS_OF[keyword.split(/\s/)[0] ?? ''] ?? ALL_OPS) ops.add(op);
+    written.set(table, ops);
+  }
+  return [...written].map(([table, ops]) => ({ table, ops: [...ops] }));
+};
+
 // The bits of pg_trigger.tgtype.
 const FOR_EACH_ROW_BEFORE = 1 | 2;
 const OPERATIONS: readonly [WriteOp, number][] = [['insert', 4], ['delete', 8], ['update', 16]];
 
 export const effectsOf = (rows: readonly Record<string, unknown>[], called: ReadonlySet<string>): Record<string, WriteEffects> => {
   const effects: Record<string, WriteEffects> = {};
+  const tables = new Set(rows.map((row) => row['table_name'] as string));
   for (const row of rows) {
     const of = (effects[row['table_name'] as string] ??= {
       spreads: OPERATIONS.flatMap(([op]) =>
@@ -63,12 +83,15 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
       ),
       rewrites: { insert: [], update: [] },
       loose: row['loose'] as string[],
+      triggered: [],
     });
     if (row['trigger_type'] === null) continue;
     const type = Number(row['trigger_type']);
     const fires = OPERATIONS.flatMap(([op, bit]) => ((type & bit) === 0 ? [] : [op]));
     const read = readBody(row['trigger_language'], String(row['trigger_body']));
     if (read === undefined || [...read.names].some((name) => WRITING.has(name) || called.has(name))) of.spreads.push(...fires);
+    const written = writtenBy(read, called, tables);
+    of.triggered?.push(...fires.flatMap((on) => written.map(({ table, ops }) => ({ on, table, ops }))));
     if ((type & FOR_EACH_ROW_BEFORE) !== FOR_EACH_ROW_BEFORE) continue;
     const columns = row['columns'] as string[];
     const whole = read === undefined || WHOLE_ROW.test(read.text.replace(/\breturn\s+(new|old|null)\s*;/g, ' '));
