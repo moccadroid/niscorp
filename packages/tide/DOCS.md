@@ -195,7 +195,8 @@ Pass `load(reflexes, { at })` to arm it at a known moment.
 
 **A paused clock does not replay its pause.** A disarmed reflex materializes
 nothing, and its watermark is moved to the moment it was turned off and again
-to the moment it is turned on: eight days paused is eight days of nothing, not
+when it is turned on, to the `at` of the load that turned it on or, without
+one, to the first `advance` after that load: eight days paused is eight days of nothing, not
 eight occurrences waiting to be minted the moment it comes back. A clock whose
 schedule changed starts the same way, from the `at` of the load that changed it
 or the first `advance` after, also across a restart: the store keeps which
@@ -808,7 +809,10 @@ a host that does not write its own.
 
 A `TideDriver` is `{ ingest, fire, wake, stop }`. Hand a host's intake the
 driver, not the bare engine, so a fact wakes it instead of waiting for
-somebody's beat. `stop()` resolves once nothing the driver started still
+somebody's beat. After a `load`, call `wake()`: the timer was set from what
+was loaded before, and a clock the load turned on or changed would otherwise
+wait for the next janitor beat, its occurrence made late or, without `at`,
+not at all. `stop()` resolves once nothing the driver started still
 touches the store: await it before closing the database. `now` replaces the
 clock (`Date.now`), and is what the driver passes to `advance` as both `now`
 and `clock`; `janitorMs` defaults to 5 minutes; absent `retention`, nothing is

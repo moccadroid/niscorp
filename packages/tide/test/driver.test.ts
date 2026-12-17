@@ -100,7 +100,7 @@ const countedEngine = (nextDue: Tide['nextDue']): { tide: Tide; advances: () => 
   return { tide, advances: () => at.length, advancedAt: () => at };
 };
 
-// `janitorMs` is as long as the delay in both: by default the janitor wakes the driver every five minutes whatever is due.
+// `janitorMs` is as long as the delay in both, so no janitor beat wakes the driver before the due instant.
 describe('a delay longer than a timer can hold', () => {
   const A_MINUTE = 60_000;
 

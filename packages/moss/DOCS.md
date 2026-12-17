@@ -2712,7 +2712,7 @@ server.nudge('usr_ada', 'notes-changed');
   `MossServer['socket']`.
 - **Identity is asked twice.** At upgrade, and then again for as long as the
   connection lives: every `runtime.sessionRevalidateMs` where a pass runs
-  (left out, every 60 seconds with a fabric or a verifier of the app's own;
+  (left out, every 60 seconds with a fabric, `'dev-open'` or a verifier of the app's own;
   `0` disables), and with `session: 'sessions'` at the session's end, at a
   sign-out through moss and when `invalidateIdentity` names the person. Moss's
   sessions with no fabric run no pass. A token that stops resolving — or starts resolving to

@@ -79,7 +79,8 @@ of those properties. Tide exists so that piece never has to be written.
    the timer. A slow janitor beat recovers what a crashed process left behind — it is
    how work is FOUND, never how work moves. The beat asks `nextDue` and runs a full
    advance only when something is due by then: a beat that finds nothing costs the
-   few reads `nextDue` makes, and writes nothing. `createTideDriver` is that driver,
+   few reads `nextDue` makes, and writes nothing (with `retention`, its sweep still
+   deletes what is past it). `createTideDriver` is that driver,
    shipped beside the engine for a host that does not write its own: the one piece
    of the package that reads a clock to decide when the engine runs. A dev check is its own driver, handing
    `advance` a fake `now` and asserting on rows.
@@ -644,7 +645,8 @@ first advance and materializes nothing; and a **fact** older than the arming bel
 to a world in which the reflex did not exist.
 
 A **paused** reflex materializes nothing, and its watermark is moved when it is paused
-and again when it comes back. A reflex *entering* the loaded set re-baselines to the `at`
+and again when it comes back: to the `at` of the load that brought it back, or, without
+one, at the first advance after that load, which is the first moment tide learns of it. A reflex *entering* the loaded set re-baselines to the `at`
 passed to `load`. Both say the same thing: coming back is not the same as never having
 left.
 
