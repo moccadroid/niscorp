@@ -1807,6 +1807,10 @@ type LiveRowsConfig = {
 };
 ```
 
+A followed read's last rows are kept with its follow for as long as it is
+followed, outside `maxEntries` and the byte bounds: a re-check compares
+against them.
+
 A reactive entry should `sort`, and reads time from `$scope`, never context:
 context stays what the request said. A delivery whose `onChange` throws is
 reported as `rows.error` and made again at the next refetch.

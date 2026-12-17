@@ -273,7 +273,7 @@ export const createLiveRows = (
   // Rows nothing has written over since they were read are what a re-check would read again. Their age
   // is weighed as it will be at the next re-check, which comes a little less than a TTL after their read
   // finished: `healMs` equal to the TTL reads them at every re-check.
-  const current = (key: string): Fetched | undefined => {
+  const unwrittenRows = (key: string): Fetched | undefined => {
     const latest = follows.get(key)?.latest;
     return latest !== undefined && unchanged(latest.tables, latest.seen) && now() - latest.at + ttlMs <= healMs ? latest : undefined;
   };
@@ -360,7 +360,7 @@ export const createLiveRows = (
       follower.deliver = deliver;
       follower.told = undefined;
     }
-    const kept = current(key);
+    const kept = unwrittenRows(key);
     const rows = refetched.get(key) ?? (kept !== undefined ? Promise.resolve(kept) : refetch(key, source, since));
     refetched.set(key, rows);
     const fetched = await rows;
