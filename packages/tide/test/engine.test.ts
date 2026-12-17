@@ -781,7 +781,7 @@ describe('a clock’s bookmark', () => {
     await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
     expect(calls).toHaveLength(1);
     await tide.load([daily], { at: utc('2026-03-06T01:00:00Z') });
-    await tide.load([daily], { at: utc('2026-03-06T01:30:00Z') });
+    await tide.load([daily], { at: utc('2026-03-06T02:30:00Z') });
     await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
     expect(calls).toHaveLength(2);
   });
@@ -807,10 +807,43 @@ describe('a clock’s bookmark', () => {
     gate = new Promise((resolve) => (release = resolve));
     const loading = tide.load([daily, other], { at: utc('2026-03-06T01:00:00Z') });
     await vi.waitFor(() => expect(stateReads).toBe(2));
-    await tide.advance({ now: utc('2026-03-06T01:30:00Z') });
+    const advancing = tide.advance({ now: utc('2026-03-06T01:30:00Z') });
     release();
-    await loading;
+    await Promise.all([loading, advancing]);
     await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
+    expect(calls.length - before).toBe(1);
+  });
+
+  it('a reflex that enters the set while an advance reads the bookmarks does not replay the time it was out', async () => {
+    const inner = createMemoryStore();
+    let gate: Promise<void> | undefined;
+    let release = (): void => {};
+    let held = false;
+    const store: TideStore = {
+      ...inner,
+      query: async <T extends TableName>(spec: QuerySpec<T>) => {
+        if (spec.table === 'state' && gate !== undefined && !held) {
+          held = true;
+          await gate;
+        }
+        return inner.query(spec);
+      },
+    };
+    const calls: unknown[] = [];
+    const tide = createTide({ store, transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) }, rest: { run: () => ({ ok: true }) } } });
+    const other: ReflexInput = { ...daily, id: 'other', effect: { name: 'rest' } };
+    await tide.load([daily, other], { at: utc('2026-03-01T00:00:00Z') });
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    await tide.load([other], { at: utc('2026-03-02T05:00:00Z') });
+    const before = calls.length;
+    gate = new Promise((resolve) => (release = resolve));
+    const advancing = tide.advance({ now: utc('2026-03-09T12:00:00Z') });
+    await vi.waitFor(() => expect(held).toBe(true));
+    const loading = tide.load([daily, other], { at: utc('2026-03-09T12:00:00Z') });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    await Promise.all([advancing, loading]);
+    await tide.advance({ now: utc('2026-03-10T03:00:00Z') });
     expect(calls.length - before).toBe(1);
   });
 

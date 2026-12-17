@@ -22,6 +22,8 @@ export type EngineDeps = {
   leaseMs: number;
   emit: (event: TideEvent) => void;
   reflexes: () => readonly LoadedReflex[];
+  /** Runs `step` while no load runs, and starts no load until it is done. */
+  betweenLoads: <T>(step: () => Promise<T>) => Promise<T>;
   hasLoaded: () => boolean;
   find: (id: string) => LoadedReflex | undefined;
   nextToken: () => string;

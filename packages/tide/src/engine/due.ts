@@ -48,8 +48,9 @@ export const nextDue = async (deps: EngineDeps, now: number): Promise<number | u
   const [claimed] = await deps.store.query({ table: 'task', where: { reflexId: loaded, state: 'claimed' }, order: [{ by: 'claimedUntil' }], limit: 1 });
   consider(claimed?.claimedUntil);
 
-  const states = await clockStates(deps);
-  for (const loaded of deps.reflexes()) {
+  const reflexes = deps.reflexes();
+  const states = await clockStates(deps, reflexes);
+  for (const loaded of reflexes) {
     const clock = clockOf(loaded.reflex.on);
     if (clock === undefined) continue;
     const state = states.get(loaded.reflex.id);

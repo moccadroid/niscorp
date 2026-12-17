@@ -109,17 +109,21 @@ export const createTide = (config: TideConfig): Tide => {
       return `tok_${tokens.toString(36)}`;
     },
     deferred: new Map(),
+    betweenLoads: (step) => betweenLoads(step),
   };
 
   const everLoaded = new Set<string>();
-  let lastLoad: Promise<unknown> = Promise.resolve();
+  let turns: Promise<unknown> = Promise.resolve();
 
-  // One at a time: two loads that overlapped would otherwise swap their sets in in the order they finished.
-  const load = (input: readonly ReflexInput[], options?: { at?: number; isolate?: boolean; resume?: boolean }): Promise<LoadReport> => {
-    const turn = lastLoad.then(() => loadNow(input, options));
-    lastLoad = turn.catch(() => undefined);
+  // Loads, and an advance's clock step, one at a time: two loads that overlapped would swap their sets in in the
+  // order they finished, and a clock step that overlapped a load would write a bookmark under the definition it holds.
+  const betweenLoads = <T>(step: () => Promise<T>): Promise<T> => {
+    const turn = turns.then(step);
+    turns = turn.catch(() => undefined);
     return turn;
   };
+  const load = (input: readonly ReflexInput[], options?: { at?: number; isolate?: boolean; resume?: boolean }): Promise<LoadReport> =>
+    betweenLoads(() => loadNow(input, options));
 
   const loadNow = async (input: readonly ReflexInput[], options?: { at?: number; isolate?: boolean; resume?: boolean }): Promise<LoadReport> => {
     const { reflexes: parsed, graph, refused } = admitReflexes({ input, effectsOf: mergedEffects, isolate: options?.isolate === true });

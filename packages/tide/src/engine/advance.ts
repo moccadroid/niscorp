@@ -13,7 +13,7 @@ export const runAdvance = async (deps: EngineDeps, options: AdvanceOptions): Pro
   const { now } = options;
   const limit = options.limit ?? DEFAULT_LIMIT;
 
-  const clocks = await materializeClocks(deps, now);
+  const clocks = await deps.betweenLoads(() => materializeClocks(deps, now));
   const matched = await matchFacts(deps, now, limit);
   const tasksCreated = await fanOut(deps, now, limit);
   const executed = await executeTasks(deps, now, limit, options.clock);

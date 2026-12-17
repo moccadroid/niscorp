@@ -397,7 +397,8 @@ Validates, hashes versions, derives and verifies the graph, and arms. `at` is
 the host's boot time; arming persists, so a restart does not reopen the past.
 `resume` is under [Triggers](#triggers): what a restart does to the occurrences it
 missed. Loads run one at a time, in the order they are called: a second call
-resolves after the first, and the set it was given is the one loaded. Before
+resolves after the first, and the set it was given is the one loaded. An
+`advance` makes its clock occurrences between loads, never during one. Before
 the first load, `advance` matches no fact and fans out no run; both wait for it.
 `LoadReport` carries `{ loaded, cycles, blind, warnings, refused }` — guarded
 cycles are legal and reported; effects with no `writes` are reported as

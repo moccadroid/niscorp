@@ -1,7 +1,7 @@
 import { clockOf } from '../schemas';
 import type { ReflexState } from '../types';
 import { materializedUnderOf } from './runtime';
-import type { EngineDeps } from './runtime';
+import type { EngineDeps, LoadedReflex } from './runtime';
 import { occurrencesBetween } from './occurrence';
 import { openRun } from './match';
 
@@ -10,8 +10,8 @@ const MAX_OCCURRENCES_PER_TICK = 500;
 export const stateOf = async (deps: EngineDeps, reflexId: string): Promise<ReflexState | undefined> =>
   (await deps.store.query({ table: 'state', where: { reflexId }, limit: 1 }))[0];
 
-export const clockStates = async (deps: EngineDeps): Promise<Map<string, ReflexState>> => {
-  const ids = deps.reflexes().flatMap((loaded) => (clockOf(loaded.reflex.on) === undefined ? [] : [loaded.reflex.id]));
+export const clockStates = async (deps: EngineDeps, reflexes: readonly LoadedReflex[]): Promise<Map<string, ReflexState>> => {
+  const ids = reflexes.flatMap((loaded) => (clockOf(loaded.reflex.on) === undefined ? [] : [loaded.reflex.id]));
   if (ids.length === 0) return new Map();
   return new Map((await deps.store.query({ table: 'state', where: { reflexId: { in: ids } } })).map((state) => [state.reflexId, state]));
 };
@@ -28,9 +28,10 @@ export type MaterializeReport = { materialized: number; skippedOccurrences: numb
 // is moved under changed. Empty time leaves it where it is, and the next pass finds the same nothing.
 export const materializeClocks = async (deps: EngineDeps, now: number): Promise<MaterializeReport> => {
   const report: MaterializeReport = { materialized: 0, skippedOccurrences: 0, runsCreated: 0 };
-  const states = await clockStates(deps);
+  const reflexes = deps.reflexes();
+  const states = await clockStates(deps, reflexes);
 
-  for (const loaded of deps.reflexes()) {
+  for (const loaded of reflexes) {
     const clock = clockOf(loaded.reflex.on);
     if (clock === undefined) continue;
 

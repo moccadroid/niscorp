@@ -675,7 +675,9 @@ engine made per request, whose every load would run what was missed since the la
 Whether `resume` should be the default is open.
 
 Loads run one at a time, in the order they are called, so the set swapped in last is the
-set passed last.
+set passed last. An advance's clock step takes its turn with them: it reads the set and
+its bookmarks, and writes them back, with no load swapping the set or moving a bookmark
+in between.
 
 **⟲ This is where the worst defect in the package lived.** A disarmed reflex was
 skipped outright, which froze its watermark at the moment of the pause. Eight days off
