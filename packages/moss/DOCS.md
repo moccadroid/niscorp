@@ -958,8 +958,10 @@ again only when a write through vex moves its tables, or once a minute moves
 who follows it to another statement (a new day, other roles). A write vex never
 sees — raw SQL on `pool`, a trigger that writes another table, another process
 of the app — reaches nobody's open screen
-until the app calls `invalidate` on the engine, or sets `vexRows.healMs`: a
-followed read whose rows are that old is read again at its next minute.
+until the next write through vex to the same table, or until the screen is
+opened again. Make such a write a vex mutation, or set `vexRows.healMs`: a
+followed read's rows are read again at the minute after which they would be
+older than that (`healMs: 60_000` is every minute, as before).
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -2711,7 +2713,8 @@ server.nudge('usr_ada', 'notes-changed');
   anonymous, land on the served lock screen.
   - Anonymous connections are never revalidated: nothing they have can expire.
   - A verifier that **throws** is a fault, not a sign-out — the connection is
-    left alone and asked again next pass, so a database blip cannot become an
+    left alone and asked again next pass (where no pass runs, a minute later;
+    so is a session whose end could not be read), so a database blip cannot become an
     outage. Only an explicit `null` (or a changed principal) closes. That it
     threw is logged, once for a pass: how many connections could not be asked
     about, and the first error.

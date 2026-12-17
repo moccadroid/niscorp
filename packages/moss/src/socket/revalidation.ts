@@ -20,8 +20,11 @@ export type Revalidation = {
 export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionLastsMs'>): Revalidation => {
   const live = new Map<Connection, Credential>();
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
-  // One timer for each token held, set at the end its store gives it.
-  const ends = new Map<string, ReturnType<typeof setTimeout> | 'asking'>();
+  // A token's checks, one at a time: a check asked for while one runs runs after it, so a sign-out
+  // that lands during an earlier check is still asked about.
+  type Checks = { timer?: ReturnType<typeof setTimeout>; running: boolean; then?: 'ask' | 'read' };
+  const checks = new Map<string, Checks>();
+  let stopped = false;
 
   const forget = (connection: Connection): void => {
     const credential = live.get(connection);
@@ -29,9 +32,8 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     if (credential === null || credential === undefined) return;
     config.remembered?.release(credential.token, connection);
     if (![...live.values()].some((held) => held?.token === credential.token)) {
-      const end = ends.get(credential.token);
-      if (end !== undefined && end !== 'asking') clearTimeout(end);
-      ends.delete(credential.token);
+      clearTimeout(checks.get(credential.token)?.timer);
+      checks.delete(credential.token);
     }
   };
 
@@ -67,44 +69,51 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const holdersOf = (token: string): Presenting[] =>
     [...live].flatMap(([connection, credential]) => (credential?.token === token ? [{ connection, principal: credential.principal }] : []));
 
-  const askNow = async (token: string): Promise<void> => {
-    const holders = holdersOf(token).filter(({ connection }) => !asking.has(connection));
-    if (holders.length === 0) return;
-    try {
-      await question(token, holders);
-    } catch (error) {
-      console.error('[moss/socket] the session verifier could not be asked about a token. Its connections stay open:', error);
-    }
+  const later = (token: string, entry: Checks, inMs: number): void => {
+    entry.timer = setTimeout(() => void check(token, 'ask'), Math.min(Math.max(inMs, 0), MAX_INTERVAL_MS));
+    entry.timer.unref?.();
   };
 
-  const endAt = async (token: string): Promise<void> => {
+  // `ask` puts the token to the verifier, then reads when its session ends and waits for that; `read` only
+  // reads the end. A check that fails is made again a minute later: an unreachable store is not
+  // evidence that a session ended, nor that it goes on.
+  const check = async (token: string, how: 'ask' | 'read'): Promise<void> => {
     const lastsMs = config.sessionLastsMs;
-    if (lastsMs === undefined || ends.has(token)) return;
-    ends.set(token, 'asking');
-    let remaining: number | null;
+    if (lastsMs === undefined || stopped) return;
+    const entry = checks.get(token) ?? { running: false };
+    checks.set(token, entry);
+    if (entry.running) {
+      entry.then = how === 'ask' || entry.then === 'ask' ? 'ask' : 'read';
+      return;
+    }
+    entry.running = true;
+    clearTimeout(entry.timer);
     try {
-      remaining = await lastsMs(token);
+      if (holdersOf(token).length === 0) return;
+      if (how === 'ask') await question(token, holdersOf(token));
+      if (stopped || holdersOf(token).length === 0) return;
+      const remaining = await lastsMs(token);
+      if (stopped) return;
+      // No row: the verifier is asked, at once where it was not just asked.
+      if (remaining === null) {
+        if (how === 'ask') later(token, entry, DEFAULT_REVALIDATE_MS);
+        else entry.then = 'ask';
+        return;
+      }
+      later(token, entry, remaining);
     } catch (error) {
-      ends.delete(token);
-      console.error('[moss/socket] could not read when a session ends. Its connections stay open, and are not closed at its end:', error);
-      return;
+      console.error('[moss/socket] could not ask about a session, nor read when it ends. Its connections stay open, and are asked again in a minute:', error);
+      if (!stopped) later(token, entry, DEFAULT_REVALIDATE_MS);
+    } finally {
+      entry.running = false;
+      const then = entry.then;
+      entry.then = undefined;
+      if (checks.get(token) !== entry) clearTimeout(entry.timer);
+      else if (holdersOf(token).length === 0) {
+        clearTimeout(entry.timer);
+        checks.delete(token);
+      } else if (then !== undefined) void check(token, then);
     }
-    if (ends.get(token) !== 'asking') return;
-    if (remaining === null) {
-      ends.delete(token);
-      await askNow(token);
-      return;
-    }
-    const timer = setTimeout(
-      () => {
-        ends.delete(token);
-        // Read again rather than closed: the store's clock is the one that ends it.
-        void askNow(token).then(() => (holdersOf(token).length > 0 ? endAt(token) : undefined));
-      },
-      Math.min(Math.max(remaining, 0), MAX_INTERVAL_MS),
-    );
-    timer.unref?.();
-    ends.set(token, timer);
   };
 
   // A pass asks about every token at once, one question for each, and waits for the answers until the next pass is due.
@@ -179,7 +188,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     track: (connection, credential) => {
       live.set(connection, credential);
       if (credential === null) return;
-      void endAt(credential.token);
+      if (!checks.has(credential.token)) void check(credential.token, 'read');
       // A token is taken as verified for as long as a connection holds it only
       // where that connection is asked about it again.
       if (sweeper !== undefined) config.remembered?.hold(credential.token, credential.principal, connection, revalidateMs);
@@ -187,13 +196,14 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     release: forget,
     askAbout: async (principal) => {
       const tokens = new Set([...live.values()].flatMap((credential) => (credential?.principal === principal ? [credential.token] : [])));
-      await Promise.all([...tokens].map(askNow));
+      await Promise.all([...tokens].map((token) => check(token, 'ask')));
     },
     stop: () => {
+      stopped = true;
       if (sweeper !== undefined) clearInterval(sweeper);
       sweeper = undefined;
-      for (const end of ends.values()) if (end !== 'asking') clearTimeout(end);
-      ends.clear();
+      for (const entry of checks.values()) clearTimeout(entry.timer);
+      checks.clear();
     },
   };
 };

@@ -671,7 +671,10 @@ minute between: the end is read once, when the socket is upgraded, and a timer
 is set for it. A timer every `sessionRevalidateMs` runs where another process
 can end a session unseen: there is a fabric, or the app's own verifier decides
 (moss cannot know when its tokens end), or the app sets the option. It used to
-run everywhere, and cost one query a minute for every open socket, all day. A refusal is never kept.
+run everywhere, and cost one query a minute for every open socket, all day. A
+check that cannot reach the store is made again a minute later, and a check
+asked for while one runs runs after it: a sign-out that lands during an earlier
+check is still asked about. A refusal is never kept.
 A sign-out through moss forgets the person's tokens before the rows are deleted
 and again once they are, since an ask in between read the rows still there;
 `invalidateIdentity` forgets them too, and the fabric carries it. Off by default:

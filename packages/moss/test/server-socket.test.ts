@@ -25,14 +25,17 @@ const terminal = (upgrade?: Connection['upgrade']): Connection & { sent: ServerM
 const helloOf = (connection: { sent: ServerMessage[] }): string | null | undefined => connection.sent.flatMap((message) => (message.type === 'hello' ? [message.principal] : []))[0];
 const errorsOf = (connection: { sent: ServerMessage[] }): string[] => connection.sent.flatMap((message) => (message.type === 'error' ? [message.code] : []));
 
-const socketOf = (runtime: Partial<NiscRuntime>, tokens: Map<string, string> = new Map(), asked: string[] = []) => {
+const socketOf = (runtime: Partial<NiscRuntime>, tokens: Map<string, string> = new Map(), asked: string[] = []) =>
+  buildSocketWith(runtime, (token) => {
+    asked.push(token);
+    return tokens.get(token) ?? null;
+  });
+
+const buildSocketWith = (runtime: Partial<NiscRuntime>, verify: (token: string) => string | null | Promise<string | null>) => {
   const session = { attach: () => undefined, detach: () => undefined, resync: () => undefined, dispatch: () => undefined, publish: () => undefined, reset: () => undefined, back: () => false, popTo: () => undefined };
   return buildSocket({
     runtime: { pool: { query: async () => ({ rows: [] }) }, session: 'dev-open', ...runtime },
-    session: (token) => {
-      asked.push(token);
-      return tokens.get(token) ?? null;
-    },
+    session: verify,
     identity: { resolve: async () => ({ roles: ['public'], scope: {}, installed: undefined, memoKey: 'public' }) },
     running: { catalogFor: () => ({ ids: ['home'], hash: 'h' }) },
     hosts: {
@@ -43,8 +46,14 @@ const socketOf = (runtime: Partial<NiscRuntime>, tokens: Map<string, string> = n
   });
 };
 
+const sessionsEnding = (inMs: number) => {
+  const read: string[] = [];
+  return { read, pool: { query: async (sql: string) => (read.push(sql), { rows: [{ remaining: inMs }] }) } };
+};
+
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('the socket, as the server stands it up — what the runtime says reaches it', () => {
@@ -100,11 +109,6 @@ describe('the socket, as the server stands it up — what the runtime says reach
     }
   });
 
-  const sessionsEnding = (inMs: number) => {
-    const read: string[] = [];
-    return { read, pool: { query: async (sql: string) => (read.push(sql), { rows: [{ remaining: inMs }] }) } };
-  };
-
   it('with moss’s sessions and no fabric, a live connection’s token is asked about at its session’s end, and at no minute before', async () => {
     vi.useFakeTimers();
     const tokens = new Map([['the-token', 'usr_1']]);
@@ -140,6 +144,92 @@ describe('the socket, as the server stands it up — what the runtime says reach
     } finally {
       socket.stop();
     }
+  });
+
+  it('a session whose end could not be read is read again a minute later, and closed at that end', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tokens = new Map([['the-token', 'usr_1']]);
+    let up = false;
+    const pool = { query: async () => (up ? { rows: [{ remaining: 2 * 60_000 }] } : Promise.reject(new Error('no database'))) };
+    const socket = socketOf({ session: 'sessions', pool }, tokens);
+    try {
+      const connection = terminal({ offered: offerToken('the-token') });
+      await socket(SOCKET, connection);
+      up = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(connection.closed).toEqual([]);
+      tokens.delete('the-token');
+      await vi.advanceTimersByTimeAsync(2 * 60_000 - 1);
+      expect(connection.closed).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(connection.closed).toEqual([CLOSE_INVALID_TOKEN]);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('a verifier that fails when somebody’s sessions may have ended is asked again a minute later', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tokens = new Map([['the-token', 'usr_1']]);
+    let up = true;
+    const socket = buildSocketWith({ session: 'sessions', pool: sessionsEnding(60 * 60_000).pool }, (token) => {
+      if (!up) throw new Error('no database');
+      return tokens.get(token) ?? null;
+    });
+    try {
+      const connection = terminal({ offered: offerToken('the-token') });
+      await socket(SOCKET, connection);
+      tokens.delete('the-token');
+      up = false;
+      await socket.askAbout('usr_1');
+      expect(connection.closed).toEqual([]);
+      up = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(connection.closed).toEqual([CLOSE_INVALID_TOKEN]);
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('asked about while an earlier question is still out, a connection is asked again once it is answered', async () => {
+    const tokens = new Map([['the-token', 'usr_1']]);
+    const answers: ((value: string | null) => void)[] = [];
+    let held = false;
+    const socket = buildSocketWith({ session: 'sessions', pool: sessionsEnding(60 * 60_000).pool }, (token) =>
+      held ? new Promise<string | null>((resolve) => answers.push(resolve)) : (tokens.get(token) ?? null),
+    );
+    try {
+      const connection = terminal({ offered: offerToken('the-token') });
+      await socket(SOCKET, connection);
+      held = true;
+      void socket.askAbout('usr_1');
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      tokens.delete('the-token');
+      void socket.askAbout('usr_1');
+      answers[0]?.('usr_1');
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers[1]?.(null);
+      await vi.waitFor(() => expect(connection.closed).toEqual([CLOSE_INVALID_TOKEN]));
+    } finally {
+      socket.stop();
+    }
+  });
+
+  it('stopped while a session is asked about at its end, it reads nothing more and sets no timer', async () => {
+    vi.useFakeTimers();
+    const store = sessionsEnding(1_000);
+    let held = false;
+    let answer: (principal: string | null) => void = () => {};
+    const socket = buildSocketWith({ session: 'sessions', pool: store.pool }, () => (held ? new Promise<string | null>((resolve) => (answer = resolve)) : 'usr_1'));
+    await socket(SOCKET, terminal({ offered: offerToken('the-token') }));
+    held = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    socket.stop();
+    answer('usr_1');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(store.read).toHaveLength(1);
   });
 
   it('told that somebody’s sessions may have ended, every connection of theirs asks the store at once', async () => {
