@@ -9,7 +9,7 @@ import { receiveManifest } from '../manifest';
 import type { NiscApp } from '../manifest';
 import type { NiscRuntime, SessionVerifier } from '../runtime';
 import { DEFAULT_REVALIDATE_MS, createSocket, visitorReader } from '../socket';
-import type { ReadVisitor, Socket, SocketAccept } from '../socket';
+import type { ReadVisitor, Socket } from '../socket';
 import type { Env, MossServer } from './moss-server';
 import { composeWireWraps, emptyRegister, startFeatures } from './features';
 import { buildShellHosts, createInternalWire } from './hosts';
@@ -56,7 +56,7 @@ const rowRulesBeside = (behaviors: NiscApp['behaviors']): typeof SAVE_ROW_RULES 
 const FABRIC_HEAL_MS = 60_000;
 
 export const vexRowsOf = (runtime: Pick<NiscRuntime, 'vexRows' | 'fabric'>): NiscRuntime['vexRows'] =>
-  runtime.fabric !== undefined ? { healMs: FABRIC_HEAL_MS, ...runtime.vexRows } : runtime.vexRows;
+  runtime.fabric !== undefined ? { ...runtime.vexRows, healMs: runtime.vexRows?.healMs ?? FABRIC_HEAL_MS } : runtime.vexRows;
 
 const buildData = (app: NiscApp, runtime: NiscRuntime): Promise<Data> =>
   createData({
@@ -315,7 +315,7 @@ export type SocketDeps = {
   remembered?: RememberedSessions;
 };
 
-export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf, remembered }: SocketDeps): SocketAccept & Pick<Socket, 'askAbout'> => {
+export const buildSocket = ({ runtime, session, identity, running, hosts, visitorOf, remembered }: SocketDeps): Socket => {
   const socket = createSocket({
     session,
     catalog: async (principal) => {

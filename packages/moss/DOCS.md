@@ -1283,10 +1283,11 @@ the row.
   `session.revoke()` in a function calls it for the session's own principal;
   this is for signing out somebody else (an owner removes a member).
   No exported call deletes one token and leaves the principal's others.
-  It is handed a pool, not a server, so it tells no server: under
-  `runtime.sessionRememberMs` call `server.invalidateIdentity(principal)`
-  after it, or a process that remembers one of their tokens goes on taking it
-  (see `sessionRememberMs`).
+  It is handed a pool, not a server, so it tells no server: call
+  `server.invalidateIdentity(principal)` after it. Without that call, with
+  moss's sessions and no fabric, nothing asks about the person's open sockets
+  until their session ends, and a process that remembers one of their tokens
+  goes on taking it (see `sessionRememberMs`).
 - Who a token is, is asked of the server: `server.principalOf(token)`. The
   table is made by `migrateTables` (`nisc migrate`), and by `createServer`
   under `migrations: 'apply'`, under `session: 'sessions'` and only then.
@@ -1314,8 +1315,9 @@ the row.
 ```typescript
 // the app's own door: who they are is the app's to establish, then a session
 const token = await mintSession(runtime.pool, 'usr_ada', 30 * 24 * 60 * 60 * 1000);
-// ...and an owner removing a member signs them out everywhere
+// ...and an owner removing a member signs them out everywhere, and tells the server
 await revokeAllFor(runtime.pool, 'usr_ada');
+server.invalidateIdentity('usr_ada');
 ```
 
 **Tables go through a ledger.** moss creates no table on its own: its tables are
@@ -2359,8 +2361,9 @@ tables changed, so a reactive read over one of them answers again.
   after its last answer). In
   that time the shell of that socket can still read and call as the person.
   `invalidateIdentity(principal)` after the sign-out, with a fabric, ends it at
-  once everywhere: each process forgets the tokens of whoever it names, and
-  asks about every socket of theirs.
+  once everywhere: each process forgets the tokens of whoever it names, and,
+  with `session: 'sessions'`, asks about every socket of theirs (with a
+  verifier of the app's own, those wait for the minute pass).
 - A socket's re-check with moss's sessions (`session: 'sessions'`) and no
   fabric runs at the session's end, at a sign-out through moss and at
   `invalidateIdentity`, never on a timer. An app that runs several processes
