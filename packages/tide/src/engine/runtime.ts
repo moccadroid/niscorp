@@ -6,6 +6,8 @@ export type LoadedReflex = {
   reflex: Reflex;
   version: string;
   armedAt: number;
+  /** The `at` of the load that changed this reflex's clock, or turned it on or off: where its bookmark starts again. */
+  startsAt?: number;
 };
 
 export type EngineDeps = {

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createMemoryStore, createTide } from '../src/index';
 import type { EffectRegistry, Mutation, QuerySpec, ReflexInput, Row, TableName, Tide, TideConfig, TideStore, TideTables, TransformFn, Where } from '../src/index';
 import { testTransform, utc } from './support';
@@ -772,6 +772,46 @@ describe('a clock’s bookmark', () => {
     expect(calls).toHaveLength(1);
     await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
     expect(calls).toHaveLength(2);
+  });
+
+  it('a clock changed by a load with `at` starts there, though the first advance comes later', async () => {
+    const calls: unknown[] = [];
+    const tide = createTide({ store: createMemoryStore(), transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) } } });
+    await tide.load([weekly], { at: utc('2026-03-02T00:00:00Z') });
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    expect(calls).toHaveLength(1);
+    await tide.load([daily], { at: utc('2026-03-06T01:00:00Z') });
+    await tide.load([daily], { at: utc('2026-03-06T01:30:00Z') });
+    await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('an advance that runs while a load changes a clock does not move its start', async () => {
+    const inner = createMemoryStore();
+    let gate: Promise<void> | undefined;
+    let release = (): void => {};
+    let stateReads = 0;
+    const store: TideStore = {
+      ...inner,
+      query: async <T extends TableName>(spec: QuerySpec<T>) => {
+        if (spec.table === 'state' && gate !== undefined && ++stateReads === 2) await gate;
+        return inner.query(spec);
+      },
+    };
+    const calls: unknown[] = [];
+    const tide = createTide({ store, transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) }, rest: { run: () => ({ ok: true }) } } });
+    const other: ReflexInput = { ...daily, id: 'other', effect: { name: 'rest' } };
+    await tide.load([weekly, other], { at: utc('2026-03-02T00:00:00Z') });
+    await tide.advance({ now: utc('2026-03-02T04:00:00Z') });
+    const before = calls.length;
+    gate = new Promise((resolve) => (release = resolve));
+    const loading = tide.load([daily, other], { at: utc('2026-03-06T01:00:00Z') });
+    await vi.waitFor(() => expect(stateReads).toBe(2));
+    await tide.advance({ now: utc('2026-03-06T01:30:00Z') });
+    release();
+    await loading;
+    await tide.advance({ now: utc('2026-03-06T03:00:00Z') });
+    expect(calls.length - before).toBe(1);
   });
 
   it('a clock taken out by a load with no `at` and put back does not replay the days it had none', async () => {

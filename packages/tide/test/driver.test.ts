@@ -208,6 +208,24 @@ describe('the janitor’s beat', () => {
     await stopping;
     expect(stopped).toBe(true);
   });
+
+  it('stop waits for a sweep still deleting', async () => {
+    vi.useFakeTimers();
+    let swept = (): void => {};
+    const engine = countedEngine(async () => undefined);
+    const tide: Tide = { ...engine.tide, sweep: () => new Promise((resolve) => (swept = () => resolve(0))) };
+    const driver = createTideDriver({ tide, janitorMs: 1_000, retention: { runs: 60_000 } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    let stopped = false;
+    const stopping = driver.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    swept();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
 });
 
 describe('the clock the driver hands to advance', () => {

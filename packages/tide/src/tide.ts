@@ -140,16 +140,20 @@ export const createTide = (config: TideConfig): Tide => {
       // of the load for a while, it would otherwise materialize all it missed.
       // With `resume`, one this engine never loaded keeps its watermark: its
       // process restarted, and its `catchUp` decides what the downtime runs.
-      // A clock changed, taken out, put back, or turned on or off, starts at `at` too. Without `at`, at the first advance after the load.
       const entering = !previously.has(reflex.id) && (options?.resume !== true || everLoaded.has(reflex.id));
+      if (entering && stored?.materializedThrough !== undefined && options?.at !== undefined)
+        await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at) });
+      // A clock changed, taken out, put back, or turned on or off, starts at `at` too, or without one at the first
+      // advance after the load. The advance moves the bookmark, not the load: an advance already running when the load
+      // writes would write it back under the definition it still holds.
       const under = materializedUnderOf(reflex);
       const changed = stored?.materializedUnder !== undefined && stored.materializedUnder !== under;
-      if ((entering || changed) && stored?.materializedThrough !== undefined && options?.at !== undefined)
-        await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at), materializedUnder: under });
       // No advance materializes a reflex with no clock, so only the load can record that its clock was taken out.
-      else if (changed && clockOf(reflex.on) === undefined) await config.store.cas('state', reflex.id, {}, { materializedUnder: under });
+      if (changed && clockOf(reflex.on) === undefined) await config.store.cas('state', reflex.id, {}, { materializedUnder: under });
 
-      next.set(reflex.id, { reflex, version: versionOf(reflex), armedAt });
+      const before = loaded.get(reflex.id);
+      const startsAt = changed ? (before?.startsAt !== undefined && materializedUnderOf(before.reflex) === under ? before.startsAt : options?.at) : undefined;
+      next.set(reflex.id, { reflex, version: versionOf(reflex), armedAt, ...(startsAt !== undefined ? { startsAt } : {}) });
     }
     loaded.clear();
     for (const [id, entry] of next) loaded.set(id, entry);

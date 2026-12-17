@@ -669,8 +669,9 @@ where the app deletes rows and says so with `invalidateIdentity`; in one process
 nothing else ends one. So a socket asks the store at those moments and at no
 minute between: the end is read once, when the socket is upgraded, and a timer
 is set for it. A timer every `sessionRevalidateMs` runs where another process
-can end a session unseen: there is a fabric, or the app's own verifier decides
-(moss cannot know when its tokens end), or the app sets the option. It used to
+can end a session unseen: there is a fabric, or the app's own verifier or
+`'dev-open'` decides (moss cannot know when its tokens end), or the app sets the
+option. It used to
 run everywhere, and cost one query a minute for every open socket, all day. A
 check that cannot reach the store is made again a minute later, and a check
 asked for while one runs runs after it: a sign-out that lands during an earlier

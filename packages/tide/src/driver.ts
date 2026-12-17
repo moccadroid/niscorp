@@ -128,10 +128,14 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   };
 
   const janitor = setInterval(() => {
-    if (config.retention !== undefined) {
-      void tide.sweep(now(), config.retention).catch((err) => console.error('[tide:driver] sweep', err));
-    }
-    const beaten = beat();
+    const sweep =
+      config.retention === undefined
+        ? Promise.resolve()
+        : tide.sweep(now(), config.retention).then(
+            () => {},
+            (err: unknown) => console.error('[tide:driver] sweep', err),
+          );
+    const beaten = Promise.all([sweep, beat()]).then(() => {});
     beating.add(beaten);
     void beaten.finally(() => beating.delete(beaten));
   }, janitorMs);

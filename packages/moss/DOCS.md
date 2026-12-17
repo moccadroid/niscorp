@@ -1054,8 +1054,8 @@ its reply before it fails to the action's `onError`. An endpoint that names a
 bounded by this number alone.
 
 `sessionRevalidateMs` is how often a live socket's token is asked about again.
-Left out, that is every minute where the app has a `fabric` or a verifier of
-its own. With `session: 'sessions'` and no fabric there is no pass: a socket's
+Left out, that is every minute where the app has a `fabric`, `'dev-open'` or
+a verifier of its own. With `session: 'sessions'` and no fabric there is no pass: a socket's
 token is asked about at its session's end (`expires_at`), when the person
 signs out through moss (`session.revoke()`), and when `invalidateIdentity`
 names them, and at no minute between, since in one process nothing else ends
