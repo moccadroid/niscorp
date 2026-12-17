@@ -3,6 +3,7 @@ import { createPglitePool } from '@niscorp/vex/pglite';
 import { createMemoryCache } from '@niscorp/vex';
 import type { ColumnUpgrader } from '@niscorp/vex';
 import { createDataLayer } from '../src/data/engine';
+import { vexRowsOf } from '../src/server/server';
 import { pristineDatabases } from './pristine-database';
 
 const freshDatabase = pristineDatabases();
@@ -69,6 +70,32 @@ describe('the data layer — runtime.vexConfig', () => {
       await layer.engine.execute({ fingerprint, context: {} });
     }
     expect(layer.engine.rows.stats()).toMatchObject({ entries: 1, evictions: 1 });
+  });
+
+  it('with a fabric, a followed read is read again each minute though nothing wrote here; without one it is not', async () => {
+    const readsInAMinute = async (fabric: boolean): Promise<number> => {
+      const { pool } = await layerWith();
+      let reads = 0;
+      const counted = { ...pool, query: ((sql: string, params?: unknown[]) => (sql.includes('FROM members') && (reads += 1), pool.query(sql, params))) as typeof pool.query };
+      const runtime = fabric ? { fabric: { publish: () => undefined, subscribe: () => () => undefined } } : {};
+      vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
+      try {
+        const layer = await createDataLayer({ pool: counted, cache: createMemoryCache(), vexRows: vexRowsOf(runtime) });
+        await layer.engine.cache.set('members/all', { kind: 'ok', dsl: members, refresh: 'reactive', requestHash: 'written-here', createdAt: 0 });
+        const open = new AbortController();
+        await layer.engine.execute({ fingerprint: 'members/all', context: {} }, { signal: open.signal, onChange: () => undefined, callerNow: () => ({}) });
+        const before = reads;
+        await vi.advanceTimersByTimeAsync(60_000);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        open.abort();
+        layer.engine.rows.stop();
+        return reads - before;
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(await readsInAMinute(true)).toBe(1);
+    expect(await readsInAMinute(false)).toBe(0);
   });
 
   it('set, its numbers are the engine\'s', async () => {

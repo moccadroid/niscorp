@@ -22,8 +22,8 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
   // A token's checks, one at a time: a check asked for while one runs runs after it, so a sign-out
   // that lands during an earlier check is still asked about.
-  type Checks = { timer?: ReturnType<typeof setTimeout>; running: boolean; then?: 'ask' | 'read' };
-  const checks = new Map<string, Checks>();
+  type TokenCheck = { timer?: ReturnType<typeof setTimeout>; running: boolean; then?: 'ask' | 'read' };
+  const checks = new Map<string, TokenCheck>();
   let stopped = false;
 
   const forget = (connection: Connection): void => {
@@ -69,7 +69,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const holdersOf = (token: string): Presenting[] =>
     [...live].flatMap(([connection, credential]) => (credential?.token === token ? [{ connection, principal: credential.principal }] : []));
 
-  const later = (token: string, entry: Checks, inMs: number): void => {
+  const later = (token: string, entry: TokenCheck, inMs: number): void => {
     entry.timer = setTimeout(() => void check(token, 'ask'), Math.min(Math.max(inMs, 0), MAX_INTERVAL_MS));
     entry.timer.unref?.();
   };

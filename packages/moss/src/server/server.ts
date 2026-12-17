@@ -51,13 +51,20 @@ const rowRulesBeside = (behaviors: NiscApp['behaviors']): typeof SAVE_ROW_RULES 
   return SAVE_ROW_RULES;
 };
 
+// With a fabric other processes write too, and the fabric does not carry their writes: a followed read is read again
+// each minute, as it was before vex re-read only on a write it saw.
+const FABRIC_HEAL_MS = 60_000;
+
+export const vexRowsOf = (runtime: Pick<NiscRuntime, 'vexRows' | 'fabric'>): NiscRuntime['vexRows'] =>
+  runtime.fabric !== undefined ? { healMs: FABRIC_HEAL_MS, ...runtime.vexRows } : runtime.vexRows;
+
 const buildData = (app: NiscApp, runtime: NiscRuntime): Promise<Data> =>
   createData({
     pool: runtime.pool,
     db: runtime.db,
     cache: runtime.cache,
     vexConfig: runtime.vexConfig,
-    vexRows: runtime.vexRows,
+    vexRows: vexRowsOf(runtime),
     embed: runtime.embed,
     views: app.views,
     viewExtensions: app.viewExtensions,

@@ -905,7 +905,7 @@ type NiscRuntime = {
   db: MutationClient;              // writes
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
-  vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `healMs`, bounds); default vex's own
+  vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `healMs`, bounds); default vex's own, but `healMs` a minute with a fabric
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -920,7 +920,7 @@ type NiscRuntime = {
   anonymousShellMaxPerIp?: number; // of those, how many one IP may have; default no limit
   ipHeader?: string;               // the header the proxy in front writes the visitor's IP into; default none: the address at the other end of the socket
   endpointTimeoutMs?: number;      // a server shell's endpoint call, and the build of a shell; default nova's, 30s
-  sessionRevalidateMs?: number;    // ask about a live socket's token this often; default 60s with a fabric or a verifier of the app's own, never with 'sessions' and no fabric; `0` disables
+  sessionRevalidateMs?: number;    // ask about a live socket's token this often; default never with 'sessions' and no fabric, else 60s (a fabric, 'dev-open', a verifier of the app's own); `0` disables
   generationPollMs?: number;       // read the generation pointer this often; default 60s with a fabric, never without one; `0` disables
   sessionRememberMs?: number;      // take a token this process verified as verified again, this long; default 0: every request asks
   identityMax?: number;            // resident identity records; default 10,000; 0 or less refuses the boot
@@ -961,7 +961,9 @@ of the app — reaches nobody's open screen
 until the next write through vex to the same table, or until the screen is
 opened again. Make such a write a vex mutation, or set `vexRows.healMs`: a
 followed read's rows are read again at the minute after which they would be
-older than that (`healMs: 60_000` is every minute, as before).
+older than that (`healMs: 60_000` is every minute, as before). With a
+`fabric`, `healMs` is a minute unless `vexRows` sets it: the fabric does not
+carry other processes' writes.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -2365,6 +2367,10 @@ tables changed, so a reactive read over one of them answers again.
   with no fabric sets `sessionRevalidateMs` (a minute is what it was), or a
   sign-out in another process leaves this process's sockets of that person
   open until their session ends.
+- The fabric does not carry writes. With a fabric, moss sets vex's
+  `healMs` to a minute (unless `vexRows` sets it), so another process's write
+  reaches an open screen within a minute, as before. With no fabric, set
+  `vexRows: { healMs: 60_000 }` for the same.
 
 ### Telemetry
 
