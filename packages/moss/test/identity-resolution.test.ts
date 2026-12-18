@@ -121,6 +121,19 @@ describe('the scope values a principal carries', () => {
     identity.stop();
   });
 
+  it('hands the hook ago(span), which a read binds when it fetches, and what reads the values gets as its moment', async () => {
+    const identity = createIdentity({ scope: (_principal, _record, { ago }) => ({ scanFrom: ago(60_000) }), readAs: noRows });
+    const composed = identity.composeScope('usr_1', await identity.resolve('usr_1'));
+    expect(JSON.parse(JSON.stringify(composed))).toEqual({ userId: 'usr_1', scanFrom: { ago: 60_000 } });
+    const before = Date.now();
+    const { scanFrom } = await identity.scopeValuesFor('usr_1');
+    const moment = Date.parse(String(scanFrom));
+    expect(moment).toBeGreaterThanOrEqual(before - 60_000);
+    expect(moment).toBeLessThanOrEqual(Date.now() - 60_000);
+    const refused = createIdentity({ scope: (_principal, _record, { ago }) => ({ scanFrom: ago(0) }), readAs: noRows });
+    await expect(refused.scopeValuesFor('usr_1')).rejects.toThrow(/"scanFrom" is ago\(0\)/);
+  });
+
   it('name nobody as anonymous, and hand the hook no record when there is no seam', async () => {
     const seen: unknown[] = [];
     const identity = createIdentity({

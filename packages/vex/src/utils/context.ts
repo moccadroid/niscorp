@@ -1,3 +1,4 @@
+import { bindAgo } from '../scope/ago.js';
 import type { ContextContract, ParamSlot } from '../adapters/adapter.types.js';
 
 const defaultForType = (type: ParamSlot['type']): unknown => {
@@ -36,7 +37,7 @@ export const resolveParams = async (
     }
 
     if (slot.kind === 'scope' && slot.embed !== true) {
-      results.push(scope[slot.key]);
+      results.push(bindAgo(scope[slot.key]));
       continue;
     }
 

@@ -41,7 +41,7 @@ describe('the generation pointer, as the server stands it up', () => {
     vi.useFakeTimers();
     const { data } = dataDouble();
     let reads = 0;
-    const running = await buildRunningManifest(appWith(), {}, { ...data, pointer: { read: async () => (reads += 1, 0), move: async () => true } });
+    const running = await buildRunningManifest(appWith(), { ...data, pointer: { read: async () => (reads += 1, 0), move: async () => true } });
     const pointer = running.watch();
     if (heard !== undefined) pointer?.told.hearing(heard);
     await vi.advanceTimersByTimeAsync(3 * 60_000);
@@ -62,7 +62,7 @@ describe('the generation pointer, as the server stands it up', () => {
 describe('the running manifest, as the server stands it up', () => {
   it('is what the data module asks for an entry: it answers the ones the app shipped, compiled', async () => {
     const { data, asked } = dataDouble();
-    const running = await buildRunningManifest(appWith(), {}, data);
+    const running = await buildRunningManifest(appWith(), data);
     expect(asked).toHaveLength(1);
     expect((await asked[0]?.entries())?.map((row) => row.key)).toEqual(['deals/open', 'deals/close']);
     expect(await asked[0]?.get('deals/open')).toMatchObject({ kind: 'ok', protected: true, dsl: open.dsl });
@@ -74,7 +74,7 @@ describe('the running manifest, as the server stands it up', () => {
     const mapping = { $ref: '$.result' };
     const written = { kind: 'ok' as const, dsl: { from: ['deals'], fields: ['deals.id'] }, prismIr: await compile(mapping), mapping, requestHash: 'h', createdAt: 1 };
     const rows = rowsDouble();
-    const running = await buildRunningManifest(appWith(), {}, { ...data, vexEntry: async (fingerprint) => (fingerprint === 'fp_written' ? written : undefined) }, {
+    const running = await buildRunningManifest(appWith(), { ...data, vexEntry: async (fingerprint) => (fingerprint === 'fp_written' ? written : undefined) }, {
       of: (scope) => rows.as(String(scope['userId'])),
       published: () => rows.as('*'),
     });
@@ -86,20 +86,20 @@ describe('the running manifest, as the server stands it up', () => {
 
   it('follows a set of entries handed over afterwards', async () => {
     const { data, asked } = dataDouble();
-    const running = await buildRunningManifest(appWith(), {}, data);
+    const running = await buildRunningManifest(appWith(), data);
     await running.replaceEntries('bundles', [{ ...open, fingerprint: 'ext/open' }]);
     expect((await asked[0]?.entries())?.map((row) => row.key)).toEqual(['deals/open', 'deals/close', 'ext/open']);
   });
 
   it('an app that ships no entry answers none', async () => {
     const { data, asked } = dataDouble();
-    await buildRunningManifest(appWith({ entries: undefined }), {}, data);
+    await buildRunningManifest(appWith({ entries: undefined }), data);
     expect(await asked[0]?.entries()).toEqual([]);
   });
 
   it('an entry vex cannot run refuses the boot', async () => {
     const { data } = dataDouble();
-    await expect(buildRunningManifest(appWith({ entries: [open, unbounded] }), {}, data)).rejects.toThrow(/Mutation seed "deals\/clear" fails the authoring lint/);
+    await expect(buildRunningManifest(appWith({ entries: [open, unbounded] }), data)).rejects.toThrow(/Mutation seed "deals\/clear" fails the authoring lint/);
   });
 
   it('compiles every seeded read at boot and on a refresh where the app names upgradedColumns, and none where it names none', async () => {
@@ -112,22 +112,22 @@ describe('the running manifest, as the server stands it up', () => {
     const body: SeedEntry = { fingerprint: 'deals/body', dsl: { from: ['deals'], fields: ['deals.body'] } };
     const upgradedColumns = { deals: { body: { stamp: 'grammar', kind: 'acme.deals/body' } } };
 
-    await buildRunningManifest(appWith({ entries: [open, close, body] }), {}, { ...data, compileQuery });
+    await buildRunningManifest(appWith({ entries: [open, close, body] }), { ...data, compileQuery });
     expect(compiled).toEqual([]);
 
-    await expect(buildRunningManifest(appWith({ entries: [open, close, body], upgradedColumns }), {}, { ...data, compileQuery })).rejects.toThrow(
+    await expect(buildRunningManifest(appWith({ entries: [open, close, body], upgradedColumns }), { ...data, compileQuery })).rejects.toThrow(
       'Seeded reads that do not run — refusing to serve:\n  "deals/body": This read returns deals.body',
     );
     expect(compiled).toEqual([open.dsl, body.dsl]);
 
-    const running = await buildRunningManifest(appWith({ upgradedColumns }), {}, { ...data, compileQuery });
+    const running = await buildRunningManifest(appWith({ upgradedColumns }), { ...data, compileQuery });
     await expect(running.replaceEntries('bundles', [body])).rejects.toThrow('Refresh refused — seeded reads that do not run:\n  "deals/body"');
   });
 
   it('a manifest that is refused is asked nothing', async () => {
     const { data, asked } = dataDouble();
     const incoherent = appWith({ actions: { home: { id: 'home' }, 'home.sub': { id: 'home.sub' } } });
-    await expect((async () => buildRunningManifest(incoherent, {}, data))()).rejects.toThrow(/^Charter is incoherent — refusing to serve:/);
+    await expect((async () => buildRunningManifest(incoherent, data))()).rejects.toThrow(/^Charter is incoherent — refusing to serve:/);
     expect(asked).toEqual([]);
   });
 });

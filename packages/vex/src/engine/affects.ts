@@ -3,6 +3,7 @@ import type { WriteResult } from '../mutations/engine.js';
 import type { DatabaseSchema } from '../schemas/database.schema.js';
 import type { Filter } from '../schemas/filter.schema.js';
 import { isFieldPathShape } from '../schemas/identifier.schema.js';
+import { bindAgo } from '../scope/ago.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
 import type { ResolvedExists, ResolvedFilter, ResolvedQuery } from './engine.types.js';
 
@@ -26,7 +27,7 @@ export const equalitiesOf = (filter: Filter | undefined): { path: string; value:
 
 export const valueOf = (value: FieldOrValue | undefined, context: Record<string, unknown>, scope: Record<string, unknown>): unknown => {
   if (value === null || typeof value !== 'object') return value;
-  return '$scope' in value ? scope[value.$scope] : context[value.$context];
+  return '$scope' in value ? bindAgo(scope[value.$scope]) : context[value.$context];
 };
 
 const placesAt = (level: Pick<ResolvedExists, 'sources' | 'joins' | 'filter' | 'aliasMap'>, schema: DatabaseSchema): Place<FieldOrValue>[] => {

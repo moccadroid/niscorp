@@ -4,7 +4,7 @@ import type { Charter } from '@niscorp/charter';
 import type { ActionDefinition, ActionFragment, CanvasConfig, FetchFn, FunctionDefinition, FunctionHandler, LayoutNode, Reconciler, Shell } from '@niscorp/nova';
 import type { PhraseKeys, Phrasebook } from '@niscorp/nova/i18n';
 import type { Feature } from '../feature';
-import type { IdentityRecord } from '../identity';
+import type { IdentityRecord, ScopeClock } from '../identity';
 
 export type LayoutVariant = { action: string; layout: LayoutNode };
 
@@ -39,7 +39,7 @@ export type NiscApp = {
   actions: Record<string, ActionDefinition>;
   layouts?: Record<string, LayoutVariant>;
   behaviors?: ScopeBehaviors;
-  scope?: (principal: string | null, identity?: IdentityRecord) => Record<string, unknown>;
+  scope?: (principal: string | null, identity: IdentityRecord | undefined, clock: ScopeClock) => Record<string, unknown>;
   identity?: {
     as?: string;
     resolve: (principal: string, read: (fingerprint: string, scope: Record<string, unknown>) => Promise<unknown>) => Promise<IdentityRecord>;

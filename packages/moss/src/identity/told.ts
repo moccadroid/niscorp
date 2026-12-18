@@ -15,6 +15,7 @@ export const identityTold = (named: readonly string[], data: Pick<Data, 'tablesR
   let forgetAll = (): void => {};
   let unwatch = (): void => {};
   let stopped = false;
+  let heard: boolean | undefined;
   const count = countMechanism(0);
   const watch = (): void => {
     unwatch();
@@ -26,9 +27,12 @@ export const identityTold = (named: readonly string[], data: Pick<Data, 'tablesR
               count.told();
               forgetAll();
             },
-            hearing: (heard) => {
-              count.hearing(heard);
-              if (heard) forgetAll();
+            // A watch begun for more tables while the database was heard missed nothing.
+            hearing: (now) => {
+              const was = heard;
+              heard = now;
+              count.hearing(now);
+              if (now && was !== true) forgetAll();
             },
           });
   };

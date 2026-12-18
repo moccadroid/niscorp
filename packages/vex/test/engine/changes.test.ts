@@ -429,6 +429,8 @@ describe('a watch of tables', () => {
     await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
     losses[0]?.();
     await vi.waitFor(() => expect(heard.hearing).toEqual([true, false, true]));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(heard.changed).toEqual([]);
   });
 
   it('left alone for three real seconds beside a followed read, sends no query', async () => {

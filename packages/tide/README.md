@@ -114,9 +114,11 @@ import { createTide, createTideDriver } from '@niscorp/tide';
 import { createTideStore } from '@niscorp/tide/postgres';
 
 const tide = createTide({ store: createTideStore(pool), transform, effects });
-const driver = createTideDriver({ tide });   // wakes on ingest, sleeps until nextDue
+const driver = createTideDriver({ tide, changes: server.changes });   // wakes on ingest, sleeps until nextDue
 await driver.ingest({ kind: 'signal', name: 'stripe', at: Date.now() });
 ```
+
+`changes` is what the database tells the process each commit wrote (moss's `server.changes`, vex's `engine.changes`): the driver asks what is due when one of tide's tables is written, by any process. Without it, or while the database is not heard, it asks every five minutes.
 
 ## The grammar — `@niscorp/tide/migrations`
 

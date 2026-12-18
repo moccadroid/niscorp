@@ -81,7 +81,7 @@ export const serve = async (app: NiscApp, runtime: NiscRuntime & { port?: number
   try {
     await server.checkFunctions();
   } catch (error) {
-    server.close();
+    await server.close();
     throw error;
   }
   const port = runtime.port ?? 8787;
@@ -91,10 +91,10 @@ export const serve = async (app: NiscApp, runtime: NiscRuntime & { port?: number
   console.log(`surfaces: GET /catalog · GET|POST /api/vex · GET|POST /api/<resource>/vex · ws://localhost:${port}/socket`);
   const retire = server.close;
   return Object.assign(server, {
-    close: (): void => {
-      retire();
+    close: async (): Promise<void> => {
       sockets.close();
       httpServer.close();
+      await retire();
     },
   });
 };

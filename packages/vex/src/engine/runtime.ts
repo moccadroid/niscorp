@@ -29,6 +29,8 @@ import { bindPlaces, mayChange, placesOf } from './affects.js';
 import type { Place } from './affects.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
 import { viewMisfits } from './views.js';
+import { keptWindows, windowEnd, windowsOf, withWindowColumns, withoutWindowColumns } from './window.js';
+import { atMoment, bindAgo, checkAgo } from '../scope/ago.js';
 import { UpgradedColumnsSchema, columnUpgrades, mistypedColumns, unknownKinds, upgradeRows } from './upgraded-columns.js';
 import type { ColumnUpgrade, UpgradedRows } from './upgraded-columns.js';
 import type { RowsReading } from './live.js';
@@ -187,9 +189,10 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       },
       tells: (table) => cachedSchema?.effects?.[table]?.told === true,
       changed,
-      allChanged: () => {
+      // A link opened again tells each watcher it is heard, which is its look at everything.
+      allChanged: (told) => {
         live.invalidate(live.tables());
-        for (const watcher of watchers) if (watcher.heard === true) watcher.listener.changed(watcher.tables);
+        if (told === true) for (const watcher of watchers) if (watcher.heard === true) watcher.listener.changed(watcher.tables);
       },
       heard: (heard) => {
         feedHeard = heard;
@@ -463,7 +466,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       // `$context` binds NULL: a probe asks whether the query runs, and NULL
       // compares against a column of any type, where a typed guess ('' against
       // a date column) is a cast error.
-      const params = compiled.paramSlots.map((slot) => (slot.kind === 'scope' ? scope[slot.key] : null));
+      const params = compiled.paramSlots.map((slot) => (slot.kind === 'scope' ? bindAgo(scope[slot.key]) : null));
       const { rows, warnings: upgradeWarnings } = upgradeOf(await adapter.execute(compiled, params), upgrades);
       return { rows, sql: compiled.sql, warnings: [...warnings, ...upgradeWarnings] };
     },
@@ -593,6 +596,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
 
     const validRequest = parsed.data;
     const scope: ScopeValues = options?.scope ?? {};
+    checkAgo(scope);
     let activePolicy = options?.scopePolicy ?? scopePolicy;
     const t0 = Date.now();
 
@@ -683,12 +687,21 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           return vector;
         });
 
-      const readAs = async (caller: ScopeValues, ran: PipelineResult): Promise<RowsReading & { answer: (stored: Row[]) => ReactiveAnswer }> => {
+      // An `ago` value of a window is bound when the rows are fetched, and the key names its span: who share the rest
+      // share the rows. Any other is bound now, and the key moves with it.
+      const readAs = async (caller: ScopeValues, first: PipelineResult, policy: ScopePolicy | undefined): Promise<RowsReading & { answer: (stored: Row[]) => ReactiveAnswer }> => {
+        checkAgo(caller);
+        const asked = windowsOf(shaped, caller, ensureSchema());
+        const ran = asked.length === 0 ? first : runPipeline(withWindowColumns(shaped, asked), policy, cached.seeded === true);
+        const windows = keptWindows(asked, ran.compiled.paramSlots);
         requireScope(ran.compiled, caller);
-        const params = await resolveParams(ran.compiled.paramSlots, context, caller, embedOnce);
-        const answer = (stored: Row[]): ReactiveAnswer => {
+        const bound = { ...atMoment(caller, Date.now()), ...Object.fromEntries(windows.map(({ key }) => [key, caller[key]])) };
+        const spans = Object.fromEntries(windows.map(({ key, span }) => [key, `ago ${String(span)}`]));
+        const params = await resolveParams(ran.compiled.paramSlots, context, { ...bound, ...spans }, embedOnce);
+        const answer = (fetched: Row[]): ReactiveAnswer => {
+          const stored = withoutWindowColumns(fetched, asked);
           const { rows, warnings: upgraded } = upgradeOf(stored, ran.upgrades);
-          const result = shape === undefined || reactiveIr === undefined ? (rows as unknown as JsonValue) : mapRows(rows, shape, reactiveIr, context, caller);
+          const result = shape === undefined || reactiveIr === undefined ? (rows as unknown as JsonValue) : mapRows(rows, shape, reactiveIr, context, atMoment(caller, Date.now()));
           const cut = cutNote(ran.engineLimit, shaped.limit, stored.length, shape, validRequest.fingerprint);
           const said = [...ran.warnings, ...upgraded, ...(cut === undefined ? [] : [cut])];
           return {
@@ -705,7 +718,12 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           // The compiled SQL and its bound values: scope is inside both, so two
           // callers share rows exactly when they would get the same rows.
           key: canonicalHash([ran.compiled.sql, params]),
-          source: { tables: followedTables(discoverEntities(shaped), ensureSchema()), places: bindPlaces(ran.places, context, caller), fetch: () => adapter.execute(ran.compiled, params) },
+          source: {
+            tables: followedTables(discoverEntities(shaped), ensureSchema()),
+            places: bindPlaces(ran.places, context, caller),
+            fetch: async () => adapter.execute(ran.compiled, windows.length === 0 ? params : await resolveParams(ran.compiled.paramSlots, context, bound, embedOnce)),
+            ...(windows.length === 0 ? {} : { until: (rows: Row[]) => windowEnd(windows, rows) }),
+          },
           answer,
           deliver: (stored) => {
             const next = answer(stored);
@@ -718,7 +736,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
         };
       };
 
-      const reading = await readAs(scope, { compiled, places, warnings, upgrades, engineLimit });
+      const reading = await readAs(scope, { compiled, places, warnings, upgrades, engineLimit }, activePolicy);
       const execStart = Date.now();
       if (signal !== undefined && onChange !== undefined) await hearChanges();
       const rows = await live.read(reading.key, reading.source);
@@ -731,7 +749,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           const caller = { ...options, ...(await callerNow?.()) };
           const own = caller.scopePolicy ?? scopePolicy;
           const policy = cached.reach === undefined ? own : await policyAtReach(cached.fingerprint, cached.reach, own, caller);
-          return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true));
+          return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true), policy);
         };
         live.follow(reading.key, reading.source, rows, { fingerprint: cached.fingerprint, deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
         if (!signal.aborted) onFollow?.();
@@ -740,7 +758,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       return { result: first.result, meta: { ...first.meta, timing: { executionMs } } };
     }
     const { result, storedRowCount, upgradeWarnings, executionMs, mappingMs, mappedIr, mappedConfig } = await executeAndMap(
-      compiled, effectiveRequest, cached.cachedIr, context, scope, upgrades,
+      compiled, effectiveRequest, cached.cachedIr, context, atMoment(scope, Date.now()), upgrades,
     );
     const cut = cutNote(engineLimit, shaped.limit, storedRowCount, effectiveRequest.shape, validRequest.fingerprint);
     const said = [...warnings, ...upgradeWarnings, ...(cut === undefined ? [] : [cut])];

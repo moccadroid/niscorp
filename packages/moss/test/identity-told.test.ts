@@ -37,6 +37,19 @@ describe('what the database tells of the tables the identity loader reads', () =
     told.stop();
   });
 
+  it('a read of new tables while the database is heard watches them without forgetting the identities', async () => {
+    const db = database({ 'grants/mine': ['grants'] });
+    const told = identityTold(['staff'], db.data);
+    const forgot = vi.fn();
+    told.forget(forgot);
+    db.open()[0]?.listener.hearing(true);
+    told.read('grants/mine');
+    await vi.waitFor(() => expect(db.open().map((watch) => watch.tables)).toEqual([['staff', 'grants']]));
+    db.open()[0]?.listener.hearing(true);
+    expect(forgot).toHaveBeenCalledTimes(1);
+    told.stop();
+  });
+
   it('the tables the app names are watched from the start, and a read of new tables watches them all', async () => {
     const db = database({ 'grants/mine': ['grants'] });
     const told = identityTold(['staff'], db.data);

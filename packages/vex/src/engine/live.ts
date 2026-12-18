@@ -44,6 +44,8 @@ export type RowsSource = {
   tables: readonly string[];
   places?: readonly Place[];
   fetch: () => Promise<Row[]>;
+  /** When rows it fetched stop being what it would fetch, with no write: they are fetched again then. */
+  until?: (rows: Row[]) => number | undefined;
 };
 
 // What a follower reads: rows under one key, and what is done with them.
@@ -80,9 +82,10 @@ const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_DEBOUNCE_MS = 10;
 const THRASH_WINDOW_MS = 60_000;
 const THRASH_FLOOR = 100;
+const MOST_DELAY_MS = 2_147_483_647;
 
 // `order` is when the fetch began, counted in fetches.
-type Fetched = { rows: Row[]; bytes: number; hash: string; tables: readonly string[]; seen: readonly number[]; order: number; at: number };
+type Fetched = { rows: Row[]; bytes: number; hash: string; tables: readonly string[]; seen: readonly number[]; order: number; at: number; until: number | undefined };
 type Flight = { promise: Promise<Fetched>; tables: readonly string[]; seen: readonly number[] };
 type Recheck = { since: number; refetched: Map<string, Promise<Fetched | undefined>> };
 type Following = {
@@ -99,7 +102,7 @@ type Following = {
   answered: number;
 };
 // `latest`: the newest rows of this key handed to its followers.
-type Follow = { source: RowsSource; followers: Set<Following>; latest?: Fetched; timer?: ReturnType<typeof setInterval> };
+type Follow = { source: RowsSource; followers: Set<Following>; latest?: Fetched; timer?: ReturnType<typeof setInterval>; ends?: ReturnType<typeof setTimeout> };
 
 const unref = (timer: ReturnType<typeof setTimeout>): void => {
   if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
@@ -122,6 +125,7 @@ export const createLiveRows = (
   const snapshot = (tables: readonly string[]): number[] => tables.map(versionOf);
   const unchanged = (tables: readonly string[], seen: readonly number[]): boolean =>
     tables.every((table, i) => versionOf(table) === seen[i]);
+  const current = (fetched: Fetched): boolean => unchanged(fetched.tables, fetched.seen) && (fetched.until === undefined || now() < fetched.until);
 
   // Insertion order is recency: a hit is re-inserted, the oldest is first out.
   const stored = new Map<string, Fetched>();
@@ -183,7 +187,7 @@ export const createLiveRows = (
   const fetchRows = (key: string, source: RowsSource, since: number): Promise<Fetched> => {
     const hit = stored.get(key);
     if (hit !== undefined) {
-      if (hit.order > since && now() - hit.at < ttlMs && unchanged(hit.tables, hit.seen)) {
+      if (hit.order > since && now() - hit.at < ttlMs && current(hit)) {
         stored.delete(key);
         stored.set(key, hit);
         counts.hits += 1;
@@ -204,7 +208,7 @@ export const createLiveRows = (
     const seen = snapshot(tables);
     const promise = source.fetch().then((rows) => {
       const text = JSON.stringify(rows) ?? '';
-      const fetched: Fetched = { rows, bytes: text.length, hash: hashText(text), tables, seen, order, at: now() };
+      const fetched: Fetched = { rows, bytes: text.length, hash: hashText(text), tables, seen, order, at: now(), until: source.until?.(rows) };
       fetchedOf.set(rows, fetched);
       store(key, fetched);
       return fetched;
@@ -281,7 +285,24 @@ export const createLiveRows = (
 
   const keepLatest = (key: string, fetched: Fetched): void => {
     const follow = follows.get(key);
-    if (follow !== undefined && (follow.latest === undefined || fetched.order > follow.latest.order)) follow.latest = fetched;
+    if (follow === undefined || (follow.latest !== undefined && fetched.order <= follow.latest.order)) return;
+    follow.latest = fetched;
+    endAt(key, follow);
+  };
+
+  // A deadline already passed when the rows land is fetched again at once.
+  const endAt = (key: string, follow: Follow): void => {
+    clearTimeout(follow.ends);
+    follow.ends = undefined;
+    const until = follow.latest?.until;
+    if (until === undefined || follows.get(key) !== follow) return;
+    const delay = until - now();
+    if (delay <= 0) {
+      schedule(key);
+      return;
+    }
+    follow.ends = setTimeout(() => (now() < until ? endAt(key, follow) : schedule(key)), Math.min(delay, MOST_DELAY_MS));
+    unref(follow.ends);
   };
 
   // Rows nothing has written over since they were read are what a re-check would read again. Where nothing says what
@@ -289,7 +310,7 @@ export const createLiveRows = (
   const unwrittenRows = (key: string): Fetched | undefined => {
     if (!writesTold) return undefined;
     const latest = follows.get(key)?.latest;
-    return latest !== undefined && unchanged(latest.tables, latest.seen) ? latest : undefined;
+    return latest !== undefined && current(latest) ? latest : undefined;
   };
 
   const join = (follower: Following, source: RowsSource): void => {
@@ -319,6 +340,7 @@ export const createLiveRows = (
     follows.delete(key);
     dirty.delete(key);
     clearInterval(follow.timer);
+    clearTimeout(follow.ends);
     for (const table of follow.source.tables) {
       const keys = followsByTable.get(table);
       keys?.delete(key);

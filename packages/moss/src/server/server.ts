@@ -102,7 +102,7 @@ export const assembleServer = async (deps: ServerDeps): Promise<MossServer> => {
 
 const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerDeps, stops: Stop[]): Promise<MossServer> => {
   const saved = savedRowsOver(await data.artifactEntries(SAVE_ENTRIES, SAVE_ROW_RULES), data.grammars);
-  const running = await buildRunningManifest(app, runtime, data, saved);
+  const running = await buildRunningManifest(app, data, saved);
   stops.push(running.stop);
   stops.push(data.stop);
   if (runtime.artifactsUnusedMs !== undefined) {
@@ -236,7 +236,6 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
 
 export const buildRunningManifest = async (
   app: NiscApp,
-  runtime: Pick<NiscRuntime, 'fabric'>,
   data: Pick<Data, 'grants' | 'views' | 'dropOnChange' | 'pointer' | 'askEntriesFirst' | 'vexEntry' | 'compileQuery'>,
   saved?: Pick<SavedRowsOf, 'of' | 'published'>,
 ): Promise<RunningManifest> => {

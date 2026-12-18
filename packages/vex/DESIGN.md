@@ -659,6 +659,20 @@ trigger's `WHEN` that writes to other rows of the table it is on, a built-in tha
 runs a text as SQL (`query_to_xml`), and a trigger added after the
 introspection (the engine learns what it does at its next start).
 
+**The same word is for others to hear.** A host keeps state of its own that a
+write can make stale: moss's open sockets (the `sessions` table), its generation
+pointer, the identities it resolved; tide's driver (what is due). Each used to
+poll on a timer. `engine.changes.watch(tables, { changed, hearing })` hands them
+the feed: `changed` names the watched tables each committed transaction wrote,
+whoever wrote them, this engine included, and `hearing` says whether the
+database tells this process of every one of them, which is true only once the
+link is proven and where each has the trigger. A write is told by the database,
+so no timer polls for it; a watcher's timer runs only while `hearing` is false,
+and when it turns true the watcher looks at everything once, since what was
+written in between is not known. `engine.tablesRead(query)` names the tables a
+read's answer comes from, so a host that keeps what a read answered (moss's
+identity loader) knows which tables to watch.
+
 **Followed reads refetch once per burst** (`debounceMs`, trailing) — thirty
 writes are one query — and fetches are numbered, so a slow refetch landing
 after a newer one is dropped. Change is decided twice for each follower: on the
@@ -693,6 +707,18 @@ app whose writes all pass vex it never once found anything. What it was there
 for, a write vex did not see, the database now tells (above). A view whose
 answer moves with the database's clock (`now()`, `current_date`) changes with no
 write at all: take the day from `$scope`, which moves the read at the minute.
+
+**A recent stretch of time ends when its oldest row leaves it.** A read of
+"the last fifteen minutes" bound to a moment the app computed moved its key
+every minute, so every re-check was a query. `ago(span)` is a scope value that
+stays the same: where it bounds a `gt` or `gte` on a `timestamptz` column of
+the read's own table, at the top of its filter, the moment is taken at each
+fetch, the key names the span (so callers who differ in nothing else share the
+read), and the rows say when they stop being the answer: the oldest value of
+the column, plus the span, plus 1 ms. The read is fetched again then, or at a
+write, and at no minute between. Anywhere vex cannot tell what the bound does
+(an `or`, a join, a row rule, an aggregate) it is the moment of now, bound when
+the scope is given, as before.
 
 The re-check belongs to the key, not to the follower: everybody on one key is
 asked in one pass, each in the async context they followed from, and those who

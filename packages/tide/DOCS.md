@@ -782,9 +782,9 @@ ledger READS are the host's, as ordinary queries over these tables.
 
 ```typescript
 import { createTideDriver } from '@niscorp/tide';
-import type { TideDriver, TideDriverConfig } from '@niscorp/tide';
+import type { TideChanges, TideDriver, TideDriverConfig, TideDriverReport } from '@niscorp/tide';
 
-createTideDriver({ tide, now?, janitorMs?, retention? }): TideDriver
+createTideDriver({ tide, now?, retention?, changes? }): TideDriver
 ```
 
 The engine reads no clock and paces nothing; this is the thing that does, for
@@ -799,25 +799,44 @@ a host that does not write its own.
   No beat, no polling for work. A wait longer than a timer can hold (2^31 − 1
   ms, 24.8 days) is cut to that: the driver wakes, finds nothing, and waits
   out the rest.
-- **Janitor** — a slow fallback wake plus the retention sweep. It finds
-  nothing when nothing is broken; it exists because a durable multi-worker
-  design needs the scan that notices work committed by a process that died
-  before its own wake ran. It is how work is *recovered*, never how it moves.
-  Each beat asks `nextDue` and advances only when something is due by then
-  (a lapsed lease, a run settled but not yet told, a retry, a clock): a beat
-  that finds nothing reads and writes nothing more (with `retention`, the
-  beat's sweep still deletes what is past it).
+- **Told** — given `changes`, the driver watches tide's four tables
+  (`tide_fact`, `tide_run`, `tide_work`, `tide_reflex_state`). When the
+  database tells of a write to one of them, by this process or another, it asks
+  `nextDue`: it advances when something is due by now, and otherwise sets its
+  timer for what is due. That is how work another process committed is found:
+  a fact it stored, or a claim it took before it died, whose lease lapse
+  `nextDue` names. Writes told while a question is out are one more question
+  after it; a write told while a drain runs is asked about when the drain ends.
+  `changes` is moss's `server.changes`, or vex's `engine.changes` for a host
+  of its own: `{ watch(tables, { changed, hearing }) }` (`TideChanges`).
+- **Not heard** — while the database is not heard (no trigger on tide's
+  tables, a pool that cannot listen, a pooler that drops `LISTEN`, a lost
+  link), and always with no `changes`, the driver asks `nextDue` every five
+  minutes. When the database is heard again, it asks once.
+- **Retry** — work that is due but that an advance cannot progress (facts
+  waiting for reflexes to load, say) is tried again after 1 s, then after
+  twice as long each time, up to five minutes. An advance that moves anything
+  starts it at 1 s again.
+- **Retention** — with `retention`, `tide.sweep` runs once a day, the first a
+  day after the driver is made. Absent `retention`, nothing is swept.
 
-A `TideDriver` is `{ ingest, fire, wake, stop }`. Hand a host's intake the
-driver, not the bare engine, so a fact wakes it instead of waiting for
-somebody's beat. After a `load`, call `wake()`: the timer was set from what
-was loaded before, and a clock the load turned on or changed would otherwise
-wait for the next janitor beat, its occurrence made late or, without `at`,
-not at all. `stop()` resolves once nothing the driver started still
-touches the store: await it before closing the database. `now` replaces the
-clock (`Date.now`), and is what the driver passes to `advance` as both `now`
-and `clock`; `janitorMs` defaults to 5 minutes; absent `retention`, nothing is
-swept. What it logs, it logs as `[tide:driver]`.
+A `TideDriver` is `{ ingest, fire, wake, report, stop }`. Hand a host's intake
+the driver, not the bare engine, so a fact wakes it instead of waiting for
+the driver's next question. After a `load`, call `wake()`: the timer was set
+from what was loaded before, and a clock the load turned on or changed would
+otherwise wait for the driver's next question, its occurrence made late or,
+without `at`, not at all. `stop()` resolves once nothing the driver started
+still touches the store: await it before closing the database. `now` replaces
+the clock (`Date.now`), and is what the driver passes to `advance` as both
+`now` and `clock`. What it logs, it logs as `[tide:driver]`.
+
+`report()` answers `TideDriverReport`, `{ told, heard, timerRuns,
+timerRunsSaved, asked, advances }`: the writes to tide's tables the database
+told of; the times it came to be heard, the first included, each followed by
+one question; the beats of the five-minute timer, which runs only while it is
+not heard; the beats that timer did not make because it was heard, one for
+each five minutes of that time; the `nextDue` questions asked, each a few
+reads; and the advances run.
 
 ---
 
@@ -988,7 +1007,9 @@ through a vex route, under that person's own grants, and there a reaction signal
   in every run.
 - **After a process stopped in the middle of a send, the mails behind it wait**
   until its lease has run out (`leaseMs`, five minutes unless you set it) and the
-  driver next wakes: at a signal, or within `janitorMs`, five minutes as well.
+  driver next asks what is due: at a signal, at the lapse itself where the
+  driver was told of the claim, or within five minutes while the database is
+  not heard.
 - **A missed row waits for the next signal or the next start.** A row is missed
   when the process stops right after the commit, when the commit landed but its
   answer did not arrive, when the signal could not be stored, when an instance

@@ -85,8 +85,9 @@ export type QueryEngine = {
   /**
    * `watch` hears each of `tables` a committed transaction wrote, whoever wrote it, this engine included. `hearing` is
    * told whether the database tells this process of every one of them: once that is known, then each time it changes.
-   * While it is false nothing is heard of them; after false, true means what was missed is not known. `rows.stop` ends
-   * every watch. Returns what ends this one.
+   * While it is false, a write to one is heard only where a followed read reads it and its count of writes moved, and not
+   * at once; after false, true means what was missed is not known. `rows.stop` ends every watch. Returns what ends this
+   * one.
    */
   changes: {
     watch: (tables: readonly string[], listener: ChangeListener) => () => void;

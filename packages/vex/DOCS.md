@@ -241,7 +241,7 @@ type QueryEngineConfig = {
 
 ```typescript
 type ExecuteOptions = {
-  scope?: ScopeValues;        // { [key]: value } for $scope references
+  scope?: ScopeValues;        // { [key]: value } for $scope references; a value may be `ago(span)`
   entities?: string[];        // restrict generation to this entity subset for this call
   locked?: boolean;           // replay-only: unknown/changed fingerprints throw `locked` instead of generating
   scopePolicy?: ScopePolicy;  // per-request policy; overrides the engine's configured one for this call
@@ -384,14 +384,21 @@ type QueryEngine = {
   introspect: () => Promise<DatabaseSchema>;
   execute: (request: QueryRequest, options?: ExecuteOptions) => Promise<QueryResponse>;
   compile: (dsl: Query) => CompiledQuery;
+  tablesRead: (dsl: Query) => readonly string[];
   test: (dsl: Query, scope?: ScopeValues) => Promise<TestResult>;
   getDslSchema: () => object;
   getSchema: () => DatabaseSchema | undefined;
   cache: CacheBackend;
   readonly scopePolicy?: ScopePolicy;
   invalidate: (tables: readonly string[], writes?: readonly WriteResult[]) => void;
-  rows: { stats: () => LiveRowsStats; stop: () => void };
+  rows: { stats: () => LiveRowsStats; stop: () => Promise<void> };
+  changes: {
+    watch: (tables: readonly string[], listener: ChangeListener) => () => void;
+    heard: () => boolean | undefined;
+  };
 };
+
+type ChangeListener = { changed: (tables: readonly string[]) => void; hearing: (heard: boolean) => void };
 ```
 
 - **`introspect()`** — discover and cache the schema + fingerprint. Call once at
@@ -402,6 +409,10 @@ type QueryEngine = {
   `CompiledQuery` (`{ sql, paramSlots, contextContract }`). No execution, no
   LLM. Throws `invalid_dsl` if the analyzer finds errors. Every `optional`
   condition is kept, so this is the widest form of the query.
+- **`tablesRead(dsl)`** — the tables the read's answer comes from: each table
+  it names, and for a [view](#views) the view and the tables under it. Throws
+  where the schema was not introspected yet. A host that keeps what a read
+  answered uses it to know which writes can change that.
 - **`test(dsl, scope?)`** — compile with `limit` forced to 5, build synthetic
   context values, execute, and return `{ rows, warnings, errors }`. Errors are
   caught and returned in `errors` rather than thrown. Useful for validating a
@@ -421,8 +432,42 @@ type QueryEngine = {
   then a read none of them can have changed is left alone. A host calls it with
   the tables for writes vex did not make.
 - **`rows`** — the reactive rows cache: `stats()` (entries, bytes, follows,
-  followers, hits, misses, evictions, oversized, refreshes) and `stop()` (ends
-  every follow, for a host that outlives the engine).
+  followers, hits, misses, evictions, oversized, refreshes, recheckedUnread,
+  ruledOut) and `stop()` (ends every follow and every watch, for a host that
+  outlives the engine). `refreshes` counts followed reads read again, after a
+  write or at a minute's re-check that gave another statement; `recheckedUnread`
+  the re-checks answered from a follow's kept rows with no read; `ruledOut` the
+  followed reads a write was weighed against, could not have changed, and were
+  not read again.
+- **`changes`** — the database's word of what each committed transaction
+  wrote, for a host's own state ([Reactive reads](#reactive-reads-refresh)).
+  `watch(tables, { changed, hearing })` calls `changed` with the watched tables
+  each committed transaction wrote, whoever wrote them, this engine included (a
+  write to a partition or child of a watched table counts for it). `hearing` is
+  told whether the database tells this process of every one of `tables`: once
+  that is known (when the link is proven, or found not to be), then each time
+  it changes. It is `true` only where the link is proven and every watched
+  table has the trigger (`installChangeTriggers`). While it is `false`, a write
+  to a watched table reaches `changed` only where a followed read reads that
+  table and its count of writes moved, at the next minute's count, and not at
+  once. After `false`, `true` means what was written in between is not known:
+  look at everything once. A lost link opened again says so with `hearing(true)`
+  alone, not with `changed`. `changed` names every watched table only when the
+  database says every table may have changed, which `installChangeTriggers`
+  does when it begins telling a table. With an adapter that cannot listen it is
+  `false` at once. A watch starts the listening if no followed read has.
+  `watch` returns what ends that watch; `rows.stop()` ends every one, and a
+  watch made after it is told nothing. `heard()` is whether the link is proven:
+  `undefined` until that is known, and while nothing was watched or followed.
+  moss watches `sessions`, its generation pointer and the tables its identity
+  loader reads, and hands `changes` to tide's driver.
+
+  ```typescript
+  const unwatch = engine.changes.watch(['orders'], {
+    changed: (tables) => queue.recount(tables),
+    hearing: (heard) => (heard ? queue.recountAll() : queue.pollEveryMinute()),
+  });
+  ```
 
 ---
 
@@ -1787,7 +1832,8 @@ type `Refresh`).
   committed mutation, for the rows (below); the engine knows the transaction of
   each of its writes and does not read a table again for the database's word on
   it. `engine.invalidate(tables)` stays for a host that knows of a change no
-  table records.
+  table records. A host hears the same word for state of its own with
+  `engine.changes.watch` ([Engine methods](#engine-methods)).
 - **Where the database is not heard** (a table without the trigger, a pool that
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,
@@ -1801,7 +1847,8 @@ type `Refresh`).
   each minute. A read of a
   [view](#views) follows the tables under it, and a view whose answer moves with
   the database's clock (`now()`, `current_date`) changes with no write at all:
-  take the day from `$scope`.
+  take the day from `$scope`, and a recent stretch of time from
+  [`ago(span)`](#agospan--the-rows-of-a-recent-stretch-of-time).
 - **What a write leaves alone.** A followed read with a condition
   `column = value` (its own, or a row rule) is not made again by a write whose
   rows all have another value there, before and after it. So give a read of one
@@ -1844,6 +1891,59 @@ A reactive entry should `sort`, and reads time from `$scope`, never context:
 context stays what the request said. A delivery whose `onChange` throws is
 reported as `rows.error` and made again at the next refetch.
 Design: [DESIGN.md](./DESIGN.md) **Reactive reads**.
+
+### `ago(span)` — the rows of a recent stretch of time
+
+```typescript
+import { ago, scopeAt } from '@niscorp/vex';
+
+const SCAN_MS = 15 * 60 * 1000;
+await engine.execute(request, { scope: { scanFrom: ago(SCAN_MS) } });
+```
+
+`ago(span)` is a scope value that means "now minus `span` milliseconds, at the
+moment the rows are read". A read uses it as any scope value: the entry above
+filters `{ gt: ['scans.scanned_at', { $scope: 'scanFrom' }] }`. `span` is a
+whole number of milliseconds above 0; any other is refused when vex runs the
+read, with a `TypeError` that names the scope value (`The scope value
+"scanFrom" is ago(0): ago takes a whole number of milliseconds above 0.`).
+Under moss the app's `scope` hook is handed the same `ago` (moss DOCS,
+`scope`).
+
+**A window.** The value makes a followed read a window where it is the bound
+of a `gt` or `gte` on a `timestamptz` column of one of the read's own `from`
+tables, in the filter's top-level `and` or as the whole filter, and the read
+has no `aggregate`, `groupBy` or `distinct`.
+
+- The moment is taken each time the rows are fetched, and the read's key names
+  the span, not the moment: callers whose other scope values are the same
+  share one read.
+- vex fetches that column beside the read's own fields, under
+  `vex_window_<n>`, and takes it off the rows before anything else sees them.
+- The read is fetched again on a write to its tables, as any followed read, or
+  when its oldest row leaves the window: at the smallest value of the column,
+  plus `span`, plus 1 ms. With no row, only a write fetches it again. Where that
+  moment has already passed when the rows arrive, it is fetched once more at
+  once.
+- The minute's re-check (`ttlMs`) finds the same key and the same rows, and
+  sends no query.
+
+A phone screen that lists recent previews and recent scans this way makes one
+query when a preview or a scan leaves its window, where a moment the app
+computed itself cost two queries a minute.
+
+**Anywhere else** — in an `or` or an `exists`, with `lt` or `lte`, in a join
+condition or a row rule, where the same scope key is bound a second time, on a
+column that is not `timestamptz`, or in a read with `aggregate`, `groupBy` or
+`distinct` — the value is bound as the moment now − `span` when the scope is
+given (the request, and each re-check that asks who is following), and a
+followed read is fetched again at each re-check (`rows.ttlMs`, a minute), as
+with a time the app computes itself.
+
+A mapping reads the moment as `$.scope.<key>`, an ISO string, and a write binds
+the moment it runs at. `scopeAt(scope, at)` answers the scope with each `ago`
+value turned into its moment at `at` (epoch milliseconds), as an ISO string,
+for code that reads scope values itself; it refuses a bad span the same way.
 
 ---
 

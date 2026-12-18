@@ -30,7 +30,18 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
   let again = false;
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const count = countMechanism(UNHEARD_POLL_MS);
+
+  // Heard, nothing else would look again: a read or a move that failed is looked at again a minute later.
+  const lookLater = (): void => {
+    if (stopped || timer !== undefined || retry !== undefined) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      void poll();
+    }, UNHEARD_POLL_MS);
+    retry.unref?.();
+  };
 
   const poll = async (): Promise<void> => {
     if (checking) {
@@ -58,6 +69,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
       return await pointer.read();
     } catch (err) {
       console.error('[moss:generation] could not read the generation pointer — this process may be serving stale resolutions', err);
+      lookLater();
       return undefined;
     }
   };
@@ -73,6 +85,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
         console.error(`[moss:generation] ${what} — it is serving what it had, and tries again at every look; this is said again only when it changes`, err);
       }
       unfollowed = { said: what, tries: (unfollowed?.tries ?? 0) + 1 };
+      lookLater();
       return false;
     }
     if (unfollowed !== undefined) {
@@ -132,6 +145,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
     stop: () => {
       stopped = true;
       if (timer !== undefined) clearInterval(timer);
+      if (retry !== undefined) clearTimeout(retry);
     },
   };
 };

@@ -260,6 +260,35 @@ describe('generation pointer', () => {
     gen.stop();
   });
 
+  it('heard, a move it could not follow is looked at again a minute later, and not after it was followed', async () => {
+    const pool = fakePool();
+    let fails = 1;
+    let moves = 0;
+    const gen = createGeneration(pool, {
+      onMoved: () => {
+        moves += 1;
+        if (fails > 0) {
+          fails -= 1;
+          throw new Error('not now');
+        }
+      },
+      polled: false,
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    gen.told.hearing(true);
+    await settled();
+    pool.poke();
+    gen.told.changed();
+    await settled();
+    expect([moves, gen.current()]).toEqual([1, 0]);
+    await looks(1);
+    expect([moves, gen.current()]).toEqual([2, 1]);
+    await looks(5);
+    expect(moves).toBe(2);
+    gen.stop();
+  });
+
   it('told of a write while a read is out, it reads again after it: the read out may have come before the move', async () => {
     const pool = fakePool();
     let release = (): void => {};

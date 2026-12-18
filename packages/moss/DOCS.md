@@ -87,7 +87,7 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   principal and never builds the map. `wearable` declares the role
   combinations the boot gates check; absent, they are derived from
   `assignments`, one per distinct combination.
-- `scope(principal, identity?)` — what a principal is beyond its id (a tenant,
+- `scope(principal, identity, { ago })` — what a principal is beyond its id (a tenant,
   an org). Moss always injects `{ userId }` (the principal; `'anonymous'` for
   nobody signed in); this contributes the rest, merged
   server-side and asked per request, so a value derived from the clock is
@@ -99,15 +99,34 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   `identity.resolve` answered: absent for nobody signed in, and in an app with
   no `identity` seam. What `scope` answers is merged over that record's
   `scope`, the values that are kept for the session.
+  The third argument (its type is exported as `ScopeClock`) has `ago(span)`:
+  "now minus `span` milliseconds, at the moment the rows are read", for a read
+  that keeps the rows of a recent stretch of time. `span` is a whole number of
+  milliseconds above 0; any other is refused with a `TypeError` that names the
+  scope value, when vex runs the read or when moss hands the values to a
+  feature. A read uses it as any scope value,
+  `{ gt: ['scans.scanned_at', { $scope: 'scanFrom' }] }`, and vex reads it
+  again when its oldest row leaves that stretch instead of every minute (vex
+  DOCS, "`ago(span)`"). A feature or an integration that is handed the scope
+  values gets the moment, as an ISO string.
+
+  ```typescript
+  scope: (principal, identity, { ago }) => ({ scanFrom: ago(SCAN_MS) }),
+  ```
 - `identity.resolve(principal, read)` — who a principal is, resolved once per
   session and cached by moss (bounded by `runtime.identityMax` /
   `identityIdleMs`, re-resolved every `identityRevalidateMs`, which is
-  `sessionRevalidateMs` unless it is set). Returns an
+  `sessionRevalidateMs` unless it is set, and forgotten when a table it reads
+  is written: see `identityRevalidateMs`). Returns an
   `IdentityRecord`: `{ roles, scope, installed?, tag? }`. `read(fingerprint,
   scope)` executes an entry the app serves through moss's engine, replay-only, under
   the policy of the charter role `identity.as` names (it throws when `as` is
   unset). Moss never reads inside the record's `scope`. Absent, `assignments`
   and `scope` answer, and every registered integration is live for everybody.
+- `identity.tables` — the tables `identity.resolve` reads other than through
+  `read` (its own SQL on `runtime.pool`, say): a write to one of them forgets
+  every resolved identity, as a write to a table of an entry it reads through
+  `read` does. Optional; those moss finds itself.
 - `functions(session)` — the functions behind `fn:` endpoints. Called once
   for each shell that is built: the app's, a page's, and the one a reset
   builds. Like `onSession`, it runs before the shell finishes building, so it
@@ -920,12 +939,11 @@ type NiscRuntime = {
   anonymousShellMaxPerIp?: number; // of those, how many one IP may have; default no limit
   ipHeader?: string;               // the header the proxy in front writes the visitor's IP into; default none: the address at the other end of the socket
   endpointTimeoutMs?: number;      // a server shell's endpoint call, and the build of a shell; default nova's, 30s
-  sessionRevalidateMs?: number;    // ask about a live socket's token this often; default never with 'sessions' and no fabric, else 60s (a fabric, 'dev-open', a verifier of the app's own); `0` disables
-  generationPollMs?: number;       // read the generation pointer this often; default 60s with a fabric, never without one; `0` disables
+  sessionRevalidateMs?: number;    // ask about a live socket's token this often; default 60s, with 'sessions' only while the database is not heard; `0` disables
   sessionRememberMs?: number;      // take a token this process verified as verified again, this long; default 0: every request asks
   identityMax?: number;            // resident identity records; default 10,000; 0 or less refuses the boot
   identityIdleMs?: number;         // drop an unread identity record; default 30 min, `0` disables
-  identityRevalidateMs?: number;   // resolve a kept identity record again once it is this old; default `sessionRevalidateMs`, `0`: never by time
+  identityRevalidateMs?: number;   // resolve a kept identity record again once it is this old; default `sessionRevalidateMs`, or 60s; `0`: never by time
   shellFrameDelta?: boolean;       // send changed canvases as deltas; default off
   socketCompression?: boolean | Record<string, unknown>;  // permessage-deflate; default on
   socketMaxMessageBytes?: number;  // the largest message a connection may send; default 256 KiB
@@ -963,7 +981,8 @@ among them. A table that does not tell yet (an app on `'verify'` whose last
 `nisc migrate` ran before this version) is counted once a minute while it is
 followed, and so is every table while the database cannot be heard (a pooler in
 transaction mode does not pass notifications on): a change then shows within
-about a minute. `close()` ends the connection the engine listens on.
+about a minute. `close()` ends the connection the engine listens on, and the
+promise it answers settles once that connection is closed.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -1053,34 +1072,41 @@ its reply before it fails to the action's `onError`. An endpoint that names a
 `timeoutMs` of its own waits that long instead. The build of a shell is
 bounded by this number alone.
 
-`sessionRevalidateMs` is how often a live socket's token is asked about again.
-Left out, that is every minute where the app has a `fabric`, `'dev-open'` or
-a verifier of its own. With `session: 'sessions'` and no fabric there is no pass: a socket's
-token is asked about at its session's end (`expires_at`), when the person
-signs out through moss (`session.revoke()`), and when `invalidateIdentity`
-names them, and at no minute between, since in one process nothing else ends
-a session. An app that runs several processes with no fabric sets it, and a
-sign-out made in another process is seen at the next pass. `0` turns the pass
-off, and so does `Infinity` or any interval above 2^31 − 1 ms (24.8 days), the
-longest a timer of Node's can wait. It is also how old an identity record
-grows before it is resolved again, unless `identityRevalidateMs` is set: left
-out, 60 s.
-
-`generationPollMs` is how often this process reads the generation pointer
-([Many processes](#many-processes)). Left out, it is every minute where the
-app has a `fabric`, and never where it has none: in one process only that
-process moves the pointer, and it follows its own moves at once. An app that
-runs several processes with no fabric sets it, or a process follows no
-`refresh`, `replaceActions` or approval of an integration that another process
-made. `0`, `Infinity` and an interval above 2^31 − 1 ms turn it off.
+`sessionRevalidateMs` is how often a live socket's token is asked about again:
+every minute when it is left out. With `session: 'sessions'` that pass runs
+only while the database is not heard. Where it is heard (`nisc migrate` put
+vex's trigger on `sessions`, and the pool can listen), the database tells
+every process when a row of `sessions` is written, whoever wrote it: a
+sign-out through moss, `revokeAllFor` through any pool, a statement or trigger
+of the app's own. Each process then reads, in one query, when every token its
+sockets were opened with ends, and asks the verifier about each token that has
+no session left: a socket whose session is gone is closed. Each token also has
+a timer for its `expires_at`, read once when its socket opens and again at
+each such read, so a session that runs out closes its sockets at its end.
+While the database is not heard (no trigger on `sessions`, a pool that cannot
+listen, a pooler in transaction mode that drops `LISTEN`, a lost link), the
+minute pass runs; once it is heard again, every open token's end is read once.
+With `'dev-open'` or a verifier of the app's own the pass always runs: moss
+cannot see that store. `0` turns the pass off, and so does `Infinity` or any
+interval above 2^31 − 1 ms (24.8 days), the longest a timer of Node's can
+wait. It is also how old an identity record grows before it is resolved
+again, unless `identityRevalidateMs` is set: left out, 60 s.
 
 `identityRevalidateMs` takes the identity record off that clock. Left out, it
-is `sessionRevalidateMs`, or 60 s. `0` keeps who somebody is (their roles and scope)
-until `invalidateIdentity` or `invalidateTag` names them, a change of the app
+is `sessionRevalidateMs`, or 60 s. Beside the clock, a write to a table the
+`identity` seam reads forgets every resolved record, and each is resolved
+again when it is next looked at. Those tables are found from the entries it
+reads through `read`, a view's own tables included, from the first time it
+reads each one, and `identity.tables` names what it reads another way. A write
+by any process counts, this one's own included, while the database is heard;
+when it is heard again after a time it was not, every record is forgotten
+once. `0` keeps who somebody is (their roles and scope) until such a write,
+`invalidateIdentity` or `invalidateTag` names them, a change of the app
 forgets it, or nobody has asked for it for `identityIdleMs`: never by time
-alone. That is for an app that calls `invalidateIdentity` wherever what its
-`identity` seam reads changes; a role written into a row without it is then
-not seen at all until the record is dropped, where it would otherwise be seen
+alone. That is for an app whose roles and scope change only when those tables
+are written: a role that changes with the clock alone (a membership the loader
+compares with today's date), or one written while the database is not heard,
+is then not seen until the record is dropped, where it would otherwise be seen
 within a minute. With `0` an open app costs no resolve each minute, and a
 socket that reconnects costs none either.
 
@@ -1095,14 +1121,15 @@ asks `session` itself, and each answer keeps the token for
 `sessionRevalidateMs` + `sessionRememberMs` more (a `null` closes the socket,
 as before, and forgets the token). So a verifier that throws or does not answer
 keeps it no longer than that after its last answer, and once the socket closes
-it is kept no more than one `sessionRememberMs`. Where no pass re-checks
-(`sessionRevalidateMs: 0`, or left out with moss's sessions and no fabric), a
-token is remembered for `sessionRememberMs` only. A
+it is kept no more than one `sessionRememberMs`. Where no pass re-checks on a
+timer (`sessionRevalidateMs: 0`, or `session: 'sessions'`, whose pass runs only
+while the database is not heard), a token is remembered for
+`sessionRememberMs` only. A
 refusal is never remembered. Forgotten at once in this process: every token of
 a principal signed out through moss (`session.revoke()`), and every token of a
 principal named to `invalidateIdentity`, here or, through the fabric, in another
-process. `revokeAllFor`, and an app's own verifier deleting its credential, tell
-no server: call `invalidateIdentity` after them. What another process sees of a sign-out is under
+process. `revokeAllFor`, and an app's own verifier deleting its credential, do
+not reach what a server remembers: call `invalidateIdentity` after them. What another process sees of a sign-out is under
 [Many processes](#many-processes).
 
 `operatorKey` is what a request under `/operator` presents as
@@ -1283,11 +1310,14 @@ the row.
   `session.revoke()` in a function calls it for the session's own principal;
   this is for signing out somebody else (an owner removes a member).
   No exported call deletes one token and leaves the principal's others.
-  It is handed a pool, not a server, so it tells no server: call
-  `server.invalidateIdentity(principal)` after it. Without that call, with
-  moss's sessions and no fabric, nothing asks about the person's open sockets
-  until their session ends, and a process that remembers one of their tokens
-  goes on taking it (see `sessionRememberMs`).
+  It is handed a pool, not a server, but the database tells every server what
+  it deleted: each process whose database is heard reads when its open
+  sessions end and closes the person's sockets at once, through whichever pool
+  the rows were deleted (while it is not heard, at the next minute pass). It
+  tells no server what that server remembers: under
+  `runtime.sessionRememberMs` call `server.invalidateIdentity(principal)`
+  after it, or a process that remembers one of their tokens goes on taking it
+  (see `sessionRememberMs`).
 - Who a token is, is asked of the server: `server.principalOf(token)`. The
   table is made by `migrateTables` (`nisc migrate`), and by `createServer`
   under `migrations: 'apply'`, under `session: 'sessions'` and only then.
@@ -1315,9 +1345,8 @@ the row.
 ```typescript
 // the app's own door: who they are is the app's to establish, then a session
 const token = await mintSession(runtime.pool, 'usr_ada', 30 * 24 * 60 * 60 * 1000);
-// ...and an owner removing a member signs them out everywhere, and tells the server
+// ...and an owner removing a member signs them out everywhere
 await revokeAllFor(runtime.pool, 'usr_ada');
-server.invalidateIdentity('usr_ada');
 ```
 
 **Tables go through a ledger.** moss creates no table on its own: its tables are
@@ -1613,7 +1642,7 @@ and does not throw.
 `Hono<Env> & { socket; visitorOf?; shells?: ShellHost; principalOf; page; pages;
 refresh; replaceActions; replaceEntries; actions; defaults; catalogOf;
 policyForRoles; charterReport; invalidateIdentity; invalidateTag; identity;
-executeAs; executeAsOrThrow; nudge; close; identities? }`.
+executeAs; executeAsOrThrow; nudge; close; changes; liveness; identities? }`.
 It's a Hono app — mount it, extend it, or hand it to a listener.
 
 - `principalOf(token): Promise<string | null>` — the deployment's own session
@@ -1823,10 +1852,35 @@ It's a Hono app — mount it, extend it, or hand it to a listener.
   This is the way for server code to say "something they are looking at
   changed". `shells.deliver` is a different thing (below): a message with a
   payload, into the shell the app's own host keeps, in this process alone.
-- `close(): void` — stop every timer the server started (the generation poll,
-  the identity sweep, socket revalidation, the shell idle sweeps). For a host
-  that retires a server in-process; every timer is unref'd, so a process that
-  boots once needs none of it.
+- `close(): Promise<void>` — stop every timer the server started (the
+  generation pointer's poll, the identity sweep, socket revalidation, the shell
+  idle sweeps) and end every watch of the database. The promise settles once
+  every one of them has stopped and the connection the engine listens to the
+  database on is closed: end the pool after it (`await server.close(); await
+  pool.end()`). For a host that retires a server in-process; every timer is unref'd,
+  so a process that boots once needs none of it.
+- `changes` — what the database tells this process each commit wrote, whoever
+  wrote it: the app's query engine's `changes` (vex DOCS, "Reactive reads").
+  `changes.watch(tables, { changed, hearing })` and `changes.heard()`. Hand it
+  to tide's driver (`createTideDriver({ tide, changes: server.changes })`), so
+  the driver asks what is due when tide's tables are written instead of on a
+  timer.
+- `liveness()` — what keeps this process's screens and sessions current
+  without a timer, read at the moment it is called: `{ heard, rows, sessions?,
+  pointer?, identity }`. `heard` is whether the database is heard
+  (`changes.heard()`: `undefined` until that is known). `rows` is the query
+  engine's `rows.stats()`. `sessions` (with `session: 'sessions'`), `pointer`
+  (the generation pointer) and `identity` each answer `{ told, heard,
+  timerRuns, timerRunsSaved, queries }`: `told` counts the writes to its tables
+  the database told of; `heard` the times the database came to be heard, the
+  first included, each of which looked at everything once; `timerRuns` the
+  runs of its timer, which runs only while the database is not heard;
+  `timerRunsSaved` the runs that timer did not make because the database was
+  heard, one for each interval of that time (`sessionRevalidateMs` for
+  `sessions`, a minute for the pointer); `queries` the
+  queries it sent (for `sessions`, the verifier's questions and the reads of
+  when sessions end; for the pointer, its reads). `identity` has no timer and
+  counts no query: what it costs is the resolves in `identities.meter()`.
 
 `executeAs`, for machinery that has no principal (its type is `ExecuteAs`):
 
@@ -2244,9 +2298,12 @@ it answers `undefined`, nothing is minted.
 
 `createTideDriver` and the type `TideDriver` are exported by `@niscorp/tide`.
 `createTideStore(pool, options?)`, `TIDE_SEQUENCE`, `TIDE_TABLES` and
-`TIDE_DDL` are exported by `@niscorp/tide/postgres`. They were moss's, and do
-what they did: see tide's [DOCS.md](../tide/DOCS.md), "The driver" and "The
-Postgres store". `createTideStore(runtime.pool, { migrate: false })` takes the
+`TIDE_DDL` are exported by `@niscorp/tide/postgres`. They were moss's: see
+tide's [DOCS.md](../tide/DOCS.md), "The driver" and "The Postgres store". Hand
+the driver the server's `changes`
+(`createTideDriver({ tide, changes: server.changes })`): it then asks what is
+due when one of tide's tables is written, by this process or another, and on a
+five-minute timer only while the database is not heard. `createTideStore(runtime.pool, { migrate: false })` takes the
 pool the runtime keeps, with `TIDE_SEQUENCE` in `runtime.tables`, and its tables
 are ordinary tables to moss: migrated by `nisc migrate`, introspected,
 grantable, and scoped by a behavior like any other.
@@ -2316,9 +2373,11 @@ tables changed, so a reactive read over one of them answers again.
 - The generation pointer — the persistent counter `server.refresh()`,
   `server.replaceActions()`, `server.replaceEntries()` and a publish
   (`server.defaults`) move (`moss_generation`, one row, part of
-  `MOSS_SEQUENCE`). Each process reads it every `runtime.generationPollMs`
-  (every minute where there is a fabric, never where there is none: an app
-  that runs several processes with no fabric sets it), and when it has moved it reads again every set of actions
+  `MOSS_SEQUENCE`). Each process reads it when the database tells it the row
+  was written, by whichever process; while the database is not heard (no
+  trigger on `moss_generation`, a pool that cannot listen, a lost link) it
+  reads it every minute, and once it is heard again it reads it once. When it
+  has moved, the process reads again every set of actions
   it has a loader for, drops what it had read of what is published for
   everybody (the next shell it builds reads that again), runs the check
   boot runs over what it would then serve, drops what it derived (what each set of roles is granted, the compiled
@@ -2336,26 +2395,34 @@ tables changed, so a reactive read over one of them answers again.
   entries of moss's own that no route serves (`src/data/own-entries.ts`);
   `src/artifactory/generation.ts` keeps the clock and no SQL. A move is a compare
   and a set: the next number is written where the counter is still what was
-  read, and read again where it is not. A move a process could not follow is
-  tried again at every poll until it is followed, and logged when that is
+  read, and read again where it is not. A process reads its own move too, and
+  finds nothing new in it. A read of the pointer that fails, and a move a
+  process could not follow, are tried again at the next look until it is
+  followed: a write the database tells of, being heard again, a minute's read
+  while it is not heard, and, while it is heard, a look a minute after the
+  failure, so a failure is not left until the next write. It is logged when that is
   news: when it first fails (`[moss:generation] the generation pointer moved
   (3 → 4) and this process could not follow it: …`), again when the pointer
   has moved on or the reload fails another way, and once when it is followed
   (`followed the generation pointer to 4, after 12 looks that failed`). A
-  reload that fails the same way for an hour is one line, not sixty.
+  reload that fails the same way at every look is one line.
 - The identity cache — what keeps the records `app.identity` resolves. It is
   the server's own (`src/identity/cache.ts`) and is not exported. Its limits
   are `runtime.identityMax` (default 10,000) and `runtime.identityIdleMs`
   (default 30 minutes). At `identityMax` the least recently read record is
   dropped to make room, and whoever it was is resolved again on their next
   request. A record is forgotten with `server.invalidateIdentity`,
-  `invalidateTag` and `refresh`, and what is kept is read through
-  `server.identities`.
+  `invalidateTag` and `refresh`; every record is forgotten when a process
+  writes a table `app.identity` reads (`identityRevalidateMs`). What is kept is
+  read through `server.identities`.
 - The tokens a process remembers (`runtime.sessionRememberMs`) are its own. A
   sign-out through moss deletes the person's rows and forgets their tokens in
   the process it was made in. Another process goes on taking a token of theirs
-  it remembers: for at most `sessionRememberMs` after it last asked, or, for a
-  token one of its sockets holds, until that socket's next re-check, at most
+  it remembers for at most `sessionRememberMs` after it last asked. With
+  `session: 'sessions'` the database tells that process the rows were deleted,
+  and a socket of theirs is closed at once (while the database is not heard, at
+  the next minute pass). With a verifier of the app's own, a token one of its
+  sockets was opened with is taken until that socket's next re-check, at most
   `sessionRevalidateMs` (a minute), which then closes the socket as before
   (while the store does not answer, `sessionRevalidateMs` + `sessionRememberMs`
   after its last answer). In
@@ -2364,15 +2431,17 @@ tables changed, so a reactive read over one of them answers again.
   once everywhere: each process forgets the tokens of whoever it names, and,
   with `session: 'sessions'`, asks about every socket of theirs (with a
   verifier of the app's own, those wait for the minute pass).
-- A socket's re-check with moss's sessions (`session: 'sessions'`) and no
-  fabric runs at the session's end, at a sign-out through moss and at
-  `invalidateIdentity`, never on a timer. An app that runs several processes
-  with no fabric sets `sessionRevalidateMs` (a minute is what it was), or a
-  sign-out in another process leaves this process's sockets of that person
-  open until their session ends.
+- With moss's sessions (`session: 'sessions'`) a sign-out in one process
+  reaches every other through the database, with a fabric or without: a write
+  to `sessions` in any process has each process read when its open sockets'
+  sessions end, in one query, and close those that ended. The minute pass runs
+  only while the database is not heard. With `'dev-open'` or a verifier of the
+  app's own, each process asks about its sockets' tokens at the minute pass.
 - The fabric does not carry writes, and need not: the database tells every
   process what each commit wrote (vex DOCS, "Reactive reads"), with a fabric
-  or without.
+  or without. That covers moss's own tables too: `sessions`, the generation
+  pointer, and the tables `app.identity` reads. `server.liveness()` says
+  whether this process hears the database, and what that spared.
 
 ### Telemetry
 
@@ -2711,11 +2780,12 @@ server.nudge('usr_ada', 'notes-changed');
   page. Neither its factory nor its type is exported by name: the type is
   `MossServer['socket']`.
 - **Identity is asked twice.** At upgrade, and then again for as long as the
-  connection lives: every `runtime.sessionRevalidateMs` where a pass runs
-  (left out, every 60 seconds with a fabric, `'dev-open'` or a verifier of the app's own;
-  `0` disables), and with `session: 'sessions'` at the session's end, at a
-  sign-out through moss and when `invalidateIdentity` names the person. Moss's
-  sessions with no fabric run no pass. A token that stops resolving — or starts resolving to
+  connection lives. With `'dev-open'` or a verifier of the app's own, every
+  `runtime.sessionRevalidateMs` (default 60 seconds; `0` disables). With
+  `session: 'sessions'`, at the session's end, at a sign-out through moss,
+  when `invalidateIdentity` names the person, and whenever the database tells
+  of a write to `sessions`, from any process; the pass every
+  `sessionRevalidateMs` runs only while the database is not heard. A token that stops resolving — or starts resolving to
   somebody else — gets an `invalid_token` error frame and a `4401` close, which
   is the recovery the terminal already performs: drop the token, reconnect
   anonymous, land on the served lock screen.
@@ -3003,8 +3073,11 @@ Correctness, which matters more than the saving:
 - `serve(app, runtime & { port? }): Promise<MossServer>` — boots and listens:
   `createServer` runs inside (boot refusal included), then HTTP + the socket
   in one process. `port` defaults to 8787. **`close()`
-  on the server it returns stops what `serve` started**: moss's own timers,
-  then every connection (closed `1001`), then the listener. `serve` hands back
+  on the server it returns stops what `serve` started**: every connection
+  (closed `1001`), then the listener, then moss's own timers and its
+  connection to the database. It answers a promise that settles once the
+  server's own `close()` has; the listener is told to close and is not waited
+  for. `serve` hands back
   neither the listener nor the transport, so that is the one way to stop them.
 - `attachSocket(httpServer, accept, path?, options?): { close }` — embed the
   socket on an existing server (raw `ws`, `noServer`, path-matched — coexists
@@ -3059,7 +3132,7 @@ const site: SiteConfig = { dist: 'dist', draw };
 mountSite(server, site);
 const httpServer = listen({ fetch: server.fetch, port: 8787 });
 const sockets = attachSocket(httpServer, server.socket);
-// ...and to stop: server.close(); sockets.close(); httpServer.close();
+// ...and to stop: await server.close(); sockets.close(); httpServer.close();
 
 // is a path one the app server answers itself?
 MOSS_PATHS.test('/api/vex');

@@ -76,11 +76,15 @@ of those properties. Tide exists so that piece never has to be written.
    call, so the driver loops until nothing moves), and between ingests it sleeps until
    the instant `nextDue(now)` names — a clock occurrence, a retry backoff, a lease
    lapse, a delayed fact. Tide tells the driver when it wants waking; the driver owns
-   the timer. A slow janitor beat recovers what a crashed process left behind — it is
-   how work is FOUND, never how work moves. The beat asks `nextDue` and runs a full
-   advance only when something is due by then: a beat that finds nothing costs the
-   few reads `nextDue` makes, and writes nothing (with `retention`, its sweep still
-   deletes what is past it). `createTideDriver` is that driver,
+   the timer. Work another process committed is FOUND, never moved, by the driver
+   asking `nextDue`: when the database tells it one of tide's tables was written (by
+   any process, its own too), and on a five-minute beat only while the database is not
+   heard, or when the host hands it no `changes`. A write is told by the database, so
+   no timer polls for it; the beat runs only while it cannot tell, and once it is heard
+   again the driver asks once, since what was written in between is not known. A
+   question that finds nothing costs the few reads `nextDue` makes and writes nothing.
+   Work due that an advance cannot progress is tried again after 1 s, doubling to five
+   minutes, and retention sweeps once a day. `createTideDriver` is that driver,
    shipped beside the engine for a host that does not write its own: the one piece
    of the package that reads a clock to decide when the engine runs. A dev check is its own driver, handing
    `advance` a fake `now` and asserting on rows.
@@ -929,7 +933,7 @@ tide.load(reflexes, { at: Date.now() });
 app.post('/webhook/stripe', (req) => tide.ingest(toFact(req)));  // validate at the boundary first
 
 // The driver: wake on ingest, drain to quiescence, sleep until nextDue.
-// (`createTideDriver` is these lines, written once, with the sleep and a janitor.)
+// (`createTideDriver` is these lines, written once, with the sleep and the database's word.)
 const drain = async () => { for (;;) { const r = await tide.advance({ now: Date.now() }); if (isQuiet(r)) break; } };
 ```
 
@@ -945,7 +949,7 @@ theirs to keep. `ctx.emit` is how a chain continues without a write choke point.
 ```
 src/
   index.ts                 Public API barrel — createTide, schemas, the store contract, the driver
-  driver.ts                createTideDriver — wake on ingest, sleep until nextDue, a janitor
+  driver.ts                createTideDriver — wake on ingest, sleep until nextDue, ask when tide's tables are written
   testing.ts               STORE_CONTRACT — the executable definition of a store (the ./testing entry)
   tide.ts                  createTide: load, ingest, advance, nextDue, fire, retry, preview, ledger, sweep
   types.ts                 ledger rows, seam types, TideStore, UNIQUE_BY, reports
@@ -1134,7 +1138,7 @@ The wishlist, answered — including its own open questions:
 | Scoped no-session identity, tenant-bounded | `actor` seam ← the host's `actor(as)`; engine-side enforcement, unchanged |
 | Run ledger, dry run, preview with names, silence alerting, ledger-as-data | facts/runs/tasks; `preview()`; materialized-ahead pending rows; host-readable tables with a retention policy |
 | Per-tenant config, instant disarm, versioning across runs | reflexes are tenant rows; disarming is the host's row write + `load` (§ decision 11); content-hash versions (§ decision 14) |
-| Host-agnostic wake-up; serverless and local both | `advance({ now })` + `nextDue(now)`: the driver wakes on ingest and sleeps until the next due instant; its janitor beat is recovery, not pacing |
+| Host-agnostic wake-up; serverless and local both | `advance({ now })` + `nextDue(now)`: the driver wakes on ingest and sleeps until the next due instant; a write to tide's tables the database tells of is recovery, not pacing, and a five-minute beat stands in only while it is not heard |
 | Deterministic headless checks | memory store + fake clock; no timers exist to wait on |
 | Durable across restarts | `createTideStore(pool)`, `@niscorp/tide/postgres`; the memory store remains the reference and the check harness |
 | Wishlist: dependency between automations | run facts — `on: { fact: { run: 'A' } }` with `when` on the stats |

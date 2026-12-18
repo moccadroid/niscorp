@@ -22,7 +22,8 @@ type Deps = {
   /** Whether the database tells about this table. */
   tells: (table: string) => boolean;
   changed: (tables: readonly string[], transaction?: string) => void;
-  allChanged: () => void;
+  /** `told`: the database said every table may have changed; otherwise a link was opened and what it missed is not known. */
+  allChanged: (told?: boolean) => void;
   /** Whether the link is proven to carry every change: told once it is first known, then at each change of it. */
   heard?: (heard: boolean) => void;
   config?: ChangeFeedConfig;
@@ -70,7 +71,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
       answers.get(change.probe)?.();
       return;
     }
-    if (change.table === '*') allChanged();
+    if (change.table === '*') allChanged(true);
     else changed([change.table], change.transaction);
   };
 

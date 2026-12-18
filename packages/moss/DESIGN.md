@@ -648,31 +648,41 @@ No app code, no channel, no reaction.
 Once a minute vex asks who is following again: the scope, then the policy. Moss
 resolves the principal's identity for that as it does for a request, and the app's
 `scope` seam answers anew, so an open read follows the clock and the roles of its
-reader. A principal named to `invalidateIdentity` does not wait for it: their
+reader. The seam is handed vex's `ago` for a recent stretch of time
+(`{ scanFrom: ago(SCAN_MS) }`): a value that does not move with the minute, so a
+read bounded by it is fetched again when its oldest row leaves the stretch, not
+at every re-check, and a feature handed the scope values gets the moment. A principal named to `invalidateIdentity` does not wait for it: their
 shells are reset, and the follows end with them. Anybody else whose roles changed
-(an `invalidateTag`, or a row nobody told moss about) keeps their shell, and it is
-this that narrows what its open reads answer. For the row nobody told moss about
-that takes an `identityRevalidateMs` above `0` (it is `sessionRevalidateMs` unless
-set): with none an identity is resolved once and kept for as long as it is asked
-for, which an open read does every minute.
+(an `invalidateTag`, or a row written without telling moss) keeps their shell, and
+it is this that narrows what its open reads answer. A row written to a table the
+`identity` seam reads is told by the database: every resolved identity is
+forgotten, and each is resolved again at its next look, which an open read makes
+every minute. A role that changes with no write (the loader compares a date with
+today), or one written while the database is not heard, takes an
+`identityRevalidateMs` above `0` (it is `sessionRevalidateMs` unless set): with
+none an identity is then kept for as long as it is asked for.
 
 **A token verified is remembered, for a moment or for a connection.** With
 `sessionRememberMs` a process takes a token it verified as verified again for
 that long, and for as long as a socket it was upgraded with is open where that
-socket's re-check runs on a timer. That re-check is what keeps it honest: it asks
+socket's re-check runs on a timer for good (a verifier of the app's own,
+`'dev-open'`). That re-check is what keeps it honest: it asks
 the store each `sessionRevalidateMs`, past the memory, and its answer is what is
 remembered.
 
 **A socket's session is asked about when it can have ended.** With moss's own
-sessions a session ends at its `expires_at`, at a sign-out through moss, or
-where the app deletes rows and says so with `invalidateIdentity`; in one process
-nothing else ends one. So a socket asks the store at those moments and at no
-minute between: the end is read once, when the socket is upgraded, and a timer
-is set for it. A timer every `sessionRevalidateMs` runs where another process
-can end a session unseen: there is a fabric, or the app's own verifier or
-`'dev-open'` decides (moss cannot know when its tokens end), or the app sets the
-option. It used to
-run everywhere, and cost one query a minute for every open socket, all day. A
+sessions a session ends at its `expires_at`, or when its row is deleted or
+changed: by a sign-out through moss, by `revokeAllFor` through any pool, or by a
+statement of the app's own, in any process. The end is read once when the
+socket is upgraded, and a timer is set for it. A write to `sessions` the
+database tells of reads every open token's end in one query; a token with no
+session left is put to the verifier, and its sockets are closed. The pass every
+`sessionRevalidateMs` is for a database this process cannot hear (no trigger on
+the table, a pool that cannot listen, a pooler that drops `LISTEN`, a lost
+link): it runs while that lasts, and once the database is heard again every end
+is read once. It always runs where the app's own verifier or `'dev-open'`
+decides: moss cannot see that store. It used to run everywhere, and cost one
+query a minute for every open socket, all day. A
 check that cannot reach the store is made again a minute later, and a check
 asked for while one runs runs after it: a sign-out that lands during an earlier
 check is still asked about. A refusal is never kept.
@@ -695,6 +705,20 @@ that are not data — a deck moving to its next slide mounts an action, which no
 data update can do. Between processes the database carries them: `nisc migrate`
 has every table tell what each commit wrote (vex's `installChangeTriggers`), and
 each process's engine listens, so the fabric needs no signal for it.
+
+**What the database tells replaces a timer; a timer runs only while it cannot
+tell.** The same word keeps moss's own state current. A write to `sessions`
+closes the sockets whose session ended, a write to `moss_generation` has the
+process read the pointer, and a write to a table the `identity` seam reads
+forgets every resolved identity. Each hears it through vex's `changes.watch`,
+whichever process wrote, this one included. The session pass and the pointer's
+minute read run only while the database is not heard, and when it is heard
+again each looks at everything once: what was written while it was not heard is
+not known, so all of it is read. An idle server with a screen open sends none
+of their queries. The identity age limit (`identityRevalidateMs`) stays
+whether or not the database is heard, since a role can change with the clock
+and no write says so. `server.liveness()` counts, for each, what it was told,
+what its timer ran and what that timer did not have to run.
 
 **Reads a shell makes at one moment look its session up once.** A screen that
 opens asks for a dozen things together, all with the one token of its shell, and
@@ -904,9 +928,10 @@ wants waking for; the driver owns the timer, wakes on every ingest, and drains
 to quiescence. The driver is tide's own (`createTideDriver`), as the Postgres
 store is (`@niscorp/tide/postgres`): both were moss's, and they are tide's
 pacing and tide's storage. The interval that used to stand in for this was both a latency
-floor and a throughput ceiling — a chain advanced one hop per beat — and the
-only periodic thing left is a janitor that finds nothing when nothing is
-broken.
+floor and a throughput ceiling — a chain advanced one hop per beat. Nothing
+periodic is left while the database is heard: given moss's `server.changes`,
+the driver asks what is due when one of tide's tables is written, by any
+process, and asks every five minutes only while the database is not heard.
 
 ## Model runs
 
@@ -965,8 +990,8 @@ On the record, so nothing reads as finished that isn't:
   context management for models — one mechanism, two products.
 - **Scale-out** beyond sticky sessions pinned by session id. What crosses
   processes today is invalidation only: `refresh` moves a generation pointer
-  every process polls where there is more than one, which a fabric says, or
-  `generationPollMs` (`src/artifactory/generation.ts` keeps the clock; the row is
+  every process reads when the database tells of the move, and once a minute
+  while it is not heard (`src/artifactory/generation.ts` keeps that; the row is
   read and moved through vex, `src/data/own-entries.ts`), and an optional fabric
   (`runtime.fabric`, `src/server/signals.ts`) carries identity invalidations, nudges, and the word to adopt for one principal.
   A set of actions does not cross: a process that follows the pointer reads

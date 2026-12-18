@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ago, scopeAt } from '@niscorp/vex';
+import type { Ago } from '@niscorp/vex';
 import { createIdentityCache, memoKey } from './cache';
 import type { IdentityCache, IdentityRecord } from './cache';
 
@@ -20,10 +22,16 @@ export type IdentitySeam = {
   tables?: readonly string[];
 };
 
+/**
+ * `ago(span)` is "now minus `span` milliseconds", taken when the rows are read: a read whose filter keeps rows newer
+ * than it is read again when its oldest row leaves the window, not at each minute.
+ */
+export type ScopeClock = { ago: (span: number) => Ago };
+
 export type IdentityConfig = {
   seam?: IdentitySeam;
   assignments?: Readonly<Record<string, readonly string[]>>;
-  scope?: (principal: string | null, identity?: IdentityRecord) => Record<string, unknown>;
+  scope?: (principal: string | null, identity: IdentityRecord | undefined, clock: ScopeClock) => Record<string, unknown>;
   readAs: (role: string, fingerprint: string, scope: Record<string, unknown>) => Promise<unknown>;
   max?: number;
   idleMs?: number;
@@ -110,13 +118,13 @@ export const createIdentity = (config: IdentityConfig): Identity => {
   const composeScope = (principal: string | null, resolved: ResolvedIdentity): Record<string, unknown> => ({
     userId: principal ?? NOBODY_USER_ID,
     ...resolved.scope,
-    ...(config.scope?.(principal, resolved.record) ?? {}),
+    ...(config.scope?.(principal, resolved.record, { ago }) ?? {}),
   });
 
   return {
     resolve,
     composeScope,
-    scopeValuesFor: async (principal) => composeScope(principal, await resolve(principal)),
+    scopeValuesFor: async (principal) => scopeAt(composeScope(principal, await resolve(principal)), Date.now()),
     invalidate: (principal) => cache?.invalidate(principal) ?? false,
     invalidateTag: (tag) => cache?.invalidateTag(tag) ?? [],
     invalidateAll: () => cache?.invalidateAll(),

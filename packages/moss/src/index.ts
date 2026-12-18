@@ -10,7 +10,7 @@ export { ExecuteAsError } from './data';
 export type { ExecuteAs } from './data';
 export { MOSS_SEQUENCE } from './data';
 export { verifyApp } from './manifest';
-export type { IdentityRecord } from './identity';
+export type { IdentityRecord, ScopeClock } from './identity';
 export type { ShellHost, ShellSnapshot } from './shells';
 export { renderDocument, exportDocuments } from './documents';
 export { sessionCookies } from './identity';
