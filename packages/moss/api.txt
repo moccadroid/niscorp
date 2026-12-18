@@ -15,6 +15,7 @@
 . RunRecord
 . RunSink
 . RunTurn
+. ScopeClock
 . ShellHost
 . ShellManifest
 . ShellSnapshot

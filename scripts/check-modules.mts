@@ -17,21 +17,22 @@ const PACKAGES: Readonly<Record<string, Shape>> = {
     modules: {
       runtime: [],
       protocol: [],
+      liveness: [],
       feature: ['runtime'],
-      identity: ['runtime', 'protocol'],
+      identity: ['runtime', 'protocol', 'liveness'],
       manifest: ['identity', 'feature'],
       // Not data, and data not it: what each needs of the other is a function the server hands over.
-      artifactory: ['identity', 'manifest'],
+      artifactory: ['identity', 'manifest', 'liveness'],
       data: ['runtime', 'identity', 'manifest'],
       // Not identity or feature: they reach it as functions the server hands over.
       shells: ['runtime', 'protocol', 'manifest', 'data'],
       // A feature. Not data, manifest or artifactory: it goes through the seams it is started with.
       integrations: ['runtime', 'feature'],
       // Not artifactory: what somebody holds, and where a session comes from, are functions it is handed.
-      socket: ['runtime', 'protocol', 'identity', 'shells'],
+      socket: ['runtime', 'protocol', 'identity', 'shells', 'liveness'],
       // Not manifest or the server: a page's path, and what a document asks a server, are types written out in the module.
       documents: ['protocol', 'identity', 'shells'],
-      server: ['runtime', 'protocol', 'feature', 'identity', 'manifest', 'artifactory', 'data', 'shells', 'socket', 'documents'],
+      server: ['runtime', 'protocol', 'feature', 'identity', 'manifest', 'artifactory', 'data', 'shells', 'socket', 'documents', 'liveness'],
       node: ['runtime', 'protocol', 'identity', 'manifest', 'socket', 'documents', 'server'],
       tide: ['feature'],
       client: ['protocol'],

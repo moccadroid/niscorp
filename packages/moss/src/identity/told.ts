@@ -1,4 +1,4 @@
-import type { Data } from '../data';
+import type { QueryEngine } from '@niscorp/vex';
 import { countMechanism } from '../liveness';
 import type { MechanismReport } from '../liveness';
 
@@ -9,7 +9,10 @@ import type { MechanismReport } from '../liveness';
 // identities are resolved again.
 export type IdentityTold = { read: (fingerprint: string) => void; forget: (all: () => void) => void; report: () => MechanismReport; stop: () => void };
 
-export const identityTold = (named: readonly string[], data: Pick<Data, 'tablesRead'> & { changes: Pick<Data['changes'], 'watch'> }): IdentityTold => {
+// `tablesRead`: the tables a seeded read's answer comes from, by its fingerprint.
+export type IdentityReads = { tablesRead: (fingerprint: string) => Promise<readonly string[]>; changes: Pick<QueryEngine['changes'], 'watch'> };
+
+export const identityTold = (named: readonly string[], data: IdentityReads): IdentityTold => {
   const tables = new Set(named);
   const reads = new Set<string>();
   let forgetAll = (): void => {};

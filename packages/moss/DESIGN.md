@@ -275,13 +275,14 @@ this is a copy of it:
 |---|---|
 | `runtime` | nothing of moss |
 | `protocol` | nothing of moss |
+| `liveness` | nothing of moss |
 | `feature` | `runtime` |
-| `identity` | `runtime`, `protocol` |
+| `identity` | `runtime`, `protocol`, `liveness` |
 | `manifest` | `identity`, `feature` |
-| `artifactory` | `identity`, `manifest` |
+| `artifactory` | `identity`, `manifest`, `liveness` |
 | `data` | `runtime`, `identity`, `manifest` |
 | `shells` | `runtime`, `protocol`, `manifest`, `data` |
-| `socket` | `runtime`, `protocol`, `identity`, `shells` |
+| `socket` | `runtime`, `protocol`, `identity`, `shells`, `liveness` |
 | `documents` | `protocol`, `identity`, `shells` |
 | `server` | every module above, and no feature |
 | `node` | `runtime`, `protocol`, `identity`, `manifest`, `socket`, `documents`, `server` |
