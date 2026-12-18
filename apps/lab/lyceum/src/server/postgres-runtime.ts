@@ -2,7 +2,7 @@ import pg from 'pg';
 import { createMemoryCache, createPostgresCache, createTieredCache } from '@niscorp/vex';
 import { LYCEUM_SEQUENCES } from '@lyceum/db/schema';
 import { buildSeedSql } from '@lyceum/db/seed';
-import { createPgPool, RAW_DATE_PARSERS } from './pg';
+import { createPgPool, RAW_DATE_PARSERS } from '@niscorp/vex/pg';
 import type { LyceumRuntime } from './runtime';
 
 const STATEMENT_TIMEOUT_MS = 5_000;

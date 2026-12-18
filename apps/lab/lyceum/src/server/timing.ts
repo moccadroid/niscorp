@@ -183,7 +183,7 @@ export const startTiming = async (server: MossServer, runtime: LyceumRuntime): P
     }),
     actor: (as) => as,
   });
-  const driver = createTideDriver({ tide });
+  const driver = createTideDriver({ tide, changes: server.changes });
 
   const reload = async (): Promise<number> => {
     const rows = z.array(z.object({ timer_id: z.string(), reflex: z.unknown(), saved_by: z.string() })).parse(await server.executeAs('scheduler', timersAll.fingerprint, {}));

@@ -106,7 +106,7 @@ export const bootOn = async <R extends LyceumRuntime>(runtime: R, options: BootO
     await runtime.seed();
     timingUp = await startTiming(built, runtime);
   } catch (error) {
-    built.close();
+    await built.close();
     throw error;
   }
 
@@ -117,7 +117,7 @@ export const bootOn = async <R extends LyceumRuntime>(runtime: R, options: BootO
     timing: timingUp,
     close: async () => {
       await timingUp?.stop();
-      built?.close();
+      await built?.close();
       await runtime.close();
     },
   };
