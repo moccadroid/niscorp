@@ -44,12 +44,12 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
   };
 
   const polling = new Set<Promise<void>>();
-  const poll = (): Promise<void> => {
-    const work = pollNow();
+  const tracked = (work: Promise<void>): Promise<void> => {
     polling.add(work);
     void work.finally(() => polling.delete(work));
     return work;
   };
+  const poll = (): Promise<void> => tracked(pollNow());
   const pollNow = async (): Promise<void> => {
     if (checking) {
       again = true;
@@ -123,7 +123,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
 
   return {
     bump: () => {
-      void move().catch((err: unknown) => console.error('[moss:generation] could not move the pointer', err));
+      void tracked(move().catch((err: unknown) => console.error('[moss:generation] could not move the pointer', err)));
     },
     current: () => seen,
     report: count.report,

@@ -87,7 +87,6 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   // `ask` puts the token to the verifier, then reads when its session ends and waits for that; `read` only
   // reads the end. A check that fails is made again a minute later: an unreachable store is not
   // evidence that a session ended, nor that it goes on.
-  // What is asked or read when close() is called is waited for: the host ends the pool next.
   const running = new Set<Promise<void>>();
   const tracked = (work: Promise<void>): Promise<void> => {
     running.add(work);
@@ -186,7 +185,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     }
     passing = true;
     try {
-      await revalidate();
+      await tracked(revalidate());
     } catch (error) {
       console.error('[moss/socket] a revalidation pass failed, and the next one starts over:', error);
     } finally {

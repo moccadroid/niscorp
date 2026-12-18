@@ -1660,6 +1660,32 @@ describe('socket — what a function is told of the visitor', () => {
 });
 
 describe('closing', () => {
+  it('waits for a minute pass that is out', async () => {
+    vi.useFakeTimers();
+    try {
+      let release = (): void => {};
+      let asked = 0;
+      const accept = createSocket(
+        ctxWith({
+          session: () => ((asked += 1), asked === 1 ? 'usr_1' : new Promise<string>((resolve) => (release = () => resolve('usr_1')))),
+          revalidateMs: 1000,
+        }),
+      );
+      await accept(SOCKET, new FakeConnection().offering('good'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(asked).toBe(2);
+      let stopped = false;
+      const stopping = Promise.resolve(accept.stop()).then(() => void (stopped = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopped).toBe(false);
+      release();
+      await stopping;
+      expect(stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits for a read of when the sessions end that is already out', async () => {
     let release = (): void => {};
     let reads = 0;

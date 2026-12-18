@@ -90,7 +90,6 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let cycle: Promise<void> | undefined;
   let scheduling: Promise<void> | undefined;
   const beating = new Set<Promise<void>>();
-  // Each question of what is due is numbered as it starts: one sets the timer only if none that started after it has.
   let questions = 0;
   let setBy = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;

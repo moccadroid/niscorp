@@ -9,7 +9,7 @@ export const EFFECTS_QUERY = `
   SELECT
     c.relname AS table_name,
     c.relhasrules OR c.relhassubclass OR c.relispartition AS opaque,
-    (SELECT count(*) FROM pg_trigger k WHERE k.tgrelid = c.oid AND k.tgname IN (${CHANGE_TRIGGER_NAMES}) AND k.tgenabled <> 'D') = ${CHANGE_TRIGGERS.length} AS told,
+    (SELECT count(*) FROM pg_trigger k WHERE k.tgrelid = c.oid AND k.tgname IN (${CHANGE_TRIGGER_NAMES}) AND k.tgenabled IN ('O', 'A')) = ${CHANGE_TRIGGERS.length} AS told,
     ARRAY(
       WITH RECURSIVE
         up (oid) AS (SELECT inhparent FROM pg_inherits WHERE inhrelid = c.oid UNION SELECT i.inhparent FROM pg_inherits i JOIN up ON i.inhrelid = up.oid),
