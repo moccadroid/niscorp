@@ -818,12 +818,12 @@ describe('a clock’s bookmark', () => {
     const inner = createMemoryStore();
     let gate: Promise<void> | undefined;
     let release = (): void => {};
-    let held = false;
+    let stalled = false;
     const store: TideStore = {
       ...inner,
       query: async <T extends TableName>(spec: QuerySpec<T>) => {
-        if (spec.table === 'state' && gate !== undefined && !held) {
-          held = true;
+        if (spec.table === 'state' && gate !== undefined && !stalled) {
+          stalled = true;
           await gate;
         }
         return inner.query(spec);
@@ -838,7 +838,7 @@ describe('a clock’s bookmark', () => {
     const before = calls.length;
     gate = new Promise((resolve) => (release = resolve));
     const advancing = tide.advance({ now: utc('2026-03-09T12:00:00Z') });
-    await vi.waitFor(() => expect(held).toBe(true));
+    await vi.waitFor(() => expect(stalled).toBe(true));
     const loading = tide.load([daily, other], { at: utc('2026-03-09T12:00:00Z') });
     await new Promise((resolve) => setTimeout(resolve, 50));
     release();

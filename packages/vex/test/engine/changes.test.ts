@@ -221,6 +221,21 @@ describe('the database tells which tables each commit wrote', () => {
     await feed.stop();
   });
 
+  it('stopping while a probe waits for its answer does not wait for it', async () => {
+    const feed = createChangeFeed({
+      source: { listen: async () => async () => {}, probe: async () => {}, counters: async () => new Map() },
+      followed: () => [],
+      tells: () => true,
+      changed: () => {},
+      allChanged: () => {},
+      config: { everyMs: 60_000, probeMs: 0, answerMs: 5_000 },
+    });
+    await feed.start();
+    const began = Date.now();
+    await feed.stop();
+    expect(Date.now() - began).toBeLessThan(1_000);
+  });
+
   it('a read followed after the engine stopped opens no connection', async () => {
     let listens = 0;
     const world = await makeWorld(COUNTED, [COUPONS], {

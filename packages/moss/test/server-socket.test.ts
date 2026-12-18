@@ -227,14 +227,14 @@ describe('the socket, as the server stands it up — what the runtime says reach
   it('asked about while an earlier question is still out, a connection is asked again once it is answered', async () => {
     const tokens = new Map([['the-token', 'usr_1']]);
     const answers: ((value: string | null) => void)[] = [];
-    let held = false;
+    let paused = false;
     const socket = buildSocketWith({ session: 'sessions', pool: sessionsEnding(60 * 60_000).pool }, (token) =>
-      held ? new Promise<string | null>((resolve) => answers.push(resolve)) : (tokens.get(token) ?? null),
+      paused ? new Promise<string | null>((resolve) => answers.push(resolve)) : (tokens.get(token) ?? null),
     );
     try {
       const connection = terminal({ offered: offerToken('the-token') });
       await socket(SOCKET, connection);
-      held = true;
+      paused = true;
       void socket.askAbout('usr_1');
       await vi.waitFor(() => expect(answers).toHaveLength(1));
       tokens.delete('the-token');
@@ -251,11 +251,11 @@ describe('the socket, as the server stands it up — what the runtime says reach
   it('stopped while a session is asked about at its end, it reads nothing more and sets no timer', async () => {
     vi.useFakeTimers();
     const store = sessionsEnding(1_000);
-    let held = false;
+    let paused = false;
     let answer: (principal: string | null) => void = () => {};
-    const socket = buildSocketWith({ session: 'sessions', pool: store.pool }, () => (held ? new Promise<string | null>((resolve) => (answer = resolve)) : 'usr_1'));
+    const socket = buildSocketWith({ session: 'sessions', pool: store.pool }, () => (paused ? new Promise<string | null>((resolve) => (answer = resolve)) : 'usr_1'));
     await socket(SOCKET, terminal({ offered: offerToken('the-token') }));
-    held = true;
+    paused = true;
     await vi.advanceTimersByTimeAsync(1_000);
     socket.stop();
     answer('usr_1');

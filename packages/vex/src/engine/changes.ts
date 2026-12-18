@@ -55,7 +55,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
   let ticking: Promise<void> | undefined;
   let starting: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
-  const answers = new Map<string, () => void>();
+  const answers = new Map<string, (heard?: boolean) => void>();
   const counts = new Map<string, string>();
   let proved: boolean | undefined;
 
@@ -78,7 +78,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
   const probe = async (): Promise<boolean> => {
     const token = `${now()}-${Math.random().toString(36).slice(2)}`;
     const answered = new Promise<boolean>((resolve) => {
-      answers.set(token, () => resolve(true));
+      answers.set(token, (heard = true) => resolve(heard));
       unref(setTimeout(() => resolve(false), answerMs));
     });
     const sent = await source.probe(token).then(
@@ -203,6 +203,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
     stop: async () => {
       stopped = true;
       clearInterval(timer);
+      for (const answer of answers.values()) answer(false);
       await starting;
       await proving;
       await ticking;

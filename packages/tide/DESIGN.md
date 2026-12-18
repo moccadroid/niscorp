@@ -664,7 +664,7 @@ schedule from minting the occurrences since the last one: weekly made daily on a
 would otherwise run Tuesday, Wednesday and Thursday at once. Recording what the
 watermark was written under says the same thing durably, across a restart, without the
 writes. A watermark from before the column was gone on from once and then recorded.
-Two processes holding different definitions of one clock (a deploy overlap that changed
+Two processes running different definitions of one clock (a deploy overlap that changed
 it) each start it again from their own advance while both run, so an occurrence of it
 inside the overlap is made by neither; before, each made its own definition's.
 

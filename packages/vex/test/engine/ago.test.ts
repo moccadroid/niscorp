@@ -95,6 +95,14 @@ describe('ago(span) in a scope value', () => {
     expect(fetches()).toBeGreaterThan(3);
   });
 
+  it('bound a second time in the same read, it is no window: the moment, fetched again at each re-check', async () => {
+    const twice = scans({ and: [NEWER, { lte: ['scans.scanned_at', { $scope: 'scanFrom' }] }] });
+    const { follow, fetches } = await world(twice, [0], { ttlMs: 50 });
+    await follow(() => ({ scanFrom: ago(60_000) }));
+    await pause(400);
+    expect(fetches()).toBeGreaterThan(3);
+  });
+
   it('a deadline already passed when the rows arrive fetches once more at once', async () => {
     const { follow, fetches } = await world(scans(NEWER), [SPAN - 100], { slowFirst: 250 });
     const { first, changes } = await follow(() => ({ scanFrom: ago(SPAN) }));

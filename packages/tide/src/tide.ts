@@ -116,7 +116,7 @@ export const createTide = (config: TideConfig): Tide => {
   let turns: Promise<unknown> = Promise.resolve();
 
   // Loads, and an advance's clock step, one at a time: two loads that overlapped would swap their sets in in the
-  // order they finished, and a clock step that overlapped a load would write a bookmark under the definition it holds.
+  // order they finished, and a clock step that overlapped a load would write a bookmark under the definition it has loaded.
   const betweenLoads = <T>(step: () => Promise<T>): Promise<T> => {
     const turn = turns.then(step);
     turns = turn.catch(() => undefined);
@@ -149,7 +149,7 @@ export const createTide = (config: TideConfig): Tide => {
         await config.store.cas('state', reflex.id, {}, { materializedThrough: Math.max(stored.materializedThrough, options.at) });
       // A clock changed, taken out, put back, or turned on or off, starts at `at` too, or without one at the first
       // advance after the load. The advance moves the bookmark, not the load: an advance already running when the load
-      // writes would write it back under the definition it still holds.
+      // writes would write it back under the definition it has loaded.
       const under = materializedUnderOf(reflex);
       const changed = stored?.materializedUnder !== undefined && stored.materializedUnder !== under;
       // No advance materializes a reflex with no clock, so only the load can record that its clock was taken out.

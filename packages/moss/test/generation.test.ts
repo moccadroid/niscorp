@@ -292,24 +292,24 @@ describe('generation pointer', () => {
   it('told of a write while a read is out, it reads again after it: the read out may have come before the move', async () => {
     const pool = fakePool();
     let release = (): void => {};
-    let held = false;
+    let paused = false;
     let moves = 0;
     const gen = createGeneration(
       {
         ...pool,
         read: async () => {
           const n = pool.value();
-          if (held) await new Promise<void>((resolve) => (release = resolve));
+          if (paused) await new Promise<void>((resolve) => (release = resolve));
           return n;
         },
       },
       { onMoved: () => void (moves += 1), polled: false },
     );
     await settled();
-    held = true;
+    paused = true;
     gen.told.changed();
     await settled();
-    held = false;
+    paused = false;
     pool.poke();
     gen.told.changed();
     release();

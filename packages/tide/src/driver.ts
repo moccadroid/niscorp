@@ -158,7 +158,11 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     const before = moves;
     const asked = await askNextDue();
     if (stopped || asked === undefined) return;
-    if (asked.due !== undefined && asked.due <= now()) await wake();
+    const due = asked.due !== undefined && asked.due <= now();
+    // What the last drain could not progress waits for its retry: every advance's claim is a write told to every
+    // process, and two of them would wake each other back to back.
+    if (due && retryMs > FIRST_RETRY_MS && timer !== undefined) return;
+    if (due) await wake();
     else if (moves === before && !running) arm(asked.due);
   };
 

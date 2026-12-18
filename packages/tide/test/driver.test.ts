@@ -290,6 +290,24 @@ describe('work due that an advance cannot progress', () => {
     expect(Math.max(...waits)).toBe(FIVE_MINUTES);
     await driver.stop();
   });
+
+  it('told of writes meanwhile, waits for its retry: another process advancing in vain tells it at every advance', async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const engine = countedEngine(async () => started);
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    db.hear(true);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let write = 0; write < 40; write += 1) {
+      db.write();
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    expect(engine.advances()).toBe(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(engine.advances()).toBe(2);
+    await driver.stop();
+  });
 });
 
 describe('the retention sweep', () => {
