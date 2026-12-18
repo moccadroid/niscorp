@@ -329,14 +329,14 @@ describe("the data module — a feature's own entries", () => {
     await expect(replay('notes/all', {})).rejects.toThrow(/"notes\/all" was refused \(404\)/);
   });
 
-  it("a write of theirs tells the app's engine which tables changed, and is told to no subscriber of the routes", async () => {
+  it("a write of theirs tells the app's engine which tables changed and what it wrote, and is told to no subscriber of the routes", async () => {
     const { data, engine } = await world();
     const invalidated = vi.spyOn(engine, 'invalidate');
     const heard: string[] = [];
     data.onWrite((event) => heard.push(event.fingerprint));
     const replay = await data.ownEntries('tagging', own);
     await replay('tags/add', { id: 4 });
-    expect(invalidated.mock.calls).toEqual([[['tags']]]);
+    expect(invalidated.mock.calls.map(([tables, writes]) => [tables, writes?.map((write) => write.table)])).toEqual([[['tags'], ['tags']]]);
     expect(heard).toEqual([]);
   });
 

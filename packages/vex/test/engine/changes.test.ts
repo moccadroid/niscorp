@@ -122,6 +122,54 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(open.changes, [{ id: 'c1', used: 1 }]);
   });
 
+  it('a read straight after a vex write shows what its trigger wrote', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS, USE_COUPON]);
+    await follow(world, 'coupons/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'coupons/all')).result).toEqual([{ id: 'c1', used: 1 }]);
+  });
+
+  it("…and the database's word on that write reads it no second time", async () => {
+    const world = await makeWorld(COUNTED, [COUPONS, USE_COUPON]);
+    const open = await follow(world, 'coupons/all');
+    const before = world.fetches();
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await shows(open.changes, [{ id: 'c1', used: 1 }]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(world.fetches() - before).toBe(1);
+  });
+
+  it('a table a trigger only looks at is not read again after the write', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION known_coupon() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NOT EXISTS (SELECT 1 FROM coupons WHERE id = NEW.coupon) THEN RAISE EXCEPTION 'no such coupon'; END IF; RETURN NEW; END $$;
+       CREATE TRIGGER known_coupon BEFORE INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION known_coupon();
+       INSERT INTO coupons VALUES ('c1', 0);`,
+      [COUPONS, USE_COUPON],
+    );
+    const open = await follow(world, 'coupons/all');
+    const before = world.fetches();
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect([world.fetches() - before, open.changes]).toEqual([0, []]);
+  });
+
+  it('a trigger vex cannot read is named once the engine reads the database, and what it writes is still told', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION count_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('UPDATE coupons SET used = used + 1 WHERE id = %L', NEW.coupon); RETURN NULL; END $$;
+       CREATE TRIGGER count_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION count_use();
+       INSERT INTO coupons VALUES ('c1', 0);`,
+      [COUPONS, USE_COUPON],
+    );
+    expect(world.warned.filter((message) => /a trigger on coupon_uses does what vex cannot read/.test(message))).toHaveLength(1);
+    const open = await follow(world, 'coupons/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await shows(open.changes, [{ id: 'c1', used: 1 }]);
+  });
+
   it('an insert that meets a conflict fires the update triggers, and what they write is told', async () => {
     const world = await makeWorld(
       `CREATE TABLE stock (id TEXT PRIMARY KEY, n INT NOT NULL);

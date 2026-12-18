@@ -1836,6 +1836,17 @@ type `Refresh`).
   it. `engine.invalidate(tables)` stays for a host that knows of a change no
   table records. A host hears the same word for state of its own with
   `engine.changes.watch` ([Engine methods](#engine-methods)).
+- **A read straight after a write** in the same process shows what the
+  write's triggers wrote to other tables, where vex can read the trigger: a
+  trigger on `coupon_uses` whose body says `UPDATE coupons …` has `coupons`
+  read again before the write answers, not when the database's word arrives a
+  moment later. vex reads each trigger body when the engine reads the database,
+  and takes every table a body that writes names, and the tables their triggers
+  name in turn. A table a trigger only looks at is not read again. This is a
+  hint, never the whole story: a trigger vex cannot read (one that runs text as
+  SQL, calls a function or view of yours, or is not plain plpgsql) adds
+  nothing, and the engine names its table once with `console.warn`; what it
+  wrote, and anything else a hint misses, shows when the database tells of it.
 - **Where the database is not heard** (a table without the triggers or with one turned off, a pool that
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,

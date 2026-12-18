@@ -25,7 +25,7 @@ import { createLiveRows } from './live.js';
 import { createChangeFeed } from './changes.js';
 import type { ChangeFeed } from './changes.js';
 import type { WriteResult } from '../mutations/engine.js';
-import { bindPlaces, mayChange, placesOf } from './affects.js';
+import { bindPlaces, mayChange, placesOf, tablesTriggeredBy } from './affects.js';
 import type { Place } from './affects.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
 import { viewMisfits } from './views.js';
@@ -131,7 +131,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
 
   const live = createLiveRows(engineConfig.rows, emit, Date.now, adapter.changes !== undefined);
   const own = new Map<string, { tables: Set<string>; at: number }>();
-  const noteOwn = (writes: readonly WriteResult[]): void => {
+  const noteOwn = (writes: readonly WriteResult[], triggered: readonly string[]): void => {
     const at = Date.now();
     for (const [transaction, noted] of own) {
       if (at - noted.at < OWN_WRITE_KEPT_MS) break;
@@ -142,6 +142,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       const noted = own.get(transaction) ?? { tables: new Set<string>(), at };
       own.set(transaction, noted);
       noted.tables.add(table);
+      for (const other of triggered) noted.tables.add(other);
     }
   };
   const sharing = (table: string): readonly string[] => cachedSchema?.effects?.[table]?.sharesRowsWith ?? [];
@@ -213,6 +214,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
   };
 
   let cachedSchema: DatabaseSchema | undefined;
+  let warnedUnread = '';
   let cachedFingerprint: string | undefined;
   const cache: CacheBackend = engineConfig.cache ?? createMemoryCache();
 
@@ -266,6 +268,14 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     }
     cachedSchema = schema;
     cachedFingerprint = computeSchemaFingerprint(schema);
+    const unread = schema.entities.filter((entity) => Object.values(schema.effects?.[entity.name]?.triggers ?? {}).includes('unknown')).map((entity) => entity.name);
+    if (unread.length > 0 && unread.join() !== warnedUnread) {
+      console.warn(
+        `[vex] a trigger on ${unread.join(', ')} does what vex cannot read (it runs text as SQL, or calls a function): ` +
+          'what it writes shows in a read straight after a write once the database tells of it, a moment later, not at once.',
+      );
+    }
+    warnedUnread = unread.join();
     for (const watcher of watchers) if (watcher.heard !== undefined) tellHeard(watcher);
     return schema;
   };
@@ -820,8 +830,11 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     cache,
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
     invalidate: (tables, writes) => {
-      if (writes !== undefined) noteOwn(writes);
-      live.invalidate(tables, writes === undefined ? undefined : (places) => mayChange(writes, places));
+      if (writes === undefined) return live.invalidate(tables);
+      const triggered = [...new Set(tablesTriggeredBy(writes, cachedSchema).flatMap((table) => [table, ...sharing(table)]))].filter((table) => !tables.includes(table));
+      noteOwn(writes, triggered);
+      live.invalidate(tables, (places) => mayChange(writes, places));
+      if (triggered.length > 0) live.invalidate(triggered);
     },
     rows: {
       stats: live.stats,

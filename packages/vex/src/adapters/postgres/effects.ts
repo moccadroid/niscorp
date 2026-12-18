@@ -44,6 +44,8 @@ export const CALLED_QUERY = `
 `;
 
 const WRITING = new Set(['insert', 'update', 'delete', 'merge', 'truncate', 'copy', 'execute', 'call', 'do', 'create']);
+// Words that write somewhere the body does not name.
+const UNNAMED = new Set(['copy', 'execute', 'call', 'do', 'create']);
 const COMMENT_OR_TEXT = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g;
 // A body is read only where a name, a text and a comment can be told apart for
 // certain: no letter beyond ASCII, quoted name, escaped quote, dollar-quoted
@@ -60,12 +62,20 @@ const readBody = (language: unknown, body: string): { text: string; names: Reado
   return { text, names: new Set(text.match(/[a-z_][\w$]*/g)) };
 };
 
+// The tables a body that writes names; 'unknown' where it may write where it does not name.
+const namedBy = (read: ReturnType<typeof readBody>, called: ReadonlySet<string>, tables: ReadonlyMap<string, string>): string[] | 'unknown' => {
+  if (read === undefined || [...read.names].some((name) => UNNAMED.has(name) || called.has(name))) return 'unknown';
+  if (![...read.names].some((name) => WRITING.has(name))) return [];
+  return [...read.names].flatMap((name) => tables.get(name) ?? []);
+};
+
 // The bits of pg_trigger.tgtype.
 const FOR_EACH_ROW_BEFORE = 1 | 2;
 const OPERATIONS: readonly [WriteOp, number][] = [['insert', 4], ['delete', 8], ['update', 16]];
 
 export const effectsOf = (rows: readonly Record<string, unknown>[], called: ReadonlySet<string>): Record<string, WriteEffects> => {
   const effects: Record<string, WriteEffects> = {};
+  const tables = new Map(rows.map((row) => [String(row['table_name']).toLowerCase(), String(row['table_name'])]));
   for (const row of rows) {
     const of = (effects[row['table_name'] as string] ??= {
       spreads: OPERATIONS.flatMap(([op]) =>
@@ -75,12 +85,19 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
       loose: row['loose'] as string[],
       told: row['told'] === true,
       sharesRowsWith: row['shares_rows_with'] as string[],
+      triggers: {},
     });
     if (row['trigger_type'] === null) continue;
     const type = Number(row['trigger_type']);
     const fires = OPERATIONS.flatMap(([op, bit]) => ((type & bit) === 0 ? [] : [op]));
     const read = readBody(row['trigger_language'], String(row['trigger_body']));
     if (read === undefined || [...read.names].some((name) => WRITING.has(name) || called.has(name))) of.spreads.push(...fires);
+    const named = namedBy(read, called, tables);
+    const triggers = (of.triggers ??= {});
+    for (const op of fires) {
+      if (triggers[op] === 'unknown' || (named !== 'unknown' && named.length === 0)) continue;
+      triggers[op] = named === 'unknown' ? named : [...new Set([...(triggers[op] ?? []), ...named])];
+    }
     if ((type & FOR_EACH_ROW_BEFORE) !== FOR_EACH_ROW_BEFORE) continue;
     const columns = row['columns'] as string[];
     const whole = read === undefined || WHOLE_ROW.test(read.text.replace(/\breturn\s+(new|old|null)\s*;/g, ' '));

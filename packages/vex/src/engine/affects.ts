@@ -1,6 +1,6 @@
 import type { Row } from '../adapters/adapter.types.js';
 import type { WriteResult } from '../mutations/engine.js';
-import type { DatabaseSchema } from '../schemas/database.schema.js';
+import type { DatabaseSchema, WriteOp } from '../schemas/database.schema.js';
 import type { Filter } from '../schemas/filter.schema.js';
 import { isFieldPathShape } from '../schemas/identifier.schema.js';
 import { bindAgo } from '../scope/ago.js';
@@ -94,6 +94,25 @@ export const mayChange = (writes: readonly WriteResult[], places: readonly Place
       (write) => write.table === table && write.rows.length > 0 && !pins.some((pin) => [...write.rows, ...(write.before ?? [])].every((row) => fails(row, pin))),
     ),
   );
+
+// The tables the triggers of each write name, and the tables theirs name in turn. A trigger vex cannot read adds none:
+// the database tells of what it wrote a moment later.
+export const tablesTriggeredBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
+  const reached = new Set<string>();
+  const pending: { table: string; ops: readonly WriteOp[] }[] = writes.filter((write) => write.rows.length > 0).map((write) => ({ table: write.table, ops: [write.op] }));
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const op of next.ops) {
+      const named = schema?.effects?.[next.table]?.triggers?.[op];
+      if (named === undefined || named === 'unknown') continue;
+      for (const table of named) {
+        if (reached.has(table)) continue;
+        reached.add(table);
+        pending.push({ table, ops: ['insert', 'update', 'delete'] });
+      }
+    }
+  }
+  return [...reached];
+};
 
 // A delete is taken to change every table that references its own,
 // transitively: ON DELETE CASCADE or SET NULL changes rows vex never wrote,

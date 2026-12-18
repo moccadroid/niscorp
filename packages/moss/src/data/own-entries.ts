@@ -62,7 +62,7 @@ export const createOwnEntries =
           engine,
           locked: true,
           scopePolicy: policy,
-          mutations: { client: deps.db, policy, onWrite: (event) => deps.engine.invalidate(tablesChangedBy(event.writes, schema)) },
+          mutations: { client: deps.db, policy, onWrite: (event) => deps.engine.invalidate(tablesChangedBy(event.writes, schema), event.writes) },
           ...(deps.onExecute !== undefined ? { onExecute: deps.onExecute } : {}),
         },
         { fingerprint, context },
