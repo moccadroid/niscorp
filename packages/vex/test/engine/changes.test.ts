@@ -236,6 +236,35 @@ describe('the database tells which tables each commit wrote', () => {
     expect(Date.now() - began).toBeLessThan(1_000);
   });
 
+  it('stopping while a lost link is opened again does not wait for that link to be proven', async () => {
+    const losses: (() => void)[] = [];
+    let opening: (() => void) | undefined;
+    const feed = createChangeFeed({
+      source: {
+        listen: async (hear, lost) => {
+          losses.push(lost);
+          if (losses.length > 1) await new Promise<void>((resolve) => (opening = resolve));
+          return async () => {};
+        },
+        probe: async () => {},
+        counters: async () => new Map(),
+      },
+      followed: () => [],
+      tells: () => true,
+      changed: () => {},
+      allChanged: () => {},
+      config: { everyMs: 20, probeMs: 0, answerMs: 5_000 },
+    });
+    await feed.start();
+    losses[0]?.();
+    await vi.waitFor(() => expect(opening).toBeDefined());
+    const began = Date.now();
+    const stopping = feed.stop();
+    opening?.();
+    await stopping;
+    expect(Date.now() - began).toBeLessThan(1_000);
+  });
+
   it('a read followed after the engine stopped opens no connection', async () => {
     let listens = 0;
     const world = await makeWorld(COUNTED, [COUPONS], {

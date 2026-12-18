@@ -72,7 +72,11 @@ const progressOf = (report: AdvanceReport): number =>
 export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   const { tide } = config;
   const now = config.now ?? (() => Date.now());
+  // A drain that moved nothing, though something was due, is not tried again before `nextTry`, however the driver is
+  // woken: an advance writes, every process is told, and two that each find work they cannot move (a run whose fact is
+  // not admitted, two definitions of one clock in a deploy) would otherwise wake each other back to back.
   let retryMs = FIRST_RETRY_MS;
+  let nextTry = 0;
   const counts = { told: 0, heard: 0, timerRuns: 0, asked: 0, advances: 0 };
   let heardSince: number | undefined;
   let heardMs = 0;
@@ -91,8 +95,15 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     for (let steps = 0; steps < MAX_STEPS_PER_DRAIN; steps += 1) {
       counts.advances += 1;
       const report = await tide.advance({ now: now(), clock: now });
-      if (progressOf(report) === 0) return;
+      if (progressOf(report) === 0) {
+        if (steps === 0) {
+          nextTry = now() + retryMs;
+          retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
+        }
+        return;
+      }
       retryMs = FIRST_RETRY_MS;
+      nextTry = 0;
     }
     console.error(`[tide:driver] a drain exceeded ${MAX_STEPS_PER_DRAIN} steps — stopping this pass; the next is due at once`);
   };
@@ -102,12 +113,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     if (due === undefined) return;
-    const delay = due - now();
-    // Still due after a drain means advance cannot progress it (facts waiting for reflexes
-    // to load, say): tried again later and later, not in a hot loop.
-    const wait = delay > 0 ? waitable(delay) : retryMs;
-    if (delay <= 0) retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
-    timer = setTimeout(() => void wake(), wait);
+    timer = setTimeout(() => void wake(), waitable(Math.max(due, nextTry) - now()));
     letProcessEnd(timer);
   };
 
@@ -158,11 +164,7 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     const before = moves;
     const asked = await askNextDue();
     if (stopped || asked === undefined) return;
-    const due = asked.due !== undefined && asked.due <= now();
-    // What the last drain could not progress waits for its retry: every advance's claim is a write told to every
-    // process, and two of them would wake each other back to back.
-    if (due && retryMs > FIRST_RETRY_MS && timer !== undefined) return;
-    if (due) await wake();
+    if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) await wake();
     else if (moves === before && !running) arm(asked.due);
   };
 

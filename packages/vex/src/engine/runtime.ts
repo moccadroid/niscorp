@@ -30,7 +30,7 @@ import type { Place } from './affects.js';
 import type { FieldOrValue } from '../schemas/value.schema.js';
 import { viewMisfits } from './views.js';
 import { keptWindows, windowEnd, windowsOf, withWindowColumns, withoutWindowColumns } from './window.js';
-import { atMoment, bindAgo, checkAgo } from '../scope/ago.js';
+import { atMoment, bindAgo, checkAgo, spanOf } from '../scope/ago.js';
 import { UpgradedColumnsSchema, columnUpgrades, mistypedColumns, unknownKinds, upgradeRows } from './upgraded-columns.js';
 import type { ColumnUpgrade, UpgradedRows } from './upgraded-columns.js';
 import type { RowsReading } from './live.js';
@@ -751,7 +751,9 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
           const policy = cached.reach === undefined ? own : await policyAtReach(cached.fingerprint, cached.reach, own, caller);
           return readAs(caller.scope ?? {}, runPipeline(shaped, policy, cached.seeded === true), policy);
         };
-        live.follow(reading.key, reading.source, rows, { fingerprint: cached.fingerprint, deliver: reading.deliver, ...(callerNow === undefined ? {} : { again }) }, signal);
+        // An `ago` value outside a window moves the read's key at each re-check, whoever calls.
+        const moves = callerNow !== undefined || Object.values(scope).some((value) => spanOf(value) !== undefined);
+        live.follow(reading.key, reading.source, rows, { fingerprint: cached.fingerprint, deliver: reading.deliver, ...(moves ? { again } : {}) }, signal);
         if (!signal.aborted) onFollow?.();
       }
       emit({ type: 'query.done', totalMs: Date.now() - t0 });

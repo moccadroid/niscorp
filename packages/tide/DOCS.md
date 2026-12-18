@@ -813,10 +813,13 @@ a host that does not write its own.
   tables, a pool that cannot listen, a pooler that drops `LISTEN`, a lost
   link), and always with no `changes`, the driver asks `nextDue` every five
   minutes. When the database is heard again, it asks once.
-- **Retry** — work that is due but that an advance cannot progress (facts
-  waiting for reflexes to load, say) is tried again after 1 s, then after
-  twice as long each time, up to five minutes. An advance that moves anything
-  starts it at 1 s again.
+- **Retry** — after an advance that moved nothing though something was due
+  (facts waiting for reflexes to load, say), the driver advances again no
+  sooner than 1 s later, then twice as long each time, up to five minutes,
+  however it is woken: a write another process tells of does not wake it
+  sooner, so two processes that each find work they cannot move (two
+  definitions of one clock during a deploy, say) do not wake each other back
+  to back. An advance that moves anything starts it at 1 s again.
 - **Retention** — with `retention`, `tide.sweep` runs once a day, the first a
   day after the driver is made. Absent `retention`, nothing is swept.
 

@@ -310,6 +310,35 @@ describe('work due that an advance cannot progress', () => {
   });
 });
 
+describe('advances that move nothing', () => {
+  it('woken by another process each time, are tried later and later, not back to back', async () => {
+    vi.useFakeTimers();
+    const db = database();
+    let theirs = false;
+    let advances = 0;
+    const tide = {
+      ...countedEngine(async () => undefined).tide,
+      nextDue: async () => (theirs ? Date.now() : Date.now() + 60 * 60_000),
+      advance: async () => {
+        advances += 1;
+        theirs = false;
+        setTimeout(() => {
+          theirs = true;
+          db.write();
+        }, 10);
+        return idle;
+      },
+    } satisfies Tide;
+    const driver = createTideDriver({ tide, changes: db.changes });
+    db.hear(true);
+    theirs = true;
+    db.write();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(advances).toBeLessThanOrEqual(4);
+    await driver.stop();
+  });
+});
+
 describe('the retention sweep', () => {
   it('runs once a day, and stop waits for one still deleting', async () => {
     vi.useFakeTimers();

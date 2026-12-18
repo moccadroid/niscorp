@@ -50,13 +50,20 @@ const world = async (entry: SeedEntry, ages: number[], { ttlMs, slowFirst = 0 }:
   const engine = createQueryEngine({ adapter, cache, rows: { debounceMs: 1, ...(ttlMs !== undefined ? { ttlMs } : {}) } });
   engines.push(engine);
   await engine.introspect();
-  const follow = async (scope: () => ScopeValues) => {
+  const follow = async (scope: () => ScopeValues, { callerNow = true }: { callerNow?: boolean } = {}) => {
     const controller = new AbortController();
     controllers.push(controller);
     const changes: unknown[] = [];
     const first = await engine.execute(
       { fingerprint: 'scans', context: {} },
-      { locked: true, scopePolicy: policy, scope: scope(), signal: controller.signal, onChange: (response: QueryResponse) => changes.push(response.result), callerNow: () => ({ scope: scope() }) },
+      {
+        locked: true,
+        scopePolicy: policy,
+        scope: scope(),
+        signal: controller.signal,
+        onChange: (response: QueryResponse) => changes.push(response.result),
+        ...(callerNow ? { callerNow: () => ({ scope: scope() }) } : {}),
+      },
     );
     return { first: first.result, changes };
   };
@@ -91,6 +98,13 @@ describe('ago(span) in a scope value', () => {
     const { follow, fetches } = await world(scans({ or: [NEWER, { eq: ['scans.id', 'none'] }] }), [0], { ttlMs: 50 });
     const { first } = await follow(() => ({ scanFrom: ago(60_000) }));
     expect(first).toEqual([{ id: 's0' }]);
+    await pause(400);
+    expect(fetches()).toBeGreaterThan(3);
+  });
+
+  it('bound anywhere else in a read followed with no callerNow, it is still fetched again at each re-check', async () => {
+    const { follow, fetches } = await world(scans({ or: [NEWER, { eq: ['scans.id', 'none'] }] }), [0], { ttlMs: 50 });
+    await follow(() => ({ scanFrom: ago(60_000) }), { callerNow: false });
     await pause(400);
     expect(fetches()).toBeGreaterThan(3);
   });

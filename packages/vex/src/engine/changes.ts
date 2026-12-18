@@ -76,6 +76,7 @@ export const createChangeFeed = ({ source, followed, tells, changed, allChanged,
   };
 
   const probe = async (): Promise<boolean> => {
+    if (stopped) return false;
     const token = `${now()}-${Math.random().toString(36).slice(2)}`;
     const answered = new Promise<boolean>((resolve) => {
       answers.set(token, (heard = true) => resolve(heard));
