@@ -214,7 +214,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
   };
 
   let cachedSchema: DatabaseSchema | undefined;
-  let warnedUnread = '';
+  const warnedUnread = new Set<string>();
   let cachedFingerprint: string | undefined;
   const cache: CacheBackend = engineConfig.cache ?? createMemoryCache();
 
@@ -268,14 +268,16 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     }
     cachedSchema = schema;
     cachedFingerprint = computeSchemaFingerprint(schema);
-    const unread = schema.entities.filter((entity) => Object.values(schema.effects?.[entity.name]?.triggers ?? {}).includes('unknown')).map((entity) => entity.name);
-    if (adapter.changes !== undefined && unread.length > 0 && unread.join() !== warnedUnread) {
+    const unread = schema.entities
+      .filter((entity) => !warnedUnread.has(entity.name) && Object.values(schema.effects?.[entity.name]?.triggers ?? {}).includes('unknown'))
+      .map((entity) => entity.name);
+    if (adapter.changes !== undefined && unread.length > 0) {
       console.warn(
-        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, runs text as SQL, or calls a function): ` +
-          'a read straight after a write there shows it once the database tells of it, not at once.',
+        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, runs text as SQL, or calls a function or view): ` +
+          'a read straight after a write there shows it once the database tells of it, or within a minute where it does not, not at once.',
       );
+      for (const table of unread) warnedUnread.add(table);
     }
-    warnedUnread = unread.join();
     for (const watcher of watchers) if (watcher.heard !== undefined) tellHeard(watcher);
     return schema;
   };

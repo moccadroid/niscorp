@@ -95,19 +95,22 @@ export const mayChange = (writes: readonly WriteResult[], places: readonly Place
     ),
   );
 
-// The tables the triggers of each write name, and the tables theirs name in turn. A trigger vex cannot read adds none:
-// the database tells of what it wrote a moment later.
+// The tables the triggers of each write name, and, for the writes those make, the tables theirs name in turn. A trigger
+// vex cannot read adds none: the database tells of what it wrote a moment later.
 export const tablesTriggeredBy = (writes: readonly WriteResult[], schema: DatabaseSchema | undefined): string[] => {
   const reached = new Set<string>();
+  const followed = new Set<string>();
   const pending: { table: string; ops: readonly WriteOp[] }[] = writes.filter((write) => write.rows.length > 0).map((write) => ({ table: write.table, ops: [write.op] }));
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     for (const op of next.ops) {
       const named = schema?.effects?.[next.table]?.triggers?.[op];
       if (named === undefined || named === 'unknown') continue;
-      for (const table of named) {
-        if (reached.has(table)) continue;
+      for (const { table, writes } of named) {
+        const key = `${table} ${writes.join()}`;
+        if (followed.has(key)) continue;
+        followed.add(key);
         reached.add(table);
-        pending.push({ table, ops: ['insert', 'update', 'delete'] });
+        pending.push({ table, ops: writes });
       }
     }
   }

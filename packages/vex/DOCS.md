@@ -1841,8 +1841,9 @@ type `Refresh`).
   trigger on `coupon_uses` whose body says `UPDATE coupons …` has `coupons`
   read again before the write answers, not when the database's word arrives a
   moment later. vex reads each trigger body when the engine reads the database,
-  and takes every table a body that writes names, and the tables their triggers
-  name in turn. A trigger that writes nothing adds nothing; one that writes has
+  and takes every table a body that writes names, and in turn the tables named
+  by those tables' triggers for the writes the body makes (`insert`, `update`,
+  `delete`). A trigger that writes nothing adds nothing; one that writes has
   every table it names read again, those it only looks at too. This is a
   hint, never the whole story: a trigger vex cannot read (one that runs text as
   SQL, calls a function or view of yours, or is not plain plpgsql) adds

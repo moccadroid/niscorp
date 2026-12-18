@@ -139,6 +139,26 @@ describe('the database tells which tables each commit wrote', () => {
     expect(world.fetches() - before).toBe(1);
   });
 
+  it("a read straight after a vex write shows what the trigger of its trigger wrote, and a trigger for another write adds nothing", async () => {
+    const world = await makeWorld(
+      `${COUNTED}
+       CREATE TABLE coupon_log (id SERIAL PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE TABLE coupon_archive (id TEXT PRIMARY KEY);
+       CREATE FUNCTION log_coupon() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_log (coupon) VALUES (NEW.id); RETURN NULL; END $$;
+       CREATE TRIGGER log_coupon AFTER UPDATE ON coupons FOR EACH ROW EXECUTE FUNCTION log_coupon();
+       CREATE FUNCTION archive_coupon() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_archive VALUES (OLD.id); RETURN NULL; END $$;
+       CREATE TRIGGER archive_coupon AFTER DELETE ON coupons FOR EACH ROW EXECUTE FUNCTION archive_coupon();`,
+      [reading('coupon-log/all', 'coupon_log', ['coupon']), reading('coupon-archive/all', 'coupon_archive', ['id']), USE_COUPON],
+    );
+    await follow(world, 'coupon-log/all');
+    const archive = await follow(world, 'coupon-archive/all');
+    const before = world.fetches();
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'coupon-log/all')).result).toEqual([{ coupon: 'c1' }]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect([world.fetches() - before, archive.changes]).toEqual([1, []]);
+  });
+
   it('a table a trigger that writes nothing looks at is not read again after the write', async () => {
     const world = await makeWorld(
       `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
@@ -164,8 +184,12 @@ describe('the database tells which tables each commit wrote', () => {
        INSERT INTO coupons VALUES ('c1', 0);`,
       [COUPONS, USE_COUPON],
     );
+    await world.db.exec(
+      `CREATE TABLE gift_cards (id TEXT PRIMARY KEY, spent INT NOT NULL DEFAULT 0);
+       CREATE TRIGGER count_card_use AFTER UPDATE ON gift_cards FOR EACH ROW EXECUTE FUNCTION count_use();`,
+    );
     await world.engine.introspect();
-    expect(world.warned.filter((message) => /cannot read what a trigger on coupon_uses writes/.test(message))).toHaveLength(1);
+    expect(world.warned.filter((message) => /cannot read what a trigger on .* writes/.test(message)).map((message) => /trigger on ([\w, ]+) writes/.exec(message)?.[1])).toEqual(['coupon_uses', 'gift_cards']);
     const open = await follow(world, 'coupons/all');
     await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
     await shows(open.changes, [{ id: 'c1', used: 1 }]);

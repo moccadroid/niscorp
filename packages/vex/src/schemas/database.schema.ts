@@ -57,9 +57,9 @@ export const WriteEffectsSchema = z.object({
   told: z.boolean().optional(),
   // A partition or inheritance child and its parent: the rows of one are rows of the other.
   sharesRowsWith: z.array(z.string()).optional(),
-  // By write, the tables its triggers name, so a read straight after it shows what they wrote; 'unknown' where vex cannot
-  // read what one does. A hint: the database still tells of every table a transaction wrote.
-  triggers: z.partialRecord(WriteOpSchema, z.union([z.array(z.string()), z.literal('unknown')])).optional(),
+  // By write, the tables its triggers name and the writes they make, so a read straight after it shows what they wrote;
+  // 'unknown' where vex cannot read what one does. A hint: the database still tells of every table a transaction wrote.
+  triggers: z.partialRecord(WriteOpSchema, z.union([z.array(z.object({ table: z.string(), writes: z.array(WriteOpSchema) })), z.literal('unknown')])).optional(),
 });
 
 export const DatabaseSchemaSchema = z.object({

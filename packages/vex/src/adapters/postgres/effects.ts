@@ -62,11 +62,15 @@ const readBody = (language: unknown, body: string): { text: string; names: Reado
   return { text, names: new Set(text.match(/[a-z_][\w$]*/g)) };
 };
 
-// The tables a body that writes names; 'unknown' where it may write where it does not name.
-const namedBy = (read: ReturnType<typeof readBody>, called: ReadonlySet<string>, tables: ReadonlyMap<string, string>): string[] | 'unknown' => {
+// The writes each word makes: a merge may insert, update and delete.
+const WRITES: Record<string, readonly WriteOp[]> = { insert: ['insert'], update: ['update'], delete: ['delete'], merge: ['insert', 'update', 'delete'] };
+
+// The tables a body that writes names, each with the writes the body makes; 'unknown' where it may write where it does not name.
+const namedBy = (read: ReturnType<typeof readBody>, called: ReadonlySet<string>, tables: ReadonlyMap<string, string>): { table: string; writes: WriteOp[] }[] | 'unknown' => {
   if (read === undefined || [...read.names].some((name) => UNNAMED.has(name) || called.has(name))) return 'unknown';
   if (![...read.names].some((name) => WRITING.has(name))) return [];
-  return [...read.names].flatMap((name) => tables.get(name) ?? []);
+  const writes = [...new Set([...read.names].flatMap((name) => WRITES[name] ?? []))];
+  return [...read.names].flatMap((name) => tables.get(name) ?? []).map((table) => ({ table, writes }));
 };
 
 // The bits of pg_trigger.tgtype.
@@ -95,8 +99,19 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
     const named = namedBy(read, called, tables);
     const triggers = (of.triggers ??= {});
     for (const op of fires) {
-      if (triggers[op] === 'unknown' || (named !== 'unknown' && named.length === 0)) continue;
-      triggers[op] = named === 'unknown' ? named : [...new Set([...(triggers[op] ?? []), ...named])];
+      const known = triggers[op];
+      if (known === 'unknown' || (named !== 'unknown' && named.length === 0)) continue;
+      if (named === 'unknown') {
+        triggers[op] = named;
+        continue;
+      }
+      const merged = known ?? [];
+      for (const { table, writes } of named) {
+        const entry = merged.find((one) => one.table === table);
+        if (entry === undefined) merged.push({ table, writes });
+        else entry.writes = [...new Set([...entry.writes, ...writes])];
+      }
+      triggers[op] = merged;
     }
     if ((type & FOR_EACH_ROW_BEFORE) !== FOR_EACH_ROW_BEFORE) continue;
     const columns = row['columns'] as string[];
