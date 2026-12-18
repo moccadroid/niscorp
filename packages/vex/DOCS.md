@@ -1840,15 +1840,17 @@ type `Refresh`).
   write's triggers wrote to other tables, where vex can read the trigger: a
   trigger on `coupon_uses` whose body says `UPDATE coupons …` has `coupons`
   read again before the write answers, not when the database's word arrives a
-  moment later. vex reads each trigger body when the engine reads the database,
-  and takes every table a body that writes names, and in turn the tables named
-  by those tables' triggers for the writes the body makes (`insert`, `update`,
-  `delete`). A trigger that writes nothing adds nothing; one that writes has
-  every table it names read again, those it only looks at too. This is a
-  hint, never the whole story: a trigger vex cannot read (one that runs text as
-  SQL, calls a function or view of yours, or is not plain plpgsql) adds
-  nothing, and the engine names its table once with `console.warn`; what it
-  wrote, and anything else a hint misses, shows when the database tells of it.
+  moment later. vex reads each trigger body when the engine reads the database
+  and takes the table right after each `INSERT INTO`, `UPDATE`, `DELETE FROM`,
+  `MERGE INTO` and `TRUNCATE`, with the write it makes there (an insert with
+  `ON CONFLICT … DO UPDATE` may update too, a merge may do all three); then, in
+  turn, what those tables' triggers for those writes take. A table a body only
+  looks at is not read again. This is a hint, never the whole story: a trigger
+  vex cannot read (one that runs text as SQL, opens a `DO` block, calls a
+  function or view of yours, or is not plain plpgsql) adds nothing, and where
+  the database is heard the engine names its table once with `console.warn`;
+  what it wrote, and anything else a hint misses, shows when the database tells
+  of it.
 - **Where the database is not heard** (a table without the triggers or with one turned off, a pool that
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,

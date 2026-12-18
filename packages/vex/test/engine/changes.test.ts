@@ -159,6 +159,68 @@ describe('the database tells which tables each commit wrote', () => {
     expect([world.fetches() - before, archive.changes]).toEqual([1, []]);
   });
 
+  it('a read straight after a vex write shows what an upsert in its trigger wrote, and the trigger is not named as one vex cannot read', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE coupon_counts (id TEXT PRIMARY KEY, n INT NOT NULL);
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION count_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_counts VALUES (NEW.coupon, 1) ON CONFLICT (id) DO UPDATE SET n = coupon_counts.n + 1; RETURN NULL; END $$;
+       CREATE TRIGGER count_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION count_use();
+       INSERT INTO coupon_counts VALUES ('c1', 4);`,
+      [reading('coupon-counts/all', 'coupon_counts', ['id', 'n']), USE_COUPON],
+    );
+    await follow(world, 'coupon-counts/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'coupon-counts/all')).result).toEqual([{ id: 'c1', n: 5 }]);
+    expect(world.warned.filter((message) => /cannot read what a trigger/.test(message))).toEqual([]);
+  });
+
+  it("a merge in a trigger may insert, update and delete: the table's triggers for each are followed", async () => {
+    const world = await makeWorld(
+      `CREATE TABLE coupon_totals (id TEXT PRIMARY KEY, n INT NOT NULL);
+       CREATE TABLE coupon_log (id SERIAL PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION total_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN MERGE INTO coupon_totals t USING (SELECT NEW.coupon AS id) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET n = t.n + 1 WHEN NOT MATCHED THEN INSERT VALUES (s.id, 1); RETURN NULL; END $$;
+       CREATE TRIGGER total_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION total_use();
+       CREATE FUNCTION log_total() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_log (coupon) VALUES (NEW.id); RETURN NULL; END $$;
+       CREATE TRIGGER log_total AFTER UPDATE ON coupon_totals FOR EACH ROW EXECUTE FUNCTION log_total();
+       INSERT INTO coupon_totals VALUES ('c1', 1);`,
+      [reading('coupon-log/all', 'coupon_log', ['coupon']), USE_COUPON],
+    );
+    await follow(world, 'coupon-log/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'coupon-log/all')).result).toEqual([{ coupon: 'c1' }]);
+  });
+
+  it('a read of a partition straight after a vex write shows what its trigger wrote through the parent', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE events (id TEXT NOT NULL, at DATE NOT NULL) PARTITION BY RANGE (at);
+       CREATE TABLE events_now PARTITION OF events FOR VALUES FROM ('2000-01-01') TO ('2100-01-01');
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION note_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO events VALUES (NEW.id, current_date); RETURN NULL; END $$;
+       CREATE TRIGGER note_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION note_use();`,
+      [reading('events-now/all', 'events_now', ['id']), USE_COUPON],
+    );
+    await follow(world, 'events-now/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'events-now/all')).result).toEqual([{ id: 'u1' }]);
+  });
+
+  it('a table a writing trigger only looks at is not read again after the write', async () => {
+    const world = await makeWorld(
+      `${COUNTED}
+       CREATE TABLE coupon_log (id SERIAL PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION log_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_log (coupon) SELECT id FROM coupons WHERE id = NEW.coupon; RETURN NULL; END $$;
+       CREATE TRIGGER log_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION log_use();
+       DROP TRIGGER count_use ON coupon_uses;`,
+      [COUPONS, USE_COUPON],
+    );
+    const open = await follow(world, 'coupons/all');
+    const before = world.fetches();
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect([world.fetches() - before, open.changes]).toEqual([0, []]);
+  });
+
   it('a table a trigger that writes nothing looks at is not read again after the write', async () => {
     const world = await makeWorld(
       `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
@@ -173,6 +235,18 @@ describe('the database tells which tables each commit wrote', () => {
     await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect([world.fetches() - before, open.changes]).toEqual([0, []]);
+  });
+
+  it('a trigger vex cannot read is not named where the database tells nothing', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
+       CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
+       CREATE FUNCTION count_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('UPDATE coupons SET used = used + 1 WHERE id = %L', NEW.coupon); RETURN NULL; END $$;
+       CREATE TRIGGER count_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION count_use();`,
+      [COUPONS],
+      { source: () => undefined },
+    );
+    expect(world.warned.filter((message) => /cannot read what a trigger/.test(message))).toEqual([]);
   });
 
   it('a trigger vex cannot read is named once the engine reads the database, and what it writes is still told', async () => {
