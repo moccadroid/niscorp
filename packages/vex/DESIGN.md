@@ -559,8 +559,8 @@ triggers, `vex_changed_insert`, `_update`, `_delete` and `_truncate`, installed
 by `installChangeTriggers` (moss runs it in `nisc migrate`, and at boot under
 `migrations: 'apply'`), send `pg_notify('vex_changes', …)` with the table and
 the transaction for each table a committed transaction wrote rows of, or
-truncated. A statement that matched no row sends nothing, so a write that
-changed nothing wakes no process. Postgres folds a transaction's notifications for
+truncated. A statement that matched no row sends nothing and wakes no
+process. Postgres folds a transaction's notifications for
 one table into one, and sends none for a transaction rolled back. The engine
 listens on one connection of its pool from its first followed read on, before
 that read is fetched, so nothing written after the fetch goes unheard, and it

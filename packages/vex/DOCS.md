@@ -1823,9 +1823,8 @@ type `Refresh`).
   takes up a table made since): every table of the schema then sends
   `pg_notify('vex_changes', …)` naming itself and the transaction, once per
   transaction that wrote rows of it. A `TRUNCATE` is always told; an `UPDATE`
-  or a `DELETE` that matched nothing is not. Seeing the rows costs Postgres a
-  copy of what each statement wrote: some 5–10 % on a large `INSERT` or
-  `UPDATE`. From its first followed read on, the engine listens
+  or a `DELETE` that matched nothing is not. Seeing the rows makes Postgres
+  keep a copy of what each statement wrote. From its first followed read on, the engine listens
   on one connection of its pool (`createPgPool` and `createPglitePool` can; a
   `PgPool` of your own needs `listen`) and reads again every followed read of a
   table it is told of. So whatever wrote it shows at once: a vex mutation and

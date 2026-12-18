@@ -354,6 +354,33 @@ describe('advances that move nothing', () => {
     await driver.stop();
   });
 
+  it('end their wait once a question finds nothing due, so work due soon after runs on time', async () => {
+    vi.useFakeTimers();
+    let due: number | undefined = Date.now();
+    const advancedAt: number[] = [];
+    const tide = {
+      ...countedEngine(async () => undefined).tide,
+      nextDue: async () => due,
+      advance: async () => {
+        advancedAt.push(Date.now());
+        return idle;
+      },
+    } satisfies Tide;
+    const db = database();
+    const driver = createTideDriver({ tide, changes: db.changes });
+    db.hear(true);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    due = undefined;
+    db.write();
+    await vi.advanceTimersByTimeAsync(0);
+    const soon = Date.now() + 5_000;
+    due = soon;
+    db.write();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(advancedAt.at(-1)).toBe(soon);
+    await driver.stop();
+  });
+
   it('when nothing was due, leave the next due time where it was', async () => {
     vi.useFakeTimers();
     const due = Date.now() + 120_000;
