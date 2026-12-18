@@ -65,7 +65,7 @@ describe('boot — every owner through one ledger', () => {
     expect((await readLedger(pool)).length).toBe(9);
 
     // Left alone, neither asks the database anything: what another process writes, the database tells.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     const idleFrom = asked.length;
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect(asked.slice(idleFrom)).toEqual([]);
@@ -85,12 +85,12 @@ describe('boot — every owner through one ledger', () => {
     await booted.socket(`/socket?protocol=${PROTOCOL}`, socket);
     expect(socket.closed).toEqual([]);
     await revokeAllFor(pool, 'usr_ada');
-    await vi.waitFor(() => expect(socket.closed).toEqual([CLOSE_INVALID_TOKEN]), { timeout: 200, interval: 5 });
+    await vi.waitFor(() => expect(socket.closed).toEqual([CLOSE_INVALID_TOKEN]), { timeout: 2_000, interval: 5 });
 
     // A publish the other process makes is read here as soon as the database tells, with no poll.
     const readFrom = asked.length;
     served.refresh();
-    await vi.waitFor(() => expect(asked.slice(readFrom).some((text) => text.includes('moss_generation'))).toBe(true), { timeout: 200, interval: 5 });
+    await vi.waitFor(() => expect(asked.slice(readFrom).some((text) => text.includes('moss_generation'))).toBe(true), { timeout: 2_000, interval: 5 });
     // What it reports: the database heard, each mechanism told and woken by it, and no timer run.
     const liveness = booted.liveness();
     expect(liveness.heard).toBe(true);

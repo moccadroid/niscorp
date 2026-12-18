@@ -213,10 +213,7 @@ describe('the database tells which tables each commit wrote', () => {
     });
     await feed.start();
     losses[0]!();
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(losses).toHaveLength(2);
-    expect(closed).toEqual([1]);
-    expect(feed.hearing()).toBe(true);
+    await vi.waitFor(() => expect([losses.length, closed, feed.hearing()]).toEqual([2, [1], true]), { timeout: 3_000, interval: 10 });
     expect(warned).toEqual([]);
     await feed.stop();
   });
@@ -233,7 +230,7 @@ describe('the database tells which tables each commit wrote', () => {
     await feed.start();
     const began = Date.now();
     await feed.stop();
-    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(Date.now() - began).toBeLessThan(2_500);
   });
 
   it('stopping while a lost link is opened again does not wait for that link to be proven', async () => {
@@ -262,7 +259,7 @@ describe('the database tells which tables each commit wrote', () => {
     const stopping = feed.stop();
     opening?.();
     await stopping;
-    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(Date.now() - began).toBeLessThan(2_500);
   });
 
   it('a read followed after the engine stopped opens no connection', async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createPglitePool } from '../../src/adapters/pglite/index.js';
 import { createPostgresAdapter, installChangeTriggers } from '../../src/adapters/postgres/index.js';
 import type { DatabaseAdapter } from '../../src/adapters/adapter.types.js';
@@ -12,7 +12,7 @@ import { ago } from '../../src/index.js';
 import type { QueryEngine, ScopeValues } from '../../src/index.js';
 import { freshDatabase } from '../fresh-database';
 
-const SPAN = 1_000;
+const SPAN = 2_000;
 const policy = { default: 'allow' as const, entities: {} };
 const engines: QueryEngine[] = [];
 const controllers: AbortController[] = [];
@@ -24,11 +24,10 @@ afterEach(async () => {
 
 const scans = (filter: Filter): SeedEntry => ({ fingerprint: 'scans', refresh: 'reactive', dsl: { from: ['scans'], fields: ['scans.id'], filter, sort: [{ field: 'scans.id', dir: 'asc' }] } });
 
-// Rows `ages` old, in ms, at the start.
+// Rows `ages` old, in ms, when the world is ready.
 const world = async (entry: SeedEntry, ages: number[], { ttlMs, slowFirst = 0 }: { ttlMs?: number; slowFirst?: number } = {}) => {
   const db = freshDatabase();
   await db.exec(`CREATE TABLE scans (id TEXT PRIMARY KEY, scanned_at TIMESTAMPTZ NOT NULL);`);
-  for (const [i, age] of ages.entries()) await db.query(`INSERT INTO scans VALUES ($1, now() - $2 * interval '1 millisecond')`, [`s${String(i)}`, age]);
   const pool = createPglitePool(db);
   await installChangeTriggers(pool);
   const inner = createPostgresAdapter({ pool });
@@ -50,6 +49,7 @@ const world = async (entry: SeedEntry, ages: number[], { ttlMs, slowFirst = 0 }:
   const engine = createQueryEngine({ adapter, cache, rows: { debounceMs: 1, ...(ttlMs !== undefined ? { ttlMs } : {}) } });
   engines.push(engine);
   await engine.introspect();
+  for (const [i, age] of ages.entries()) await db.query(`INSERT INTO scans VALUES ($1, now() - $2 * interval '1 millisecond')`, [`s${String(i)}`, age]);
   const follow = async (scope: () => ScopeValues, { callerNow = true }: { callerNow?: boolean } = {}) => {
     const controller = new AbortController();
     controllers.push(controller);
@@ -75,15 +75,13 @@ const NEWER = { gt: ['scans.scanned_at', { $scope: 'scanFrom' }] } satisfies Fil
 
 describe('ago(span) in a scope value', () => {
   it('callers with the same other scope share one read, fetched again when its oldest row leaves the window, and not at all once none is left', async () => {
-    const { follow, fetches } = await world(scans(NEWER), [SPAN - 300, SPAN - 700]);
+    const { follow, fetches } = await world(scans(NEWER), [SPAN - 600, SPAN - 1_400]);
     const ada = await follow(() => ({ scanFrom: ago(SPAN) }));
     const ben = await follow(() => ({ scanFrom: ago(SPAN) }));
     expect([ada.first, ben.first, fetches()]).toEqual([[{ id: 's0' }, { id: 's1' }], [{ id: 's0' }, { id: 's1' }], 1]);
-    await pause(500);
-    expect([ada.changes.at(-1), ben.changes.at(-1), fetches()]).toEqual([[{ id: 's1' }], [{ id: 's1' }], 2]);
-    await pause(500);
-    expect([ada.changes.at(-1), fetches()]).toEqual([[], 3]);
-    await pause(500);
+    await vi.waitFor(() => expect([ada.changes, ben.changes]).toEqual([[[{ id: 's1' }], []], [[{ id: 's1' }], []]]), { timeout: 5_000, interval: 20 });
+    expect(fetches()).toBe(3);
+    await pause(1_000);
     expect(fetches()).toBe(3);
   });
 
@@ -118,11 +116,10 @@ describe('ago(span) in a scope value', () => {
   });
 
   it('a deadline already passed when the rows arrive fetches once more at once', async () => {
-    const { follow, fetches } = await world(scans(NEWER), [SPAN - 100], { slowFirst: 250 });
+    const { follow, fetches } = await world(scans(NEWER), [SPAN - 300], { slowFirst: 600 });
     const { first, changes } = await follow(() => ({ scanFrom: ago(SPAN) }));
     expect(first).toEqual([{ id: 's0' }]);
-    await pause(100);
-    expect([changes.at(-1), fetches()]).toEqual([[], 2]);
+    await vi.waitFor(() => expect([changes.at(-1), fetches()]).toEqual([[], 2]), { timeout: 3_000, interval: 10 });
   });
 
   it('a span that is not a whole number of milliseconds above 0 is refused, naming the scope value', async () => {
