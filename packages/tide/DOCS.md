@@ -818,8 +818,9 @@ a host that does not write its own.
   it is told of advances again sooner than 1 s later, then twice as long each
   time, up to five minutes: two processes that each find work they cannot
   move (two definitions of one clock during a deploy, say) do not wake each
-  other back to back. `ingest`, `fire` and `wake()` still advance at once, and
-  an advance that moves anything starts the wait at 1 s again.
+  other back to back. An advance that throws, and a failed question of what is
+  due, wait the same way. `ingest`, `fire` and `wake()` still advance at once,
+  and an advance that moves anything starts the wait at 1 s again.
 - **Retention** — with `retention`, `tide.sweep` runs once a day, the first a
   day after the driver is made. Absent `retention`, nothing is swept.
 

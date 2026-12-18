@@ -72,10 +72,10 @@ const progressOf = (report: AdvanceReport): number =>
 export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   const { tide } = config;
   const now = config.now ?? (() => Date.now());
-  // Due work that a drain did not move, known due from a beat, the timer set for it or the question after the drain,
-  // puts the timer and told writes off until `nextTry`: an advance writes, every process is told, and two that each find
-  // work they cannot move (a run whose fact is not admitted, two definitions of one clock in a deploy) would otherwise
-  // wake each other back to back.
+  // A drain that failed, or that was for due work (a beat found it, or its timer fired) and moved nothing, and a failed
+  // question of what is due, put the timer and told writes off until `nextTry`: an advance writes, every process is
+  // told, and two that each find work they cannot move (a run whose fact is not admitted, two definitions of one clock
+  // in a deploy) would otherwise wake each other back to back.
   let retryMs = FIRST_RETRY_MS;
   let nextTry = 0;
   let dueSeen = false;
@@ -116,6 +116,10 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     timer = undefined;
     if (due === undefined) return;
     timer = setTimeout(() => {
+      if (now() < due) {
+        arm(due);
+        return;
+      }
       dueSeen = true;
       void wake();
     }, waitable(Math.max(due, nextTry) - now()));
@@ -133,13 +137,18 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     }
   };
 
+  const askLater = (): void => {
+    backOff();
+    arm(now());
+  };
+
   // Never rejects: it runs detached, and an unhandled rejection would take the host's process down.
-  const schedule = async (movedNothing: boolean): Promise<void> => {
+  const schedule = async (): Promise<void> => {
     if (stopped) return;
     const asked = await askNextDue();
-    if (stopped || asked === undefined) return;
-    if (movedNothing && asked.due !== undefined && asked.due <= now() && nextTry <= now()) backOff();
-    arm(asked.due);
+    if (stopped) return;
+    if (asked === undefined) askLater();
+    else arm(asked.due);
   };
 
   const wake = (): Promise<void> => {
@@ -149,33 +158,32 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (running) return cycle ?? Promise.resolve();
     running = true;
     cycle = (async () => {
-      let movedNothing = false;
-      try {
-        while (queued) {
-          queued = false;
-          const forDue = dueSeen;
-          dueSeen = false;
-          movedNothing = await drain();
-          if (movedNothing && forDue) backOff();
+      while (queued) {
+        queued = false;
+        const forDue = dueSeen;
+        dueSeen = false;
+        try {
+          if ((await drain()) && forDue) backOff();
+        } catch (err) {
+          console.error('[tide:driver]', err);
+          backOff();
         }
-      } catch (err) {
-        console.error('[tide:driver]', err);
-      } finally {
-        running = false;
-        cycle = undefined;
-        scheduling = schedule(movedNothing);
       }
+      running = false;
+      cycle = undefined;
+      scheduling = schedule();
     })();
     return cycle;
   };
 
-  // A beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set for
-  // it, so a `schedule` that failed is made good by the next beat.
+  // A beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set for it.
   const beat = async (): Promise<void> => {
     const before = moves;
     const asked = await askNextDue();
-    if (stopped || asked === undefined) return;
-    if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) {
+    if (stopped) return;
+    if (asked === undefined) {
+      if (moves === before && !running) askLater();
+    } else if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) {
       dueSeen = true;
       await wake();
     } else if (moves === before && !running) arm(asked.due);

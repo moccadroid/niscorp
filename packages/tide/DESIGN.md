@@ -83,8 +83,9 @@ of those properties. Tide exists so that piece never has to be written.
    no timer polls for it; the beat runs only while it cannot tell, and once it is heard
    again the driver asks once, since what was written in between is not known. A
    question that finds nothing costs the few reads `nextDue` makes and writes nothing.
-   When an advance moved nothing though something was due, the timer and told writes
-   advance again no sooner than 1 s later, doubling to five minutes, and retention sweeps once a day. `createTideDriver` is that driver,
+   When an advance moved nothing though something was due, or failed, or the question of
+   what is due failed, the timer and told writes advance again no sooner than 1 s later,
+   doubling to five minutes, and retention sweeps once a day. `createTideDriver` is that driver,
    shipped beside the engine for a host that does not write its own: the one piece
    of the package that reads a clock to decide when the engine runs. A dev check is its own driver, handing
    `advance` a fake `now` and asserting on rows.

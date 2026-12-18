@@ -217,20 +217,25 @@ describe('the beat while nothing tells', () => {
     await driver.stop();
   });
 
-  it('sets the timer for what is due later, so a next due that failed after a drain fires on time', async () => {
+  it('asks again within seconds when the question after a drain failed, though the database is heard', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const due = Date.now() + 450_000;
+    const start = Date.now();
+    const due = start + 450_000;
     let asked = 0;
     const engine = countedEngine(async () => {
       asked += 1;
-      if (asked === 1) throw new Error('the pool timed out');
+      if (asked === 1) return start + 1_000;
+      if (asked === 2) throw new Error('the pool timed out');
       return due;
     });
-    const driver = createTideDriver({ tide: engine.tide });
-    await driver.wake();
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    db.hear(true);
     await vi.advanceTimersByTimeAsync(450_500);
-    expect(engine.advancedAt()).toEqual([due - 450_000, due]);
+    expect(engine.advancedAt()).toHaveLength(3);
+    expect(engine.advancedAt()[1]).toBeLessThanOrEqual(start + 5_000);
+    expect(engine.advancedAt()[2]).toBe(due);
     await driver.stop();
   });
 
@@ -278,7 +283,7 @@ describe('the beat while nothing tells', () => {
 });
 
 describe('work due that an advance cannot progress', () => {
-  it('is tried again after a second, then twice as long each time, five minutes at the most', async () => {
+  it('found by a wake, is tried once more at once, then after a second, then twice as long each time, five minutes at the most', async () => {
     vi.useFakeTimers();
     const started = Date.now();
     const engine = countedEngine(async () => started);
@@ -286,7 +291,7 @@ describe('work due that an advance cannot progress', () => {
     await driver.wake();
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     const waits = engine.advancedAt().slice(1).map((at, i) => at - (engine.advancedAt()[i] ?? 0));
-    expect(waits.slice(0, 5)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000]);
+    expect(waits.slice(0, 6)).toEqual([0, 1_000, 2_000, 4_000, 8_000, 16_000]);
     expect(Math.max(...waits)).toBe(FIVE_MINUTES);
     await driver.stop();
   });
@@ -311,6 +316,69 @@ describe('work due that an advance cannot progress', () => {
 });
 
 describe('advances that move nothing', () => {
+  it('that fail, are tried later and later, not once a millisecond', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let advances = 0;
+    const tide = {
+      ...countedEngine(async () => Date.now()).tide,
+      advance: async () => {
+        advances += 1;
+        throw new Error('permission denied for table tide_reflex_state');
+      },
+    } satisfies Tide;
+    const driver = createTideDriver({ tide });
+    await driver.wake();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(advances).toBeLessThanOrEqual(5);
+    await driver.stop();
+  });
+
+  it('when their timer fires a little before the due time, set it again rather than wait a second', async () => {
+    vi.useFakeTimers();
+    const due = Date.now() + 60_000;
+    let moved = false;
+    const tide = {
+      ...countedEngine(async () => undefined).tide,
+      nextDue: async () => (moved ? undefined : due),
+      advance: async (options) => {
+        if ((options?.now ?? 0) < due || moved) return idle;
+        moved = true;
+        return { ...idle, materialized: 1 };
+      },
+    } satisfies Tide;
+    const driver = createTideDriver({ tide, now: () => (Date.now() >= due - 10 ? Date.now() - 2 : Date.now()) });
+    await driver.wake();
+    await vi.advanceTimersByTimeAsync(60_100);
+    expect(moved).toBe(true);
+    await driver.stop();
+  });
+
+  it('for something else, do not put off work that came due meanwhile', async () => {
+    vi.useFakeTimers();
+    let due = Date.now() + 3_600_000;
+    let advances = 0;
+    const tide = {
+      ...countedEngine(async () => undefined).tide,
+      nextDue: async () => due,
+      advance: async () => {
+        advances += 1;
+        if (advances === 1) {
+          due = Date.now();
+          return idle;
+        }
+        if (due > Date.now()) return idle;
+        due = Date.now() + 3_600_000;
+        return { ...idle, executed: 1 };
+      },
+    } satisfies Tide;
+    const driver = createTideDriver({ tide });
+    await driver.wake();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(due).toBeGreaterThan(Date.now());
+    await driver.stop();
+  });
+
   it('when nothing was due, leave the next due time where it was', async () => {
     vi.useFakeTimers();
     const due = Date.now() + 120_000;
