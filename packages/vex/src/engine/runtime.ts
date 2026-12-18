@@ -269,11 +269,11 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     cachedSchema = schema;
     cachedFingerprint = computeSchemaFingerprint(schema);
     const unread = schema.entities
-      .filter((entity) => !warnedUnread.has(entity.name) && Object.values(schema.effects?.[entity.name]?.triggers ?? {}).includes('unknown'))
+      .filter((entity) => !warnedUnread.has(entity.name) && (schema.effects?.[entity.name]?.unread ?? []).length > 0)
       .map((entity) => entity.name);
     if (adapter.changes !== undefined && unread.length > 0) {
       console.warn(
-        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, or it runs text as SQL, opens a DO block, uses COPY or CREATE, or calls a function, procedure or view outside pg_catalog): ` +
+        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, or it runs text as SQL, opens a DO block, uses COPY or CREATE, or names a function, procedure or view outside pg_catalog): ` +
           'a read straight after a write there shows it once the database tells of it, or within a minute where it does not, not at once.',
       );
       for (const table of unread) warnedUnread.add(table);
@@ -833,7 +833,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     ...(scopePolicy !== undefined ? { scopePolicy } : {}),
     invalidate: (tables, writes) => {
       if (writes === undefined) return live.invalidate(tables);
-      const triggered = [...new Set(tablesTriggeredBy(writes, cachedSchema).flatMap((table) => [table, ...sharing(table)]))].filter((table) => !tables.includes(table));
+      const triggered = [...new Set(tablesTriggeredBy(writes, cachedSchema).flatMap((table) => [table, ...sharing(table)]))];
       noteOwn(writes, triggered);
       live.invalidate(tables, (places) => mayChange(writes, places));
       if (triggered.length > 0) live.invalidate(triggered);

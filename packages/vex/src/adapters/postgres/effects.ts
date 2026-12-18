@@ -60,14 +60,11 @@ const readBody = (language: unknown, body: string): { text: string; names: Reado
   return { text, names: new Set(text.match(/[a-z_][\w$]*/g)) };
 };
 
-// The table right after each word that writes it, with the writes it makes there: a merge may insert, update and delete,
-// and an insert that meets a conflict may update.
 const TARGET = /\b(insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?(?:[a-z_][\w$]*\s*\.\s*)?([a-z_][\w$]*)/g;
 const WRITES: Record<string, WriteOp[]> = { insert: ['insert'], update: ['update'], delete: ['delete'], merge: ['insert', 'update', 'delete'], truncate: [] };
 // Words that write somewhere the body does not name. `do` begins a block of its own, unless it answers a conflict.
 const UNNAMED = /\b(copy|execute|create)\b|\bdo\b(?!\s+(update|nothing)\b)/;
 
-// The tables a body writes, each with the writes it makes there; 'unknown' where it may write where it does not name.
 const namedBy = (read: ReturnType<typeof readBody>, called: ReadonlySet<string>, tables: ReadonlyMap<string, string>): { table: string; writes: WriteOp[] }[] | 'unknown' => {
   if (read === undefined || UNNAMED.test(read.text) || [...read.names].some((name) => called.has(name))) return 'unknown';
   return read.text.split(';').flatMap((statement) => {
@@ -97,7 +94,6 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
       loose: row['loose'] as string[],
       told: row['told'] === true,
       sharesRowsWith: row['shares_rows_with'] as string[],
-      triggers: {},
     });
     if (row['trigger_type'] === null) continue;
     const type = Number(row['trigger_type']);
@@ -105,12 +101,8 @@ export const effectsOf = (rows: readonly Record<string, unknown>[], called: Read
     const read = readBody(row['trigger_language'], String(row['trigger_body']));
     if (read === undefined || [...read.names].some((name) => WRITING.has(name) || called.has(name))) of.spreads.push(...fires);
     const named = namedBy(read, called, tables);
-    const triggers = (of.triggers ??= {});
-    for (const op of fires) {
-      const known = triggers[op];
-      if (known === 'unknown' || (named !== 'unknown' && named.length === 0)) continue;
-      triggers[op] = named === 'unknown' ? named : [...(known ?? []), ...named];
-    }
+    if (named === 'unknown') of.unread = [...new Set([...(of.unread ?? []), ...fires])];
+    else if (named.length > 0) for (const op of fires) of.triggers = { ...of.triggers, [op]: [...(of.triggers?.[op] ?? []), ...named] };
     if ((type & FOR_EACH_ROW_BEFORE) !== FOR_EACH_ROW_BEFORE) continue;
     const columns = row['columns'] as string[];
     const whole = read === undefined || WHOLE_ROW.test(read.text.replace(/\breturn\s+(new|old|null)\s*;/g, ' '));

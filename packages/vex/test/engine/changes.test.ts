@@ -174,21 +174,54 @@ describe('the database tells which tables each commit wrote', () => {
     expect(world.warned.filter((message) => /cannot read what a trigger/.test(message))).toEqual([]);
   });
 
-  it("a merge in a trigger may insert, update and delete: the table's triggers for each are followed", async () => {
+  it.each([
+    ['inserts', 'INSERT', `NEW.id`, ''],
+    ['updates', 'UPDATE', `NEW.id`, `INSERT INTO coupon_totals VALUES ('c1', 1);`],
+    ['deletes', 'DELETE', `OLD.id`, `INSERT INTO coupon_totals VALUES ('c1', 0);`],
+  ])("a merge in a trigger may insert, update and delete: where it %s, the table's triggers for that are followed", async (_, fired, id, rows) => {
     const world = await makeWorld(
       `CREATE TABLE coupon_totals (id TEXT PRIMARY KEY, n INT NOT NULL);
        CREATE TABLE coupon_log (id SERIAL PRIMARY KEY, coupon TEXT NOT NULL);
        CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
-       CREATE FUNCTION total_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN MERGE INTO coupon_totals t USING (SELECT NEW.coupon AS id) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET n = t.n + 1 WHEN NOT MATCHED THEN INSERT VALUES (s.id, 1); RETURN NULL; END $$;
+       CREATE FUNCTION total_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+         MERGE INTO coupon_totals t USING (SELECT NEW.coupon AS id) s ON t.id = s.id
+         WHEN MATCHED AND t.n > 0 THEN UPDATE SET n = t.n + 1 WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT VALUES (s.id, 1);
+         RETURN NULL; END $$;
        CREATE TRIGGER total_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION total_use();
-       CREATE FUNCTION log_total() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_log (coupon) VALUES (NEW.id); RETURN NULL; END $$;
-       CREATE TRIGGER log_total AFTER UPDATE ON coupon_totals FOR EACH ROW EXECUTE FUNCTION log_total();
-       INSERT INTO coupon_totals VALUES ('c1', 1);`,
+       CREATE FUNCTION log_total() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO coupon_log (coupon) VALUES (${id}); RETURN NULL; END $$;
+       CREATE TRIGGER log_total AFTER ${fired} ON coupon_totals FOR EACH ROW EXECUTE FUNCTION log_total();
+       ${rows}`,
       [reading('coupon-log/all', 'coupon_log', ['coupon']), USE_COUPON],
     );
     await follow(world, 'coupon-log/all');
     await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
     expect((await follow(world, 'coupon-log/all')).result).toEqual([{ coupon: 'c1' }]);
+  });
+
+  it('a trigger vex cannot read beside one it can, on the same write, leaves the one it can read followed', async () => {
+    const world = await makeWorld(
+      `${COUNTED}
+       CREATE FUNCTION audit_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'SELECT 1'; RETURN NULL; END $$;
+       CREATE TRIGGER audit_use AFTER INSERT ON coupon_uses FOR EACH ROW EXECUTE FUNCTION audit_use();`,
+      [COUPONS, USE_COUPON],
+    );
+    expect(world.warned.filter((message) => /cannot read what a trigger on coupon_uses writes/.test(message))).toHaveLength(1);
+    await follow(world, 'coupons/all');
+    await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
+    expect((await follow(world, 'coupons/all')).result).toEqual([{ id: 'c1', used: 1 }]);
+  });
+
+  it('a write that matched no row has nothing its triggers name read again', async () => {
+    const world = await makeWorld(
+      `${COUNTED}
+       CREATE TRIGGER count_change AFTER UPDATE ON coupon_uses FOR EACH ROW EXECUTE FUNCTION count_use();`,
+      [COUPONS, { fingerprint: 'coupon-uses/move', mutation: { op: 'update', table: 'coupon_uses', set: { coupon: { $context: 'coupon' } }, where: { eq: ['coupon_uses.id', { $context: 'id' }] } } }],
+    );
+    const open = await follow(world, 'coupons/all');
+    const before = world.fetches();
+    await write(world, 'coupon-uses/move', { id: 'none', coupon: 'c1' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect([world.fetches() - before, open.changes]).toEqual([0, []]);
   });
 
   it('a read of a partition straight after a vex write shows what its trigger wrote through the parent', async () => {
