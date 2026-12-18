@@ -39,7 +39,7 @@ export type TideDriverConfig = {
 
 // While the database does not tell this process what another wrote to tide's tables, what is due is asked this often.
 const UNHEARD_BEAT_MS = 300_000;
-// Work due that an advance cannot progress is tried again after this, doubling to the most.
+// Due work an advance did not move is tried again after this, doubling to the most.
 const FIRST_RETRY_MS = 1_000;
 const MOST_RETRY_MS = 300_000;
 const SWEEP_EVERY_MS = 24 * 3_600_000;
@@ -72,11 +72,17 @@ const progressOf = (report: AdvanceReport): number =>
 export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   const { tide } = config;
   const now = config.now ?? (() => Date.now());
-  // A drain that moved nothing, though something was due, is not tried again before `nextTry`, however the driver is
-  // woken: an advance writes, every process is told, and two that each find work they cannot move (a run whose fact is
-  // not admitted, two definitions of one clock in a deploy) would otherwise wake each other back to back.
+  // Due work that a drain did not move, known due from a beat, the timer set for it or the question after the drain,
+  // puts the timer and told writes off until `nextTry`: an advance writes, every process is told, and two that each find
+  // work they cannot move (a run whose fact is not admitted, two definitions of one clock in a deploy) would otherwise
+  // wake each other back to back.
   let retryMs = FIRST_RETRY_MS;
   let nextTry = 0;
+  let dueSeen = false;
+  const backOff = (): void => {
+    nextTry = now() + retryMs;
+    retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
+  };
   const counts = { told: 0, heard: 0, timerRuns: 0, asked: 0, advances: 0 };
   let heardSince: number | undefined;
   let heardMs = 0;
@@ -91,21 +97,17 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let moves = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const drain = async (): Promise<void> => {
+  // True when its first advance moved nothing.
+  const drain = async (): Promise<boolean> => {
     for (let steps = 0; steps < MAX_STEPS_PER_DRAIN; steps += 1) {
       counts.advances += 1;
       const report = await tide.advance({ now: now(), clock: now });
-      if (progressOf(report) === 0) {
-        if (steps === 0) {
-          nextTry = now() + retryMs;
-          retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
-        }
-        return;
-      }
+      if (progressOf(report) === 0) return steps === 0;
       retryMs = FIRST_RETRY_MS;
       nextTry = 0;
     }
     console.error(`[tide:driver] a drain exceeded ${MAX_STEPS_PER_DRAIN} steps — stopping this pass; the next is due at once`);
+    return false;
   };
 
   const arm = (due: number | undefined): void => {
@@ -113,7 +115,10 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     if (due === undefined) return;
-    timer = setTimeout(() => void wake(), waitable(Math.max(due, nextTry) - now()));
+    timer = setTimeout(() => {
+      dueSeen = true;
+      void wake();
+    }, waitable(Math.max(due, nextTry) - now()));
     letProcessEnd(timer);
   };
 
@@ -129,10 +134,12 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   };
 
   // Never rejects: it runs detached, and an unhandled rejection would take the host's process down.
-  const schedule = async (): Promise<void> => {
+  const schedule = async (movedNothing: boolean): Promise<void> => {
     if (stopped) return;
     const asked = await askNextDue();
-    if (!stopped && asked !== undefined) arm(asked.due);
+    if (stopped || asked === undefined) return;
+    if (movedNothing && asked.due !== undefined && asked.due <= now() && nextTry <= now()) backOff();
+    arm(asked.due);
   };
 
   const wake = (): Promise<void> => {
@@ -142,17 +149,21 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     if (running) return cycle ?? Promise.resolve();
     running = true;
     cycle = (async () => {
+      let movedNothing = false;
       try {
         while (queued) {
           queued = false;
-          await drain();
+          const forDue = dueSeen;
+          dueSeen = false;
+          movedNothing = await drain();
+          if (movedNothing && forDue) backOff();
         }
       } catch (err) {
         console.error('[tide:driver]', err);
       } finally {
         running = false;
         cycle = undefined;
-        scheduling = schedule();
+        scheduling = schedule(movedNothing);
       }
     })();
     return cycle;
@@ -164,8 +175,10 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     const before = moves;
     const asked = await askNextDue();
     if (stopped || asked === undefined) return;
-    if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) await wake();
-    else if (moves === before && !running) arm(asked.due);
+    if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) {
+      dueSeen = true;
+      await wake();
+    } else if (moves === before && !running) arm(asked.due);
   };
 
   const track = (work: Promise<void>): void => {

@@ -1839,7 +1839,8 @@ type `Refresh`).
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,
   and reads again the reads of a table whose count moved: a change shows within
-  about a minute. It says so once with `console.warn`. Behind a pooler that
+  about a minute. It says so with `console.warn` once each time it stops being
+  heard. Behind a pooler that
   costs a connection and up to 5 s of waiting each minute, as the link is tried
   again. Nothing is told of a write the trigger does not fire for
   (`session_replication_role = replica`: logical replication applying,

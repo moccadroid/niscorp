@@ -311,6 +311,29 @@ describe('work due that an advance cannot progress', () => {
 });
 
 describe('advances that move nothing', () => {
+  it('when nothing was due, leave the next due time where it was', async () => {
+    vi.useFakeTimers();
+    const due = Date.now() + 120_000;
+    const advancedAt: number[] = [];
+    const tide = {
+      ...countedEngine(async () => undefined).tide,
+      ingest: async () => ({}) as Awaited<ReturnType<Tide['ingest']>>,
+      nextDue: async () => due,
+      advance: async () => {
+        advancedAt.push(Date.now());
+        return idle;
+      },
+    } satisfies Tide;
+    const driver = createTideDriver({ tide });
+    for (let i = 0; i < 10; i += 1) {
+      await driver.ingest({ kind: 'note.saved' } as never);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await vi.advanceTimersByTimeAsync(due - Date.now() + 100);
+    expect(advancedAt.filter((at) => at >= due).length).toBeGreaterThan(0);
+    await driver.stop();
+  });
+
   it('woken by another process each time, are tried later and later, not back to back', async () => {
     vi.useFakeTimers();
     const db = database();
