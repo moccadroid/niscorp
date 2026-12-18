@@ -1842,7 +1842,8 @@ type `Refresh`).
   read again before the write answers, not when the database's word arrives a
   moment later. vex reads each trigger body when the engine reads the database,
   and takes every table a body that writes names, and the tables their triggers
-  name in turn. A table a trigger only looks at is not read again. This is a
+  name in turn. A trigger that writes nothing adds nothing; one that writes has
+  every table it names read again, those it only looks at too. This is a
   hint, never the whole story: a trigger vex cannot read (one that runs text as
   SQL, calls a function or view of yours, or is not plain plpgsql) adds
   nothing, and the engine names its table once with `console.warn`; what it

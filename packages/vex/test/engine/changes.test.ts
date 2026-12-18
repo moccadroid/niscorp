@@ -139,7 +139,7 @@ describe('the database tells which tables each commit wrote', () => {
     expect(world.fetches() - before).toBe(1);
   });
 
-  it('a table a trigger only looks at is not read again after the write', async () => {
+  it('a table a trigger that writes nothing looks at is not read again after the write', async () => {
     const world = await makeWorld(
       `CREATE TABLE coupons (id TEXT PRIMARY KEY, used INT NOT NULL DEFAULT 0);
        CREATE TABLE coupon_uses (id TEXT PRIMARY KEY, coupon TEXT NOT NULL);
@@ -164,7 +164,8 @@ describe('the database tells which tables each commit wrote', () => {
        INSERT INTO coupons VALUES ('c1', 0);`,
       [COUPONS, USE_COUPON],
     );
-    expect(world.warned.filter((message) => /a trigger on coupon_uses does what vex cannot read/.test(message))).toHaveLength(1);
+    await world.engine.introspect();
+    expect(world.warned.filter((message) => /cannot read what a trigger on coupon_uses writes/.test(message))).toHaveLength(1);
     const open = await follow(world, 'coupons/all');
     await write(world, 'coupon-uses/add', { id: 'u1', coupon: 'c1' });
     await shows(open.changes, [{ id: 'c1', used: 1 }]);

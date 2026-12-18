@@ -269,10 +269,10 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
     cachedSchema = schema;
     cachedFingerprint = computeSchemaFingerprint(schema);
     const unread = schema.entities.filter((entity) => Object.values(schema.effects?.[entity.name]?.triggers ?? {}).includes('unknown')).map((entity) => entity.name);
-    if (unread.length > 0 && unread.join() !== warnedUnread) {
+    if (adapter.changes !== undefined && unread.length > 0 && unread.join() !== warnedUnread) {
       console.warn(
-        `[vex] a trigger on ${unread.join(', ')} does what vex cannot read (it runs text as SQL, or calls a function): ` +
-          'what it writes shows in a read straight after a write once the database tells of it, a moment later, not at once.',
+        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, runs text as SQL, or calls a function): ` +
+          'a read straight after a write there shows it once the database tells of it, not at once.',
       );
     }
     warnedUnread = unread.join();
