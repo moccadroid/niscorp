@@ -273,7 +273,7 @@ export const createQueryEngine = (engineConfig: QueryEngineConfig): QueryEngine 
       .map((entity) => entity.name);
     if (adapter.changes !== undefined && unread.length > 0) {
       console.warn(
-        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, runs text as SQL, or calls a function or view): ` +
+        `[vex] vex cannot read what a trigger on ${unread.join(', ')} writes (its body is not plain plpgsql, or it runs text as SQL, opens a DO block, uses COPY or CREATE, or calls a function, procedure or view outside pg_catalog): ` +
           'a read straight after a write there shows it once the database tells of it, or within a minute where it does not, not at once.',
       );
       for (const table of unread) warnedUnread.add(table);

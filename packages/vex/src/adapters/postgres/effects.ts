@@ -65,17 +65,19 @@ const readBody = (language: unknown, body: string): { text: string; names: Reado
 const TARGET = /\b(insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?(?:[a-z_][\w$]*\s*\.\s*)?([a-z_][\w$]*)/g;
 const WRITES: Record<string, WriteOp[]> = { insert: ['insert'], update: ['update'], delete: ['delete'], merge: ['insert', 'update', 'delete'], truncate: [] };
 // Words that write somewhere the body does not name. `do` begins a block of its own, unless it answers a conflict.
-const UNNAMED = /\b(copy|execute|call|create)\b|\bdo\b(?!\s+(update|nothing)\b)/;
+const UNNAMED = /\b(copy|execute|create)\b|\bdo\b(?!\s+(update|nothing)\b)/;
 
 // The tables a body writes, each with the writes it makes there; 'unknown' where it may write where it does not name.
 const namedBy = (read: ReturnType<typeof readBody>, called: ReadonlySet<string>, tables: ReadonlyMap<string, string>): { table: string; writes: WriteOp[] }[] | 'unknown' => {
   if (read === undefined || UNNAMED.test(read.text) || [...read.names].some((name) => called.has(name))) return 'unknown';
-  const upserts = /\bdo\s+update\b/.test(read.text);
-  return [...read.text.matchAll(TARGET)].flatMap(([, word = '', name = '']) => {
-    const table = tables.get(name);
-    const kind = word.split(/\s/)[0] ?? '';
-    if (table === undefined) return [];
-    return [{ table, writes: kind === 'insert' && upserts ? ['insert', 'update'] : (WRITES[kind] ?? []) }];
+  return read.text.split(';').flatMap((statement) => {
+    const upserts = /\bdo\s+update\b/.test(statement);
+    return [...statement.matchAll(TARGET)].flatMap(([, word = '', name = '']) => {
+      const table = tables.get(name);
+      const kind = word.split(/\s/)[0] ?? '';
+      if (table === undefined) return [];
+      return [{ table, writes: kind === 'insert' && upserts ? ['insert', 'update'] : (WRITES[kind] ?? []) }];
+    });
   });
 };
 
