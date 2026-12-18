@@ -200,7 +200,11 @@ one, to the first `advance` after that load: eight days paused is eight days of 
 eight occurrences waiting to be minted the moment it comes back. A clock whose
 schedule changed starts the same way, from the `at` of the load that changed it
 or the first `advance` after, also across a restart: the store keeps which
-clock, on or off, the watermark was written under. Otherwise the watermark is
+clock, on or off, the watermark was written under. A watermark another process
+wrote under its own definition of the clock (the old one, still running during
+a deploy) is taken back at once until this definition has a start, and after
+that at its next occurrence, so two processes do not move it back and forth.
+Otherwise the watermark is
 written only when an occurrence is made or skipped, so an `advance` with
 nothing due writes no state.
 A reflex that *enters* the loaded set re-baselines to the `at` passed to `load`,
@@ -813,14 +817,13 @@ a host that does not write its own.
   tables, a pool that cannot listen, a pooler that drops `LISTEN`, a lost
   link), and always with no `changes`, the driver asks `nextDue` every five
   minutes. When the database is heard again, it asks once.
-- **Retry** — when an advance moved nothing though something was due (facts
-  waiting for reflexes to load, say), neither the driver's timer nor a write
-  it is told of advances again sooner than 1 s later, then twice as long each
-  time, up to five minutes: two processes that each find work they cannot
-  move (two definitions of one clock during a deploy, say) do not wake each
-  other back to back. An advance that throws, and a failed question of what is
-  due, wait the same way. `ingest`, `fire` and `wake()` still advance at once,
-  and an advance that moves anything starts the wait at 1 s again.
+- **Retry** — when the question asked after an advance that moved nothing
+  still finds work due by now (facts waiting for reflexes to load, say),
+  neither the driver's timer nor a write it is told of advances again sooner
+  than 1 s later, then twice as long each time, up to five minutes. An advance
+  that throws, and a failed question of what is due, wait the same way. A
+  question that finds nothing due by now ends the wait; `ingest`, `fire` and
+  `wake()` always advance at once.
 - **Retention** — with `retention`, `tide.sweep` runs once a day, the first a
   day after the driver is made. Absent `retention`, nothing is swept.
 

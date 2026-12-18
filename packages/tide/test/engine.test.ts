@@ -888,6 +888,20 @@ describe('a clock’s bookmark', () => {
     expect(await tide.nextDue(utc('2026-03-02T04:00:00Z'))).toBe(utc('2026-03-03T02:00:00Z'));
   });
 
+  it('a bookmark another process moved under its own definition of the clock is moved back once, then at the next occurrence, and none is lost', async () => {
+    const store = createMemoryStore();
+    const here = await engineOn(store, [daily]);
+    const there = await engineOn(store, [{ ...daily, on: { clock: { every: 'day', at: '05:00', tz: vienna } } }]);
+    await here.tide.advance({ now: utc('2026-03-02T00:00:00Z') });
+    await there.tide.advance({ now: utc('2026-03-02T00:10:00Z') });
+    expect(await here.tide.nextDue(utc('2026-03-02T00:20:00Z'))).toBe(utc('2026-03-02T00:20:00Z'));
+    await here.tide.advance({ now: utc('2026-03-02T00:20:00Z') });
+    await there.tide.advance({ now: utc('2026-03-02T00:30:00Z') });
+    expect(await here.tide.nextDue(utc('2026-03-02T00:40:00Z'))).toBe(utc('2026-03-02T02:00:00Z'));
+    await here.tide.advance({ now: utc('2026-03-02T02:00:00Z') });
+    expect(here.calls).toHaveLength(1);
+  });
+
   it('a bookmark kept from before it said what it was moved under is gone on from once, and then recorded', async () => {
     const store = createMemoryStore();
     await store.appendIfAbsent('state', { reflexId: 'daily', armedAt: 0, materializedThrough: utc('2026-03-02T01:00:00Z') });

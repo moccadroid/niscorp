@@ -1,5 +1,7 @@
 import type { WriteEffects, WriteOp } from '../../schemas/database.schema.js';
-import { CHANGE_TRIGGER } from './changes.js';
+import { CHANGE_TRIGGERS } from './changes.js';
+
+const CHANGE_TRIGGER_NAMES = CHANGE_TRIGGERS.map((name) => `'${name}'`).join(', ');
 
 // One row per table and trigger of it. A table with rewrite rules, or with
 // partitions or children, which have triggers of their own, is `opaque`.
@@ -7,7 +9,7 @@ export const EFFECTS_QUERY = `
   SELECT
     c.relname AS table_name,
     c.relhasrules OR c.relhassubclass OR c.relispartition AS opaque,
-    EXISTS (SELECT 1 FROM pg_trigger k WHERE k.tgrelid = c.oid AND k.tgname = '${CHANGE_TRIGGER}') AS told,
+    (SELECT count(*) FROM pg_trigger k WHERE k.tgrelid = c.oid AND k.tgname IN (${CHANGE_TRIGGER_NAMES})) = ${CHANGE_TRIGGERS.length} AS told,
     ARRAY(
       WITH RECURSIVE
         up (oid) AS (SELECT inhparent FROM pg_inherits WHERE inhrelid = c.oid UNION SELECT i.inhparent FROM pg_inherits i JOIN up ON i.inhrelid = up.oid),
@@ -29,7 +31,7 @@ export const EFFECTS_QUERY = `
     p.prosrc AS trigger_body
   FROM pg_class c
   JOIN pg_namespace ns ON ns.oid = c.relnamespace
-  LEFT JOIN pg_trigger t ON t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgname <> '${CHANGE_TRIGGER}'
+  LEFT JOIN pg_trigger t ON t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgname NOT IN (${CHANGE_TRIGGER_NAMES})
   LEFT JOIN pg_proc p ON p.oid = t.tgfoid
   LEFT JOIN pg_language l ON l.oid = p.prolang
   WHERE ns.nspname = $1 AND c.relkind IN ('r', 'p')

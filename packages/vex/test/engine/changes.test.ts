@@ -331,6 +331,20 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(open.changes, [{ what: 'UPDATE' }]);
   });
 
+  it('a statement that wrote no row tells nothing', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS]);
+    await follow(world, 'coupons/all');
+    const heard = watching(world, ['coupons']);
+    await vi.waitFor(() => expect(heard.hearing).toEqual([true]));
+    await world.db.query(`UPDATE coupons SET used = 1 WHERE id = 'none'`);
+    await world.db.query(`DELETE FROM coupons WHERE id = 'none'`);
+    await world.db.query(`INSERT INTO coupons SELECT 'c2', 0 WHERE false`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(heard.changed).toEqual([]);
+    await world.db.query(`UPDATE coupons SET used = 1 WHERE id = 'c1'`);
+    await vi.waitFor(() => expect(heard.changed).toEqual([['coupons']]));
+  });
+
   it('a cascade through a table the engine was not given still reaches the reads past it', async () => {
     const world = await makeWorld(
       `CREATE TABLE projects (id TEXT PRIMARY KEY);

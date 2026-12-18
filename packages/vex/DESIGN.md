@@ -554,11 +554,13 @@ after it carry the versions from before, so they are stale the moment they
 land, and a new read does not join that fetch.
 
 **Who invalidates: the database, for every commit; the handler, at once and row
-by row, for vex's own writes.** Each table of the schema tells: a statement
-trigger, `vex_changed`, installed by `installChangeTriggers` (moss runs it in
-`nisc migrate`, and at boot under `migrations: 'apply'`), sends
-`pg_notify('vex_changes', …)` with the table and the transaction for each table
-a committed transaction wrote. Postgres folds a transaction's notifications for
+by row, for vex's own writes.** Each table of the schema tells: statement
+triggers, `vex_changed_insert`, `_update`, `_delete` and `_truncate`, installed
+by `installChangeTriggers` (moss runs it in `nisc migrate`, and at boot under
+`migrations: 'apply'`), send `pg_notify('vex_changes', …)` with the table and
+the transaction for each table a committed transaction wrote rows of, or
+truncated. A statement that matched no row sends nothing, so a write that
+changed nothing wakes no process. Postgres folds a transaction's notifications for
 one table into one, and sends none for a transaction rolled back. The engine
 listens on one connection of its pool from its first followed read on, before
 that read is fetched, so nothing written after the fetch goes unheard, and it
@@ -598,7 +600,7 @@ tried again. When the link opens, and when a lost one is back, every read stored
 is read again before it is handed out, and every followed read at once: what
 was written while nobody listened is not known. Nothing is told of a write the
 trigger does not fire for: under `session_replication_role = replica` (logical
-replication applying, `pg_restore --disable-triggers`), or with `vex_changed`
+replication applying, `pg_restore --disable-triggers`), or with those triggers
 disabled. An adapter with no `changes` (not Postgres) tells nothing either:
 there the re-check reads every followed read again each minute, as it always
 did.

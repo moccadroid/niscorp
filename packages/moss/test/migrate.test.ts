@@ -65,7 +65,7 @@ describe('migrateTables — the step', () => {
   it('leaves every table telling a running server what was written, so a write made outside it reaches a followed read', async () => {
     const { runtimeOf, pool } = database();
     const told = async (): Promise<number> =>
-      Number((await pool.query(`SELECT count(*) AS n FROM pg_trigger WHERE tgname = 'vex_changed' AND tgrelid = 'notes'::regclass`)).rows[0]?.['n']);
+      Number((await pool.query(`SELECT count(*) AS n FROM pg_trigger WHERE tgname = 'vex_changed_truncate' AND tgrelid = 'notes'::regclass`)).rows[0]?.['n']);
     await migrateTables(runtimeOf(tables(NOTES)), appOf(read('notes/all', 'id', 'body'), add('body')), { dryRun: true });
     await pool.query(`CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, body text NOT NULL, stars integer)`);
     expect(await told()).toBe(0);

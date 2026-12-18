@@ -283,7 +283,7 @@ describe('the beat while nothing tells', () => {
 });
 
 describe('work due that an advance cannot progress', () => {
-  it('found by a wake, is tried once more at once, then after a second, then twice as long each time, five minutes at the most', async () => {
+  it('is tried again after a second, then twice as long each time, five minutes at the most', async () => {
     vi.useFakeTimers();
     const started = Date.now();
     const engine = countedEngine(async () => started);
@@ -291,7 +291,7 @@ describe('work due that an advance cannot progress', () => {
     await driver.wake();
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     const waits = engine.advancedAt().slice(1).map((at, i) => at - (engine.advancedAt()[i] ?? 0));
-    expect(waits.slice(0, 6)).toEqual([0, 1_000, 2_000, 4_000, 8_000, 16_000]);
+    expect(waits.slice(0, 5)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000]);
     expect(Math.max(...waits)).toBe(FIVE_MINUTES);
     await driver.stop();
   });
@@ -354,31 +354,6 @@ describe('advances that move nothing', () => {
     await driver.stop();
   });
 
-  it('for something else, do not put off work that came due meanwhile', async () => {
-    vi.useFakeTimers();
-    let due = Date.now() + 3_600_000;
-    let advances = 0;
-    const tide = {
-      ...countedEngine(async () => undefined).tide,
-      nextDue: async () => due,
-      advance: async () => {
-        advances += 1;
-        if (advances === 1) {
-          due = Date.now();
-          return idle;
-        }
-        if (due > Date.now()) return idle;
-        due = Date.now() + 3_600_000;
-        return { ...idle, executed: 1 };
-      },
-    } satisfies Tide;
-    const driver = createTideDriver({ tide });
-    await driver.wake();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(due).toBeGreaterThan(Date.now());
-    await driver.stop();
-  });
-
   it('when nothing was due, leave the next due time where it was', async () => {
     vi.useFakeTimers();
     const due = Date.now() + 120_000;
@@ -402,32 +377,7 @@ describe('advances that move nothing', () => {
     await driver.stop();
   });
 
-  it('woken by another process each time, are tried later and later, not back to back', async () => {
-    vi.useFakeTimers();
-    const db = database();
-    let theirs = false;
-    let advances = 0;
-    const tide = {
-      ...countedEngine(async () => undefined).tide,
-      nextDue: async () => (theirs ? Date.now() : Date.now() + 60 * 60_000),
-      advance: async () => {
-        advances += 1;
-        theirs = false;
-        setTimeout(() => {
-          theirs = true;
-          db.write();
-        }, 10);
-        return idle;
-      },
-    } satisfies Tide;
-    const driver = createTideDriver({ tide, changes: db.changes });
-    db.hear(true);
-    theirs = true;
-    db.write();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(advances).toBeLessThanOrEqual(4);
-    await driver.stop();
-  });
+
 });
 
 describe('the retention sweep', () => {

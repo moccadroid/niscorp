@@ -44,6 +44,7 @@ export const materializeClocks = async (deps: EngineDeps, now: number): Promise<
     // every pass, and is gone on from once.
     const goesOn = state?.materializedUnder === undefined || recorded;
     const through = kept === undefined ? (loaded.armedAt > 0 ? loaded.armedAt : now) : goesOn ? kept : Math.max(kept, loaded.startsAt ?? now);
+    if (!goesOn) loaded.startsAt ??= now;
 
     // A disabled reflex materializes nothing, and its bookmark is moved when it is turned off:
     // otherwise enabling it again would mint every occurrence of the pause.

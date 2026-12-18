@@ -54,11 +54,19 @@ export const nextDue = async (deps: EngineDeps, now: number): Promise<number | u
     const clock = clockOf(loaded.reflex.on);
     if (clock === undefined) continue;
     const state = states.get(loaded.reflex.id);
-    // A bookmark moved under another clock or on/off is due now, so the next advance moves it. One that says
-    // nothing of what it was moved under (kept before it could, or by a store that keeps no such field) is gone on
-    // from, and is due at the next occurrence while off too: only an advance then moves it past the pause.
-    if (state?.materializedThrough === undefined || (state.materializedUnder !== undefined && state.materializedUnder !== materializedUnderOf(loaded.reflex))) {
+    if (state?.materializedThrough === undefined) {
       consider(now);
+      continue;
+    }
+    // A bookmark moved under another clock or on/off is due now until this clock has a start, and then at its next
+    // occurrence since that start: two processes running two definitions of one clock would otherwise move it back
+    // and forth, each woken by the other's write. One that says nothing of what it was moved under (kept before it
+    // could, or by a store that keeps no such field) is gone on from, and is due at the next occurrence while off
+    // too: only an advance then moves it past the pause.
+    if (state.materializedUnder !== undefined && state.materializedUnder !== materializedUnderOf(loaded.reflex)) {
+      const from = loaded.startsAt === undefined ? undefined : Math.max(state.materializedThrough, loaded.startsAt);
+      if (from === undefined) consider(now);
+      else if (loaded.reflex.enabled) consider(occurrencesBetween(clock, from, from + CLOCK_HORIZON_MS, 1)[0]?.at);
       continue;
     }
     if (loaded.reflex.enabled || state.materializedUnder === undefined) consider(occurrencesBetween(clock, state.materializedThrough, state.materializedThrough + CLOCK_HORIZON_MS, 1)[0]?.at);

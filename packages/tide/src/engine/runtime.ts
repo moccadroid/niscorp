@@ -6,7 +6,7 @@ export type LoadedReflex = {
   reflex: Reflex;
   version: string;
   armedAt: number;
-  /** The `at` of the load that changed this reflex's clock, or turned it on or off: where its bookmark starts again. */
+  /** Where the bookmark starts again after a load changed this reflex's clock, or turned it on or off: the load's `at`, or without one the first advance that moved the bookmark. */
   startsAt?: number;
 };
 
