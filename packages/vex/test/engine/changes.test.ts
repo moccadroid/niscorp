@@ -609,6 +609,18 @@ describe('the database tells which tables each commit wrote', () => {
     await shows(open.changes, []);
   });
 
+  it('a read straight after a vex delete shows what the delete cascaded to', async () => {
+    const world = await makeWorld(
+      `CREATE TABLE lists (id TEXT PRIMARY KEY);
+       CREATE TABLE items (id TEXT PRIMARY KEY, list TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE);
+       INSERT INTO lists VALUES ('l1'); INSERT INTO items VALUES ('i1', 'l1');`,
+      [reading('items/all', 'items', ['id']), { fingerprint: 'lists/remove', mutation: { op: 'delete', table: 'lists', where: { eq: ['lists.id', { $context: 'id' }] } } }],
+    );
+    await follow(world, 'items/all');
+    await write(world, 'lists/remove', { id: 'l1' });
+    expect((await follow(world, 'items/all')).result).toEqual([]);
+  });
+
   it("another engine's write on the same database reaches this one's followed reads", async () => {
     const db = freshDatabase();
     const first = await makeWorld(COUNTED, [COUPONS], { db });
