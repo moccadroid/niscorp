@@ -1,5 +1,9 @@
 # create-nisc
 
+## 0.12.0
+
+No changes in this release.
+
 ## 0.11.10
 
 No changes in this release.
