@@ -1855,8 +1855,9 @@ It's a Hono app — mount it, extend it, or hand it to a listener.
 - `close(): Promise<void>` — stop every timer the server started (the
   generation pointer's poll, the identity sweep, socket revalidation, the shell
   idle sweeps) and end every watch of the database. The promise settles once
-  every one of them has stopped and the connection the engine listens to the
-  database on is closed: end the pool after it (`await server.close(); await
+  every one of them has stopped, a session check or pointer read already out
+  has finished, and the connection the engine listens to the database on is
+  closed: end the pool after it (`await server.close(); await
   pool.end()`). For a host that retires a server in-process; every timer is unref'd,
   so a process that boots once needs none of it.
 - `changes` — what the database tells this process each commit wrote, whoever

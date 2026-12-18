@@ -259,6 +259,31 @@ describe('the beat while nothing tells', () => {
     await driver.stop();
   });
 
+  it('does not let an answer to an older question undo the timer a newer one set', async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const answers: ((due: number | undefined) => void)[] = [];
+    const engine = countedEngine(() => new Promise((resolve) => void answers.push(resolve)));
+    const db = database();
+    const driver = createTideDriver({ tide: engine.tide, changes: db.changes });
+    db.hear(true);
+    await vi.advanceTimersByTimeAsync(0);
+    answers[0]?.(undefined);
+    void driver.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toHaveLength(2);
+    db.write();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toHaveLength(3);
+    answers[2]?.(start + 60_000);
+    await vi.advanceTimersByTimeAsync(0);
+    answers[1]?.(undefined);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(engine.advancedAt()).toContain(start + 60_000);
+    for (const answer of answers) answer(undefined);
+    await driver.stop();
+  });
+
   it('stop waits for a beat still asking what is due', async () => {
     vi.useFakeTimers();
     let answer = (_due: number | undefined): void => {};

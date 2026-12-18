@@ -847,6 +847,17 @@ describe('a clock’s bookmark', () => {
     expect(calls.length - before).toBe(1);
   });
 
+  it('a clock turned off by a load and on again by another, with no advance between, does not replay the pause', async () => {
+    const calls: unknown[] = [];
+    const tide = createTide({ store: createMemoryStore(), transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) } } });
+    await tide.load([daily], { at: utc('2026-03-02T00:00:00Z') });
+    await tide.advance({ now: utc('2026-03-02T01:00:00Z') });
+    await tide.load([{ ...daily, enabled: false }], { at: utc('2026-03-02T05:00:00Z') });
+    await tide.load([daily], { at: utc('2026-03-09T12:00:00Z') });
+    await tide.advance({ now: utc('2026-03-09T12:00:00Z') });
+    expect(calls).toHaveLength(0);
+  });
+
   it('a clock taken out by a load with no `at` and put back does not replay the days it had none', async () => {
     const calls: unknown[] = [];
     const tide = createTide({ store: createMemoryStore(), transform: testTransform, effects: { work: { run: (input) => (calls.push(input), { ok: true }) } } });

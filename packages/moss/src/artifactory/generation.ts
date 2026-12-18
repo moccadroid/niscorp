@@ -14,7 +14,7 @@ export type Generation = {
   current: () => number;
   told: PointerTold;
   report: () => MechanismReport;
-  stop: () => void;
+  stop: () => Promise<void>;
 };
 
 // How often the pointer is read while the database does not tell when it moves.
@@ -43,7 +43,14 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
     retry.unref?.();
   };
 
-  const poll = async (): Promise<void> => {
+  const polling = new Set<Promise<void>>();
+  const poll = (): Promise<void> => {
+    const work = pollNow();
+    polling.add(work);
+    void work.finally(() => polling.delete(work));
+    return work;
+  };
+  const pollNow = async (): Promise<void> => {
     if (checking) {
       again = true;
       return;
@@ -142,10 +149,11 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
         timer.unref?.();
       },
     },
-    stop: () => {
+    stop: async () => {
       stopped = true;
       if (timer !== undefined) clearInterval(timer);
       if (retry !== undefined) clearTimeout(retry);
+      await Promise.all(polling);
     },
   };
 };

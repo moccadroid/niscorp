@@ -1658,3 +1658,29 @@ describe('socket — what a function is told of the visitor', () => {
     host.stop();
   });
 });
+
+describe('closing', () => {
+  it('waits for a read of when the sessions end that is already out', async () => {
+    let release = (): void => {};
+    let reads = 0;
+    const socket = createSocket(
+      ctxWith({
+        sessionsLastMs: (tokens) => {
+          reads += 1;
+          if (reads === 1) return Promise.resolve(new Map(tokens.map((token) => [token, 90_000])));
+          return new Promise((resolve) => (release = () => resolve(new Map(tokens.map((token) => [token, 90_000])))));
+        },
+      }),
+    );
+    await socket(SOCKET, new FakeConnection().from({ origin: 'http://intranet.example', host: 'intranet.example' }).offering('good'));
+    socket.sessionsTold.hearing(true);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    let stopped = false;
+    const stopping = Promise.resolve(socket.stop()).then(() => void (stopped = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+});

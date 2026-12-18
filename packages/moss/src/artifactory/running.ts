@@ -95,7 +95,7 @@ export type InForce = {
   generation: () => number;
   addCatalogFilter: (filter: CatalogFilter) => void;
   catalogFor: (roles: readonly string[], installed: readonly string[] | undefined) => Catalog;
-  stop: () => void;
+  stop: () => Promise<void>;
 };
 
 // What a shell is made of for whoever asks, and what their session saves: the shell hosts ask these.
@@ -465,6 +465,6 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
       };
     },
     generation: () => pointer?.current() ?? -1,
-    stop: () => pointer?.stop(),
+    stop: async () => pointer?.stop(),
   };
 };

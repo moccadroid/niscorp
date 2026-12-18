@@ -61,7 +61,7 @@ export type Connection = {
 
 export type TransportSettings = { compression?: boolean | Record<string, unknown>; maxMessageBytes?: number };
 
-export type SocketAccept = ((url: string, connection: Connection) => Promise<void>) & { stop: () => void; transport?: TransportSettings };
+export type SocketAccept = ((url: string, connection: Connection) => Promise<void>) & { stop: () => void | Promise<void>; transport?: TransportSettings };
 
 // `askAbout`: a principal's sessions may have ended; every connection of theirs asks the store now.
 export type Socket = SocketAccept & { askAbout: (principal: string) => Promise<void>; sessionsTold: SessionsTold; sessionsReport: () => MechanismReport };

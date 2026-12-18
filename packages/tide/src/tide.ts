@@ -152,8 +152,9 @@ export const createTide = (config: TideConfig): Tide => {
       // writes would write it back under the definition it has loaded.
       const under = materializedUnderOf(reflex);
       const changed = stored?.materializedUnder !== undefined && stored.materializedUnder !== under;
-      // No advance materializes a reflex with no clock, so only the load can record that its clock was taken out.
-      if (changed && clockOf(reflex.on) === undefined) await config.store.cas('state', reflex.id, {}, { materializedUnder: under });
+      // No advance materializes a reflex with no clock, and none may run while a clock is off, so only the load can be
+      // sure to record that its clock was taken out or turned off: turned on again, it then starts afresh.
+      if (changed && (clockOf(reflex.on) === undefined || !reflex.enabled)) await config.store.cas('state', reflex.id, {}, { materializedUnder: under });
 
       const before = loaded.get(reflex.id);
       const startsAt = changed ? (before?.startsAt !== undefined && materializedUnderOf(before.reflex) === under ? before.startsAt : options?.at) : undefined;

@@ -22,7 +22,7 @@ export type Revalidation = {
   sessionsTold: SessionsTold;
   // Its queries are the verifier's questions and the reads of when sessions end.
   report: () => MechanismReport;
-  stop: () => void;
+  stop: () => Promise<void>;
 };
 
 export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionsLastMs' | 'sweepsUnheard'>): Revalidation => {
@@ -87,7 +87,16 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   // `ask` puts the token to the verifier, then reads when its session ends and waits for that; `read` only
   // reads the end. A check that fails is made again a minute later: an unreachable store is not
   // evidence that a session ended, nor that it goes on.
-  const check = async (token: string, how: 'ask' | 'read'): Promise<void> => {
+  // What is asked or read when close() is called is waited for: the host ends the pool next.
+  const running = new Set<Promise<void>>();
+  const tracked = (work: Promise<void>): Promise<void> => {
+    running.add(work);
+    void work.finally(() => running.delete(work));
+    return work;
+  };
+
+  const check = (token: string, how: 'ask' | 'read'): Promise<void> => tracked(checkNow(token, how));
+  const checkNow = async (token: string, how: 'ask' | 'read'): Promise<void> => {
     const lastsMs = config.sessionsLastMs;
     if (lastsMs === undefined || stopped) return;
     const entry = checks.get(token) ?? { running: false };
@@ -205,7 +214,8 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
 
   // Somebody's session may have ended or moved: every open token's end is read in one query. A token with no row is
   // put to the verifier; one whose check runs is read again after it.
-  const readAll = async (): Promise<void> => {
+  const readAll = (): Promise<void> => tracked(readAllNow());
+  const readAllNow = async (): Promise<void> => {
     const lastsMs = config.sessionsLastMs;
     const tokens = [...new Set([...live.values()].flatMap((credential) => (credential === null ? [] : [credential.token])))];
     if (lastsMs === undefined || stopped || tokens.length === 0) return;
@@ -263,11 +273,12 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       },
     },
     report: count.report,
-    stop: () => {
+    stop: async () => {
       stopped = true;
       sweep(false);
       for (const entry of checks.values()) clearTimeout(entry.timer);
       checks.clear();
+      await Promise.all(running);
     },
   };
 };

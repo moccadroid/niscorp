@@ -90,8 +90,9 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   let cycle: Promise<void> | undefined;
   let scheduling: Promise<void> | undefined;
   const beating = new Set<Promise<void>>();
-  // Moved by every wake and every timer set: a beat sets the timer only if nothing did while it asked.
-  let moves = 0;
+  // Each question of what is due is numbered as it starts: one sets the timer only if none that started after it has.
+  let questions = 0;
+  let setBy = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   // True when its first advance moved nothing.
@@ -108,7 +109,6 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
   };
 
   const arm = (due: number | undefined): void => {
-    moves += 1;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     if (due === undefined) return;
@@ -119,8 +119,11 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
     letProcessEnd(timer);
   };
 
-  // A failed read is undefined; `{ due: undefined }` is nothing due.
-  const askNextDue = async (): Promise<{ due: number | undefined } | undefined> => {
+  // `due` undefined is nothing due.
+  type Answer = { order: number } & ({ failed: true } | { failed: false; due: number | undefined });
+  const askNextDue = async (): Promise<Answer> => {
+    questions += 1;
+    const order = questions;
     try {
       counts.asked += 1;
       const due = await tide.nextDue(now());
@@ -128,31 +131,30 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
         retryMs = FIRST_RETRY_MS;
         nextTry = 0;
       }
-      return { due };
+      return { order, failed: false, due };
     } catch (err) {
       if (!stopped) console.error('[tide:driver] next due', err);
-      return undefined;
+      return { order, failed: true };
     }
   };
 
-  const askLater = (): void => {
-    backOff();
-    arm(now());
+  const setFrom = (answer: Answer, stuck: boolean): void => {
+    if (answer.order < setBy) return;
+    setBy = answer.order;
+    if (answer.failed || stuck) backOff();
+    arm(answer.failed ? now() : answer.due);
   };
 
   // Never rejects: it runs detached, and an unhandled rejection would take the host's process down.
   const schedule = async (movedNothing: boolean): Promise<void> => {
     if (stopped) return;
-    const asked = await askNextDue();
+    const answer = await askNextDue();
     if (stopped) return;
-    if (asked === undefined) return askLater();
-    if (movedNothing && asked.due !== undefined && asked.due <= now()) backOff();
-    arm(asked.due);
+    setFrom(answer, !answer.failed && movedNothing && answer.due !== undefined && answer.due <= now());
   };
 
   const wake = (): Promise<void> => {
     if (stopped) return Promise.resolve();
-    moves += 1;
     queued = true;
     if (running) return cycle ?? Promise.resolve();
     running = true;
@@ -177,13 +179,10 @@ export const createTideDriver = (config: TideDriverConfig): TideDriver => {
 
   // A beat's question is one `nextDue`: a full advance only when something is due by now, else the timer is set for it.
   const beat = async (): Promise<void> => {
-    const before = moves;
-    const asked = await askNextDue();
+    const answer = await askNextDue();
     if (stopped) return;
-    if (asked === undefined) {
-      if (moves === before && !running) askLater();
-    } else if (asked.due !== undefined && asked.due <= now() && now() >= nextTry) await wake();
-    else if (moves === before && !running) arm(asked.due);
+    if (!answer.failed && answer.due !== undefined && answer.due <= now() && now() >= nextTry) await wake();
+    else if (!running) setFrom(answer, false);
   };
 
   const track = (work: Promise<void>): void => {

@@ -234,6 +234,27 @@ describe('generation pointer', () => {
     expect(moves).toBe(0);
   });
 
+  it('stopping waits for a read already out', async () => {
+    let release = (): void => {};
+    let reads = 0;
+    const gen = createGeneration(
+      { read: () => ((reads += 1), reads === 1 ? Promise.resolve(0) : new Promise<number>((resolve) => (release = () => resolve(0)))), move: async () => true },
+      { onMoved: () => undefined, polled: false },
+    );
+    gen.told.hearing(true);
+    await settled();
+    gen.told.changed();
+    await settled();
+    expect(reads).toBe(2);
+    let stopped = false;
+    const stopping = gen.stop().then(() => void (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
   it('heard, it is read when the database tells of a write to it, and at no minute', async () => {
     const pool = fakePool();
     let moves = 0;

@@ -398,6 +398,15 @@ describe('where the database is not heard, its write counts are read', () => {
     await shows(open.changes, [{ id: 'c1', used: 3 }]);
   });
 
+  it('a table with one of its triggers turned off is counted', async () => {
+    const world = await makeWorld(COUNTED, [COUPONS]);
+    await world.db.exec(`ALTER TABLE coupons DISABLE TRIGGER vex_changed_update`);
+    await world.engine.introspect();
+    const open = await follow(world, 'coupons/all');
+    await world.db.query(`UPDATE coupons SET used = 3`);
+    await shows(open.changes, [{ id: 'c1', used: 3 }]);
+  });
+
   it('a pool that cannot listen counts', async () => {
     const world = await makeWorld(COUNTED, [COUPONS], { source: ({ listen: _, ...rest }) => rest });
     const open = await follow(world, 'coupons/all');

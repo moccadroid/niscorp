@@ -1836,7 +1836,7 @@ type `Refresh`).
   it. `engine.invalidate(tables)` stays for a host that knows of a change no
   table records. A host hears the same word for state of its own with
   `engine.changes.watch` ([Engine methods](#engine-methods)).
-- **Where the database is not heard** (a table without the trigger, a pool that
+- **Where the database is not heard** (a table without the triggers or with one turned off, a pool that
   cannot listen, a pooler in transaction mode, a lost link) the engine reads
   Postgres's write counts for the followed tables once a minute in one query,
   and reads again the reads of a table whose count moved: a change shows within
