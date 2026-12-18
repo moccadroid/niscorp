@@ -1,8 +1,10 @@
 ---
 '@niscorp/tide': minor
 '@niscorp/moss': patch
-'@niscorp/nisc': patch
+'@niscorp/nisc': minor
 ---
+
+BREAKING — approved by moccadroid (owner), 2026-12-18: an app that passes `janitorMs` to `createTideDriver` deletes it, runs `npx nisc migrate` for the new state column, and calls the driver's `wake()` after each `load`.
 
 ### tide: an idle engine writes nothing, and its driver asks only when tide's tables are written
 - Before: every `advance` read each clock reflex's state, one query each, and wrote its watermark (`materialized_through`) to now, whether or not anything was due. The driver's janitor ran a full `advance` every five minutes (`janitorMs`), and swept with `retention` on the same beat. An app with 17 clocks spent 83 queries on each beat that found nothing, about 24,000 a day.

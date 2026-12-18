@@ -1,7 +1,10 @@
 ---
-'@niscorp/moss': patch
-'@niscorp/nisc': patch
+'@niscorp/moss': minor
+'@niscorp/nisc': minor
+'@niscorp/cli': minor
 ---
+
+BREAKING — approved by moccadroid (owner), 2026-12-18: an app awaits `server.close()` before ending its pool, runs `npx nisc migrate` so every table tells, and a hand-built `MossServer` adds `changes` and `liveness`.
 
 ### moss: sessions, the generation pointer and identities follow what the database tells, and `close()` waits
 - Before: each process asked the database once a minute for every open socket's session, and once a minute for the generation pointer, both on `sessionRevalidateMs`. An idle app with a tablet left open cost two queries a minute, all day, for things that had not changed. A sign-out made in another process, or by `revokeAllFor`, closed the person's sockets at the next minute. An identity record was resolved again once it was older than `identityRevalidateMs` (a minute unless set), or when `invalidateIdentity` or `invalidateTag` named it. `server.close()` answered nothing, and did not wait for what it stopped.

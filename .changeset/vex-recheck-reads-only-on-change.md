@@ -1,8 +1,11 @@
 ---
-'@niscorp/vex': patch
+'@niscorp/vex': minor
 '@niscorp/moss': patch
-'@niscorp/nisc': patch
+'@niscorp/nisc': minor
+'@niscorp/loom': minor
 ---
+
+BREAKING — approved by moccadroid (owner), 2026-12-18: vex needs Postgres 13 or later; an app runs `installChangeTriggers` after its migrations (moss's `nisc migrate` does), awaits `engine.rows.stop()` before closing a PGlite, and a hand-built `QueryEngine` adds `tablesRead` and `changes`.
 
 ### vex: an open read is read again when the database says its table was written, not every minute
 - Before: every open `refresh: 'reactive'` read was read from the database again once a minute, whatever was written, so that a write vex never saw would show up within a minute. A screen left open cost one query a minute for each read on it, all day: an idle app with a phone and a tablet open sent about 22 a minute, and not one of them changed a screen.
