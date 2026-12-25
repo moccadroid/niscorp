@@ -100,8 +100,8 @@ export type HostState = {
 
 // Disposing stays with the caller: the shell of a session that signs out
 // nobody is disposed when its last terminal leaves.
-export const whoOf = ({ roles, scope }: { roles: readonly string[]; scope: Record<string, unknown> }): string => 
-  JSON.stringify([roles, scope], (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value));
+export const whoOf = ({ roles, scope, installed }: { roles: readonly string[]; scope: Record<string, unknown>; installed?: readonly string[] | undefined }): string => 
+  JSON.stringify([roles, scope, installed ?? null], (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value));
 
 export const endShell = (host: HostState, live: Live): void => {
   live.ended = true;

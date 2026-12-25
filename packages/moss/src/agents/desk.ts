@@ -4,18 +4,19 @@ import type { FeatureSeams, OpenShell } from '../feature';
 import type { Agent, InnerTokens } from './connections';
 import { controlNow, fillOf, labelOf, pressOfControl, rowKey } from './controls';
 import type { PressOf, Sent } from './controls';
-import { listen, outcomesAsText, sends } from './outcomes';
+import { handsOn, listen, outcomesAsText, sends } from './outcomes';
 import type { Listening, Ran } from './outcomes';
 import { at, isFunction, isId, opensNew, opensOf } from './definitions';
 import { putBack } from './put-back';
 import { readScreen } from './screen';
 import type { Control, Screen } from './screen';
-import { changedField, controlAt, fieldOf, fieldsOf, forgetMoved, lostOf, same, see, thingOf, track } from './tracking';
+import { changedField, controlAt, fieldOf, fieldsOf, lostOf, same, see, thingOf, track } from './tracking';
 import type { ChangedField, Seen, Touched } from './tracking';
 
 const WAIT_MS = 20_000;
 // What is not done by then is listened to for this much longer: nova gives an endpoint 30 seconds.
 const LATE_MS = 45_000;
+const LONGEST_ADDRESS = 2000;
 const SEAT_KEPT_MS = 60 * 60_000;
 
 export type Made = {
@@ -80,7 +81,7 @@ type Seat = {
   at: number;
   touched: Touched;
   seen: Seen;
-  // What the agent filled in: an address among it is on the screen because it was typed.
+  // The addresses the agent filled in in this editor: a picture there is on the screen because it was typed.
   typed: Set<string>;
   inputs: Map<string, Record<string, unknown> | null>;
   saved: Set<string>;
@@ -160,17 +161,18 @@ export const createDesk = (deps: DeskDeps): Desk => {
     ].join('\n');
   };
 
-  // Of a press, everything the agent changed in the editor since it was last saved: a form can hand a field on under another
-  // name. Of a choice that takes effect at once, what was sent with it besides. What was surely sent is done with; the
-  // rest can be saved later still, and is told then too.
+  // What the agent filled in and a write took with it. Of a choice that takes effect at once, only what its request names. Of
+  // a press also what the action hands on under another name, and all of it where a function was given everything. What
+  // was not taken stays, for the button that saves it.
   const savedFields = (touched: Touched, writers: readonly Ran[], seen: Screen, isFill: boolean): ChangedField[] => {
     const [first] = writers;
     if (first === undefined) return [];
     const its = touched.get(first.origin);
-    return [...(its ?? [])].flatMap(([key, { label, path, before, last, kept, choices }]) => {
+    return [...(its ?? [])].flatMap(([key, { label, path, ref, before, last, kept, choices }]) => {
       const sent = writers.map((writer) => sends(writer, path));
-      if (isFill && sent.every((one) => one === 'no')) return [];
-      if (sent.includes('yes')) its?.delete(key);
+      const taken = sent.includes('yes') || (!isFill && (kept === 'not' || sent.includes('unknown') || handsOn(first.definition, path, ref)));
+      if (!taken) return [];
+      its?.delete(key);
       const now = fieldsOf(seen, first.origin).find((field) => field.key === key)?.value ?? last;
       return same(before, now) ? [] : [changedField({ key, label, kept, choices }, before, now)];
     });
@@ -252,8 +254,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
       const writers = writersOf(ran);
       const made = writers.flatMap((its) => madeBy(work, its, heard, control, isFill ? sent : undefined, seen));
       const wrote = new Set(writers.flatMap((its) => its.map(({ origin }) => origin)));
-      track(seat.touched, seat.seen, seen.before, seen.after, wrote);
-      for (const origin of wrote) forgetMoved(seat.touched, seen.after, origin);
+      track(seat.touched, seat.seen, seen.before, seen.after, wrote, isFill ? fieldOf(before, control)?.key : undefined);
       see(seat.seen, seen.after);
       return { ran, made };
     };
@@ -264,8 +265,9 @@ export const createDesk = (deps: DeskDeps): Desk => {
   };
 
   const fillNow: Hands['fillNow'] = (work, control, value) => {
-    if (typeof value === 'string') work.seat.typed.add(value);
-    return act(work, control, fillOf(control, value, deps.pressOf), true);
+    const sent = fillOf(control, value, deps.pressOf);
+    if (typeof value === 'string' && value.includes('/') && value.length <= LONGEST_ADDRESS) work.seat.typed.add(value);
+    return act(work, control, sent, true);
   };
   const pressNow: Hands['pressNow'] = (work, control) => act(work, control, pressOfControl(control, deps.pressOf), false);
 
@@ -275,6 +277,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
     for (const [id, state] of Object.entries(canvases)) if (state.stack.length > 0) shell.clear(id);
     const canvas = deps.canvas ?? Object.keys(canvases)[0];
     if (canvas === undefined) throw new Error('This app has no place to open an editor.');
+    work.seat.typed.clear();
     const { userId } = await deps.scopeOf(work.agent.principal);
     const heard = listen(work.open, userId, deps.onWrite, deps.asks ?? []);
     const opened = shell.push(canvas, editor, input, deps.with === undefined ? undefined : [...deps.with]);
@@ -351,7 +354,8 @@ export const createDesk = (deps: DeskDeps): Desk => {
             notes.push(...(await keep(work.agent, made)));
           } catch (error) {
             notes.push(`Not filled in: ${wordsOf(error)}`);
-            if (!(await work.open.stands())) break;
+            // Nothing more is shown to who may see it no more.
+            if (!(await work.open.stands())) return notes.join('\n');
           }
         }
         return show(work, notes);
@@ -374,7 +378,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
           return show(work, [`NOTHING WAS PRESSED: "${lost.label}" was changed since you filled it in, and is ${JSON.stringify(lost.value ?? null)} now. Fill it in again if it is still wanted.`]);
         }
         const definition = control.origin === undefined ? undefined : work.open.shell.getRuntime(control.origin)?.definition;
-        if (!(await work.open.stands())) return show(work, ['NOTHING WAS PRESSED: what you may do here was changed or ended.']);
+        if (!(await work.open.stands())) return 'NOTHING WAS PRESSED: what you may do here was changed or ended.';
         const { ran, made, idle } = await pressNow(work, control);
         const told = outcomesAsText(ran);
         const notes = [

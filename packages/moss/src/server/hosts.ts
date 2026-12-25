@@ -62,7 +62,7 @@ const hostConfig = (deps: ShellHostsDeps, shell: ShellManifest, kept: boolean): 
       // Nobody signed in has no rows of their own: they share one `userId`. Whoever acts for a person is shown what
       // the app ships, not what that person made of it.
       const who = { principal, ...caller, ...(principal === null || actsFor !== undefined ? {} : { saved, ...(drafted === undefined ? {} : { drafted }) }) };
-      return { ...(actsFor === undefined ? {} : { actsFor }), roles: resolved.roles, scope: resolved.scope, ...(await running.artifactsFor(shell, who)) };
+      return { ...(actsFor === undefined ? {} : { actsFor, installed: resolved.installed }), roles: resolved.roles, scope: resolved.scope, ...(await running.artifactsFor(shell, who)) };
     },
     artifacts: (principal) => running.sessionArtifacts(principal, () => callerOf(principal)),
     draftSaving: (principal) => running.draftSavingFor(shell, principal, () => callerOf(principal)),

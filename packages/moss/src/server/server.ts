@@ -178,7 +178,9 @@ const assemble = async ({ app, runtime, session: given, revokeSessions, data }: 
   const operator = operatorPrefix(runtime);
   // The features mount their routes before the operator prefix is mounted: a
   // prefix's routes are taken when it is mounted.
-  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, shells: hosts.shells, acting: hosts.acting, wire, running, data });
+  const pageNameAt = (path: string): string | undefined => hosts.pageAt(path)?.name;
+  const { shells, acting } = hosts;
+  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, shells, acting, pageNameAt, wire, running, data });
   server.route('/operator', operator);
   subscribeReactions({ app, onWrite: data.onWrite, deliver: signals.deliver });
 
@@ -202,7 +204,7 @@ const assemble = async ({ app, runtime, session: given, revokeSessions, data }: 
     principalOf: async (token: string) => lookUp(token),
     page: hosts.pageAt,
     pages: hosts.pages,
-    neverFramed: (path: string) => registered.neverFramed.some((kept) => (hosts.pageAt(kept)?.name ?? kept) === (hosts.pageAt(path)?.name ?? path)),
+    neverFramed: (path: string) => registered.neverFramed.includes(hosts.pageAt(path)?.name ?? ''),
     checkFunctions: hosts.buildForNobody,
     ...(hosts.shells !== undefined ? { shells: hosts.shells } : {}),
     refresh: running.refresh,

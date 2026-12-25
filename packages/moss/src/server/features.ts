@@ -35,14 +35,15 @@ export type SeamDeps = {
   identity: Pick<Identity, 'resolve' | 'scopeValuesFor' | 'addActing'>;
   shells: Pick<ShellHost, 'session'> | undefined;
   acting: Pick<OwnedShellHost, 'end' | 'isFor'>;
+  pageNameAt: (path: string) => string | undefined;
   wire: (token: string) => FetchFn;
   running: Pick<RunningManifest, 'catalogFor' | 'actions' | 'claim' | 'verify' | 'addCatalogFilter'>;
   data: Pick<Data, 'ownEntries' | 'grammars' | 'upgradeStore' | 'fingerprints' | 'fingerprintsFor' | 'onWrite'>;
 };
 
-export const seamsOf = (feature: Pick<Feature, 'name'>, { app, runtime, server, operator, registered, identity, shells, acting, wire, running, data }: SeamDeps): FeatureSeams => {
+export const seamsOf = (feature: Pick<Feature, 'name'>, { app, runtime, server, operator, registered, identity, shells, acting, pageNameAt, wire, running, data }: SeamDeps): FeatureSeams => {
   const actions = running.claim(feature.name, `the feature "${feature.name}"`);
-  return seamsFor(feature, actions, { app, runtime, server, operator, registered, identity, shells, acting, wire, running, data });
+  return seamsFor(feature, actions, { app, runtime, server, operator, registered, identity, shells, acting, pageNameAt, wire, running, data });
 };
 
 // What a shell was built with stays what it runs with: its actions, its functions, the roles and scope they are told. So
@@ -75,7 +76,11 @@ const shellOpener =
 
 const kitOf = (app: Pick<NiscApp, 'shell'>): KitComponents => new Map(Object.entries(app.shell?.components ?? {}).map(([name, contract]) => [name, { propsSchema: contract.meta?.propsSchema }]));
 
-const seamsFor = (feature: Pick<Feature, 'name'>, owned: OwnedActions, { app, runtime, server, operator, registered, identity, shells, acting, wire, running, data }: SeamDeps): FeatureSeams => ({
+const seamsFor = (
+  feature: Pick<Feature, 'name'>,
+  owned: OwnedActions,
+  { app, runtime, server, operator, registered, identity, shells, acting, pageNameAt, wire, running, data }: SeamDeps,
+): FeatureSeams => ({
   mountRoutes: (routes) => {
     server.route('/', routes);
   },
@@ -89,7 +94,9 @@ const seamsFor = (feature: Pick<Feature, 'name'>, owned: OwnedActions, { app, ru
   openShell: shellOpener(feature, { runtime, identity, shells, acting }),
   endShell: (principal) => void acting.end(principal),
   neverFramed: (path) => {
-    registered.neverFramed.push(path);
+    const name = pageNameAt(path);
+    if (name !== undefined) registered.neverFramed.push(name);
+    return name !== undefined;
   },
   wireOf: wire,
   resolveIdentity: identity.resolve,

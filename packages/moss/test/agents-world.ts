@@ -170,6 +170,7 @@ export const world = async (config: Partial<AgentsConfig> = {}, extra: Extra = {
     entries: [plansAll, secretsAll, planAdd, planById, planSet, planRemove, ...(extra.entries ?? [])],
     features: [agents],
     ...(extra.scope === undefined ? {} : { scope: extra.scope }),
+    pages: { connect: { path: '/connect/:request', canvases: [{ id: 'ask', initial: [] }], layout: { component: 'CanvasSlot', props: { canvasId: 'ask' } } } },
     shell: { canvases: [{ id: 'main' }], components: { Card: {}, Input: {}, Select: {}, Switch: {}, Button: {} } },
     functions: (session: FunctionSession) => [
       ...agents.functions(session),

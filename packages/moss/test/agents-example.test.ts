@@ -113,6 +113,13 @@ describe('the example of the docs', () => {
     servers.push(await createServer(without, { db: pool, pool, session: 'dev-open', migrations: 'apply', tables: [...(agents.tables?.sequences ?? [])] }));
   });
 
+  it('does not start where the page it names is none of the app’s', async () => {
+    const agents = createAgents({ name: 'Studio', roles: () => [], connect: { url: 'https://app.example.com', page: (request) => `/connect/${request}` } });
+    const pool = createPglitePool(pristine());
+    const app = defineApp({ charter: { public: [] }, actions: {}, features: [agents], shell: { canvases: [{ id: 'main' }] } });
+    await expect(createServer(app, { db: pool, pool, session: 'dev-open', migrations: 'apply' })).rejects.toThrow('no page of the app');
+  });
+
   it('is what the docs say', () => {
     const docs = readFileSync(new URL('../DOCS.md', import.meta.url), 'utf8');
     for (const line of ["path: '/connect/:request',", "params: 'ask',", "canvases: [{ id: 'ask', initial: ['assistant.connect', 'signin.form'] }],", "asks: { fn: 'agents.request', target: 'asks' },", "wearable: [['public'], ['owner'], ['assistant']],", "roles: () => []"]) expect(docs).toContain(line);

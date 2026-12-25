@@ -106,7 +106,19 @@ export const outcomesAsText = (ran: readonly Ran[]): string =>
 export const sends = (ran: Pick<Ran, 'definition' | 'name'>, path: string | undefined): 'yes' | 'no' | 'unknown' => {
   const endpoint = ran.definition?.endpoints?.[ran.name];
   if (path === undefined || endpoint === undefined || 'fn' in endpoint) return 'unknown';
-  const text = JSON.stringify(endpoint);
-  const keys = path.split('.');
-  return keys.some((_, at) => new RegExp(`\\$\\.${keys.slice(0, at + 1).join('\\.')}(?![\\w.])`).test(text)) ? 'yes' : 'no';
+  return names(endpoint, path) ? 'yes' : 'no';
 };
+
+const names = (written: unknown, path: string): boolean => {
+  const text = JSON.stringify(written);
+  const keys = path.split('.');
+  return keys.some((_, at) => new RegExp(`\\$\\.${keys.slice(0, at + 1).join('\\.')}(?![\\w.])`).test(text));
+};
+
+// Whether the action hands a field on to another of its data before it saves: from its path, or as it is typed.
+export const handsOn = (definition: ActionDefinition | undefined, path: string | undefined, ref: string): boolean =>
+  (definition?.triggers ?? []).some((trigger) => {
+    if (path !== undefined && names(trigger.do, path)) return true;
+    const steps = JSON.stringify(trigger.do);
+    return 'ref' in trigger && trigger.ref === ref && steps.includes('"set"') && steps.includes('@event.payload');
+  });

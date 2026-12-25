@@ -9,7 +9,7 @@ export type ChangedField = { key: string | null; label: string; before: unknown;
 export type Field = { key: string; label: string; value: unknown; kept: 'whole' | 'said' | 'not'; choices: Control['choices'] };
 
 // What an agent changed on the screen and has not saved: by the action's instance, then by the field.
-type Changing = { label: string; path: string | undefined; before: unknown; last: unknown; kept: Field['kept']; choices: Field['choices'] };
+type Changing = { label: string; path: string | undefined; ref: string; before: unknown; last: unknown; kept: Field['kept']; choices: Field['choices'] };
 export type Touched = Map<string, Map<string, Changing>>;
 
 export const same = (one: unknown, other: unknown): boolean => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
@@ -58,21 +58,27 @@ export const see = (seen: Seen, screen: Screen): void => {
 const originsOf = (screen: Screen): Set<string> => new Set(screen.controls.flatMap(({ origin }) => (origin === undefined ? [] : [origin])));
 
 // What is different on the screen after something the agent did, and not what somebody else changed in between.
-export const track = (touched: Touched, seen: Seen, before: Screen, after: Screen, left: ReadonlySet<string>): void => {
+// `filled`: the field it filled in, which can well be as it was again.
+export const track = (touched: Touched, seen: Seen, before: Screen, after: Screen, left: ReadonlySet<string>, filled: string | undefined): void => {
   const there = originsOf(before);
   for (const origin of originsOf(after)) {
     if (left.has(origin)) continue;
-    const was = new Map((there.has(origin) ? fieldsOf(before, origin) : (seen.get(origin) ?? [])).map((field) => [field.key, field.value]));
+    const covered = !there.has(origin);
+    const was = new Map((covered ? (seen.get(origin) ?? []) : fieldsOf(before, origin)).map((field) => [field.key, field.value]));
     const known: Map<string, Changing> = touched.get(origin) ?? new Map<string, Changing>();
     for (const { control, field } of keyed(after, origin)) {
       if (!was.has(field.key) || same(was.get(field.key), field.value)) continue;
       const earlier = known.get(field.key);
+      // Filled in, and gone: it is left as it was filled in, so the next press says so (`lostOf`).
+      if (earlier !== undefined && field.key !== filled && (covered || same(field.value, earlier.before))) continue;
       known.set(field.key, {
         label: field.label,
         path: control.path,
+        ref: control.ref,
         before: earlier === undefined ? was.get(field.key) : earlier.before,
         last: field.value,
-        kept: field.kept,
+        // Under a page of its own somebody else can have changed it as well: it is told, and not put back.
+        kept: covered ? 'not' : field.kept,
         choices: field.choices,
       });
     }
@@ -85,15 +91,6 @@ export const lostOf = (touched: Touched, now: Screen, origin: string): { key: st
   const shown = new Map(fieldsOf(now, origin).map((field) => [field.key, field.value]));
   const lost = [...(touched.get(origin) ?? [])].find(([key, { kept, last }]) => kept !== 'not' && shown.has(key) && !same(shown.get(key), last));
   return lost === undefined ? undefined : { key: lost[0], label: lost[1].label, value: shown.get(lost[0]) };
-};
-
-// A save can clear a field, or write it another way: what the app itself did to it is nobody's change.
-export const forgetMoved = (touched: Touched, now: Screen, origin: string): void => {
-  for (;;) {
-    const moved = lostOf(touched, now, origin);
-    if (moved === undefined) return;
-    touched.get(origin)?.delete(moved.key);
-  }
 };
 
 const asNumber = (value: unknown): number | undefined => {

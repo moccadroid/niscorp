@@ -44,9 +44,26 @@ const linked = editor('linked', {
   triggers: [on('kind', [{ set: 'row.kind', value: '@event.payload' }, { set: 'row.price', value: 'as {{@event.payload}}' }]), on('save', [{ call: 'save' }])],
 });
 const withPhoto = editor('photo', {
-  layout: card(input('Name', '$.row.name'), { component: 'Button', ref: 'pick', props: { label: 'Photo', picture: '$.photo' } }, button('Save', 'save')),
+  // The name is typed outside the row: a page that closes has the editor under it read its row again.
+  layout: card(input('Name', '$.note'), { component: 'Button', ref: 'pick', props: { label: 'Photo', picture: '$.photo' } }, button('Save', 'save')),
   endpoints: { row, save: vex('plans/set', whole) },
   triggers: [on('pick', [{ push: { action: 'picker' } }]), { message: 'picked', do: [{ set: 'photo', value: '@event.payload' }] }, on('save', [{ call: 'save' }])],
+});
+const rereads = editor('rereads', {
+  layout: card(input('Name', '$.row.name'), select('Kind', 'kind', '$.row.kind', ['open', 'all']), button('Cover', 'cover'), button('Save', 'save')),
+  endpoints: { row, kind: vex('plans/kind', { id: ref('$.plan'), kind: ref('$.row.kind') }), save: vex('plans/set', whole) },
+  triggers: [on('kind', [{ set: 'row.kind', value: '@event.payload' }, { call: 'kind', onSuccess: [{ call: 'row' }] }]), on('cover', [{ push: { action: 'picker' } }]), on('save', [{ call: 'save' }])],
+});
+const sections = editor('sections', {
+  layout: card(input('Name', '$.row.name'), input('Price', '$.row.price'), input('Search', '$.note'), button('Save name', 'name'), button('Save price', 'price'), button('Archive', 'shut'), button('Restore', 'open')),
+  endpoints: {
+    row,
+    name: vex('plans/name', { id: ref('$.plan'), name: ref('$.row.name') }),
+    price: vex('plans/price', { id: ref('$.plan'), price: ref('$.row.price') }),
+    shut: vex('plans/kind', { id: ref('$.plan'), kind: 'shut' }),
+    open: vex('plans/kind', { id: ref('$.plan'), kind: 'open' }),
+  },
+  triggers: [on('name', [{ call: 'name' }]), on('price', [{ call: 'price' }]), on('shut', [{ call: 'shut' }]), on('open', [{ call: 'open' }])],
 });
 const picker: ActionDefinition = { id: 'picker', title: 'Picker', layout: button('Take it', 'take'), triggers: [{ event: 'ui:click', ref: 'take', do: [{ emit: { channel: 'picked', payload: '/pictures/one' } }, { pop: true }] }] };
 const settings: ActionDefinition = { ...noteEditor, id: 'settings', title: 'Settings', input: { type: 'object', properties: { section: { type: 'string' } } } };
@@ -71,12 +88,12 @@ const many: ActionDefinition = {
 const kept = { amount: 100 as unknown, name: 'A', turned: 0 };
 const more: Extra = {
   ...extra,
-  actions: [...(extra.actions ?? []), twoWrites, wholeRow, renamed, linked, withPhoto, picker, settings, amount, writesOnMount, echo, many],
+  actions: [...(extra.actions ?? []), twoWrites, wholeRow, renamed, linked, withPhoto, rereads, sections, picker, settings, amount, writesOnMount, echo, many],
   entries: [...(extra.entries ?? []), setName],
   roles: {
     ...extra.roles,
     agent: {
-      actions: ['plan.edit', 'plan.change', 'note.edit', 'two', 'whole', 'renamed', 'linked', 'photo', 'picker', 'settings', 'amount', 'mounts', 'echo', 'many', 'auto', 'slow', 'typed'],
+      actions: ['plan.edit', 'plan.change', 'note.edit', 'two', 'whole', 'renamed', 'linked', 'photo', 'rereads', 'sections', 'picker', 'settings', 'amount', 'mounts', 'echo', 'many', 'auto', 'slow', 'typed'],
       functions: ['note.keep', 'slow.keep', 'trim.keep', 'trim.was', 'turn.keep'],
       data: ['plans.*'],
     },
@@ -130,6 +147,42 @@ describe('an undo is of all that was saved', () => {
     const back = (await world.call('press', { control: numberOf(filled, 'Take it') })).text;
     await world.call('press', { control: numberOf(back, 'Save') });
     expect((await world.changes())[0]).toMatchObject({ stays: expect.stringContaining('Photo') });
+  });
+
+  it('and what was typed and is gone from the screen is never said to be saved', async () => {
+    const world = await here(['A']);
+    const filled = await edit(world, 'rereads', { Name: 'New', Kind: 'all' });
+    expect((await world.call('press', { control: numberOf(filled, 'Save') })).text).toContain('NOTHING WAS PRESSED: "Name" was changed since you filled it in');
+    const covered = await edit(world, 'rereads', { Name: 'New' }, 'Cover');
+    const back = (await world.call('press', { control: numberOf(covered, 'Take it') })).text;
+    expect((await world.call('press', { control: numberOf(back, 'Save') })).text).toContain('NOTHING WAS PRESSED: "Name"');
+    expect(await world.rows()).toMatchObject([{ name: 'A' }]);
+  });
+
+  it('and of nothing else: not of what waits for another button, nor of a search', async () => {
+    const world = await here(['A'], [], { undo: { sections: { press: { Archive: ['Restore'] } } } });
+    const named = await edit(world, 'sections', { Name: 'New', Price: '150', Search: 'x' }, 'Save name');
+    expect((await world.changes())[0]?.fields).toEqual([{ label: 'Name', before: 'A', after: 'New' }]);
+    const shut = (await world.call('press', { control: numberOf(named, 'Archive') })).text;
+    expect((await world.changes())[0]).toMatchObject({ fields: [], stays: null });
+    await world.call('press', { control: numberOf(shut, 'Save price') });
+    const [price, archive] = await world.changes();
+    expect(price?.fields).toEqual([{ label: 'Price', before: '100', after: '150' }]);
+    await world.undo(archive?.id);
+    await world.undo(price?.id);
+    expect(await world.rows()).toEqual([{ id: 1, name: 'New', price: '100', kind: 'open' }]);
+  });
+
+  it('nor of what somebody else did under a page that covered the editor', async () => {
+    const world = await here(['A']);
+    const { text } = await world.call('open', { editor: 'rereads', input: { plan: '1' } });
+    const over = (await world.call('press', { control: numberOf(text, 'Cover') })).text;
+    await world.pool.query("UPDATE plans SET kind = 'all'");
+    const back = (await world.call('press', { control: numberOf(over, 'Take it') })).text;
+    const filled = (await world.call('fill', { values: [{ control: numberOf(back, 'Name'), value: 'B' }] })).text;
+    await world.call('press', { control: numberOf(filled, 'Save') });
+    await undoNewest(world).catch(() => undefined);
+    expect(await world.rows()).toMatchObject([{ kind: 'all' }]);
   });
 
   it('and puts a field back that another one sets', async () => {

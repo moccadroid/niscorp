@@ -3712,7 +3712,7 @@ a counter there closes the editor each time it is read again. One whose person h
   role. One that is not named here is refused. The person undoing a change themselves has them all.
 - `connect` (optional): `url`, the address people open the app at (https anywhere but
   on localhost, `.localhost` and `.test`), and `page(request)`, the path of the app's page that asks the
-  person. That page is never drawn in a frame. Left out, an agent connects with a key alone.
+  person. It is one of the app's `pages`, or the server does not start; it is never drawn in a frame. Left out, an agent connects with a key alone.
 - `open` (optional): the canvas an editor is opened on and the fragments around
   it. Left out: the shell's first canvas, and none.
 - `reads` (optional): the reads the agent may ask, by fingerprint. Left out:
@@ -3806,12 +3806,14 @@ cannot be used.
 
 **Kept for 180 days**: the editor, the name of the thing, what it was opened with, what the agent
 changed in it, before and after, and what was pressed. Not what somebody else changed meanwhile. It is what vex wrote for
-the press, a function not named in `asks`, or a route of the app's called with anything but `GET`. An editor that writes as
-it opens is kept too, though `open` is said to change nothing: give an agent none that does. An agent is told of its own changes, and the
+the press, a function not named in `asks`, or a route of the app's called with anything but `GET`. Rows an editor writes as
+it opens are kept too, though `open` is said to change nothing: give an agent none that does. A function it calls then is
+taken to answer. An agent is told of its own changes, and the
 person of all their agents'. Values are kept as they were typed: they are personal data where the editor's are.
 
 **Undo** opens the same editor, checks that each field is as the agent left it, fills in what was there before, checks that
-the editor has it all, and presses the same button. A new thing is taken away only where it is as it was left, too. It is refused, in words, where a field is not as it was left, and where the editor cannot say what it
+the editor has it all, and presses the same button. A new thing is taken away only where the fields its
+editor has by the same names are as they were left. It is refused, in words, where a field is not as it was left, and where the editor cannot say what it
 was: something new with no `made`, a press with no way back, something chosen on a page of its own, a row of a list, or
 what was asked first in another action.
 

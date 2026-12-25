@@ -70,7 +70,7 @@ const world = async (
     addActing: () => undefined,
     openShell: async () => Promise.reject(new Error('no shell is opened here')),
     endShell: () => undefined,
-    neverFramed: () => undefined,
+    neverFramed: () => false,
     wireOf: () => async () => Promise.reject(new Error('nothing is asked here')),
     resolveIdentity: async (principal) => over.who?.(principal) ?? { roles: ['public'], installed: undefined },
     scopeOf: async (principal) => ({ userId: principal }),

@@ -174,7 +174,10 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
   routes.on(['GET', 'DELETE'], AGENTS_PATH, (c) => c.body(null, 405, { allow: 'POST' }));
   seams.mountRoutes(routes);
   if (oauth !== undefined) seams.mountRoutes(signInRoutes(oauth));
-  if (config.connect !== undefined) seams.neverFramed(new URL(config.connect.page('request'), config.connect.url).pathname);
+  if (config.connect !== undefined) {
+    const { pathname } = new URL(config.connect.page('request'), config.connect.url);
+    if (!seams.neverFramed(pathname)) throw new Error(`moss: \`connect.page\` of \`createAgents\` answers ${pathname}, and no page of the app’s \`pages\` is there.`);
+  }
   connections.sweep();
   return { connections, changes, oauth };
 };

@@ -70,8 +70,9 @@ export type FeatureSeams = {
 
   telemetry: Telemetry | undefined;
 
-  // The page of the app's that answers at this path, whatever else it is asked with, is never drawn inside another site's.
-  neverFramed: (path: string) => void;
+  // The page of the app's (`pages`) that answers at this path is never drawn inside another site's, whatever else it is
+  // asked with. Answers whether there is one.
+  neverFramed: (path: string) => boolean;
   wrapWire: (wrap: (inner: FetchFn) => FetchFn) => void;
 };
 
