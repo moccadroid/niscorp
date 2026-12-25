@@ -182,6 +182,92 @@ describe('generation pointer', () => {
     }
   });
 
+  it('a read that fails is said when it first fails, again when it fails another way, and once when it works again', async () => {
+    const pool = fakePool(4);
+    const errors: string[] = [];
+    const told: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((line: unknown) => void errors.push(String(line)));
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => void told.push(String(line)));
+    let why: string | undefined = 'the database went away';
+    let reads = 0;
+    const gen = createGeneration(
+      {
+        ...pool,
+        read: async () => {
+          reads += 1;
+          if (why !== undefined) throw new Error(why);
+          return pool.value();
+        },
+      },
+      { onMoved: () => undefined },
+    );
+    try {
+      await settled();
+      await looks(4);
+      expect(reads).toBe(5);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain('[moss:generation] could not read the generation pointer');
+      expect(errors[0]).toContain('the database went away');
+
+      why = 'too many connections';
+      await looks(3);
+      expect(reads).toBe(8);
+      expect(errors).toHaveLength(2);
+      expect(errors[1]).toContain('too many connections');
+      expect(told).toEqual([]);
+
+      why = undefined;
+      await looks(5);
+      expect(gen.current()).toBe(4);
+      expect(errors).toHaveLength(2);
+      expect(told).toEqual(['[moss:generation] read the generation pointer again, after 8 looks that failed']);
+
+      why = 'too many connections';
+      await looks(1);
+      expect(errors).toHaveLength(3);
+      why = undefined;
+      await looks(1);
+      expect(told[1]).toBe('[moss:generation] read the generation pointer again, after 1 look that failed');
+    } finally {
+      gen.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('heard, a read that fails is made again a minute later, and is one line however often it fails the same way', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let failing = true;
+    let reads = 0;
+    const gen = createGeneration(
+      {
+        read: async () => {
+          reads += 1;
+          if (failing) throw new Error('the database went away');
+          return 2;
+        },
+        move: async () => true,
+      },
+      { onMoved: () => undefined, polled: false },
+    );
+    try {
+      gen.told.hearing(true);
+      await settled();
+      await looks(5);
+      const failed = reads;
+      expect(failed).toBeGreaterThan(4);
+      expect(errors).toHaveBeenCalledTimes(1);
+      failing = false;
+      await looks(1);
+      expect(gen.current()).toBe(2);
+      await looks(5);
+      expect(reads).toBe(failed + 1);
+    } finally {
+      gen.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('a move that is followed at once says nothing', async () => {
     const pool = fakePool();
     const said: string[] = [];

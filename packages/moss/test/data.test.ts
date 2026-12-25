@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { Hono } from 'hono';
 import { compile, execute } from '@niscorp/prism';
 import { createMemoryCache, scopeGrants } from '@niscorp/vex';
-import type { DatabaseSchema, SeedEntry, SeedMutation } from '@niscorp/vex';
+import type { DatabaseAdapter, DatabaseSchema, SeedEntry, SeedMutation } from '@niscorp/vex';
 import type { Charter } from '@niscorp/charter';
 import type { Sequence } from '@niscorp/strata';
 import type { DocumentStore } from '@niscorp/strata/postgres';
@@ -363,11 +363,23 @@ describe("the data module — moss's own entries, where the app gave vex a list 
 
   const listed = async () => {
     const double = await engineDouble([{ n: 3 }], { entities: [...NOTES_SCHEMA.entities, generation] }, ['notes']);
+    let introspected = 0;
+    let refusal: string | undefined;
+    const adapter: DatabaseAdapter = {
+      ...double.adapter,
+      introspect: async (options) => {
+        introspected += 1;
+        const refused = refusal;
+        refusal = undefined;
+        if (refused !== undefined) throw new Error(refused);
+        return double.adapter.introspect(options);
+      },
+    };
     const data = createDataWith(
-      { engine: double.engine, adapter: double.adapter, grants: scopeGrants(['notes']), grammars: await createGrammarUpgrader({}), upgradeStore: async () => undefined, askFirst: double.askFirst },
+      { engine: double.engine, adapter, grants: scopeGrants(['notes']), grammars: await createGrammarUpgrader({}), upgradeStore: async () => undefined, askFirst: double.askFirst },
       { db: double.db, charter, featureTables: [{ feature: 'tagging', names: ['tags'], sequences: [] }] },
     );
-    return { ...double, data };
+    return { ...double, data, introspected: () => introspected, refuseNext: (why: string) => void (refusal = why) };
   };
 
   it("the app's engine knows the tables of the list, and no other", async () => {
@@ -378,6 +390,28 @@ describe("the data module — moss's own entries, where the app gave vex a list 
   it('the generation pointer is read and moved', async () => {
     const { data, written } = await listed();
     expect(await data.pointer.read()).toBe(3);
+    await data.pointer.move(3);
+    expect(written[0]?.sql).toMatch(/^UPDATE moss_generation/);
+  });
+
+  it('a set-up of the pointer the database refused is not kept: whoever asked meanwhile is refused with it, and the next to ask sets it up again', async () => {
+    const { data, written, introspected, refuseNext } = await listed();
+    refuseNext('the database went away');
+    const together = await Promise.allSettled([data.pointer.read(), data.pointer.move(3), data.pointer.read()]);
+    expect(together.map((asked) => asked.status)).toEqual(['rejected', 'rejected', 'rejected']);
+    expect(introspected()).toBe(1);
+
+    expect(await Promise.all([data.pointer.read(), data.pointer.read()])).toEqual([3, 3]);
+    await data.pointer.move(3);
+    expect(written).toHaveLength(1);
+    expect(written[0]?.sql).toMatch(/^UPDATE moss_generation/);
+    expect(introspected()).toBe(2);
+  });
+
+  it('nor is one refused for a move: the next move works', async () => {
+    const { data, written, refuseNext } = await listed();
+    refuseNext('the database went away');
+    await expect(data.pointer.move(3)).rejects.toThrow('the database went away');
     await data.pointer.move(3);
     expect(written[0]?.sql).toMatch(/^UPDATE moss_generation/);
   });

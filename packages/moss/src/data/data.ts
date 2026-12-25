@@ -224,7 +224,10 @@ export const createDataWith = (
   // No span for the pointer's entries: a poll is not something a request did.
   let pointerEntries: Promise<Replay> | undefined;
   const pointerReplay = (): Promise<Replay> => {
-    pointerEntries ??= ownEntries(POINTER, undefined);
+    pointerEntries ??= ownEntries(POINTER, undefined).catch((error: unknown) => {
+      pointerEntries = undefined;
+      throw error;
+    });
     return pointerEntries;
   };
 

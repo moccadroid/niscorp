@@ -70,15 +70,27 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
     }
   };
 
+  let unread: { said: string; tries: number } | undefined;
+
   const readPointer = async (): Promise<number | undefined> => {
+    let n: number;
     try {
       count.queried();
-      return await pointer.read();
+      n = await pointer.read();
     } catch (err) {
-      console.error('[moss:generation] could not read the generation pointer — this process may be serving stale resolutions', err);
+      const what = `could not read the generation pointer: ${err instanceof Error ? err.message : String(err)}`;
+      if (unread?.said !== what) {
+        console.error(`[moss:generation] ${what} — this process may be serving stale resolutions, and tries again at every look; this is said again only when it changes`, err);
+      }
+      unread = { said: what, tries: (unread?.tries ?? 0) + 1 };
       lookLater();
       return undefined;
     }
+    if (unread !== undefined) {
+      console.log(`[moss:generation] read the generation pointer again, after ${unread.tries} ${unread.tries === 1 ? 'look' : 'looks'} that failed`);
+      unread = undefined;
+    }
+    return n;
   };
 
   let unfollowed: { said: string; tries: number } | undefined;

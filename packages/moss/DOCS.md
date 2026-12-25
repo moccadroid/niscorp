@@ -2402,11 +2402,14 @@ tables changed, so a reactive read over one of them answers again.
   followed: a write the database tells of, being heard again, a minute's read
   while it is not heard, and, while it is heard, a look a minute after the
   failure, so a failure is not left until the next write. It is logged when that is
-  news: when it first fails (`[moss:generation] the generation pointer moved
+  news: when it first fails (`[moss:generation] could not read the generation
+  pointer: …`, `[moss:generation] the generation pointer moved
   (3 → 4) and this process could not follow it: …`), again when the pointer
-  has moved on or the reload fails another way, and once when it is followed
-  (`followed the generation pointer to 4, after 12 looks that failed`). A
-  reload that fails the same way at every look is one line.
+  has moved on or the read or the reload fails another way, and once when it
+  is read again (`read the generation pointer again, after 12 looks that
+  failed`) or followed (`followed the generation pointer to 4, after 12 looks
+  that failed`). A read or a reload that fails the same way at every look is
+  one line.
 - The identity cache — what keeps the records `app.identity` resolves. It is
   the server's own (`src/identity/cache.ts`) and is not exported. Its limits
   are `runtime.identityMax` (default 10,000) and `runtime.identityIdleMs`
