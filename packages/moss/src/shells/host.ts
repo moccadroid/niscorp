@@ -37,6 +37,15 @@ const sweep = (host: HostState, idleMs: number): void => {
   }
 };
 
+const endKept = (host: HostState, principal: string): void => {
+  const cell = host.durable.get(principal);
+  if (cell === undefined) return;
+  host.durable.delete(principal);
+  if (cell.live.ended) return;
+  endShell(host, cell.live);
+  cell.live.shell.dispose();
+};
+
 const rosterOf = (durable: ReadonlyMap<string, Cell>): ShellReport[] => {
   const reports: ShellReport[] = [];
   for (const [principal, cell] of durable) {
@@ -371,5 +380,5 @@ export const createShellHost = (config: ShellHostConfig): OwnedShellHost => {
       return theirs.length > 0;
     },
   };
-  return { host: handedOut, adopt: () => adoptAll(host), adoptFor: (principal) => adoptFor(host, principal), stop: startSweep(host) };
+  return { host: handedOut, adopt: () => adoptAll(host), adoptFor: (principal) => adoptFor(host, principal), end: (principal) => endKept(host, principal), stop: startSweep(host) };
 };

@@ -52,6 +52,7 @@ export type Identity = {
   invalidateTag: (tag: string) => readonly string[];
   invalidateAll: () => void;
   addActing: (prefix: string, acting: ActingPrincipal) => void;
+  isActing: (principal: string) => boolean;
   roster?: Pick<IdentityCache, 'list' | 'meter'>;
   stop: () => void;
 };
@@ -160,6 +161,7 @@ export const createIdentity = (config: IdentityConfig): Identity => {
     addActing: (prefix, find) => {
       acting.set(prefix, find);
     },
+    isActing: (principal) => actingOf(principal) !== undefined,
     ...(cache !== undefined ? { roster: { list: cache.list, meter: cache.meter } } : {}),
     stop: () => cache?.stop(),
   };

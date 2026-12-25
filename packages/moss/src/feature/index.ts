@@ -9,7 +9,8 @@ import type { Telemetry } from '../runtime';
 export type FeatureEnv = { Variables: { principal: string | null } };
 
 // `installed` undefined: the app keeps no list, and every integration is live.
-export type PrincipalIdentity = { roles: readonly string[]; installed: readonly string[] | undefined };
+// `actsFor`: the person it acts for, where it does.
+export type PrincipalIdentity = { roles: readonly string[]; installed: readonly string[] | undefined; actsFor?: string };
 
 export type CredentialAnswer = { principal: string } | { refused: { status: 401 | 403; error: string; message: string; headers?: Record<string, string> } };
 
@@ -20,8 +21,16 @@ export type Replay = (fingerprint: string, context: Record<string, unknown>) => 
 // Whom a principal acts for, and which roles it has given the ones that person has now. No roles: it is nobody.
 export type Acting = { person: string; roles: (person: readonly string[]) => readonly string[] };
 
-// The shell of a principal, kept as a person's is. It stays awake until `leave`.
-export type OpenShell = { shell: Shell; dispatch: (canvas: string, event: Record<string, unknown>) => void; leave: () => void };
+// The shell of a principal that acts for a person, kept as a person's is. It stays awake until `leave`. `idle` answers
+// false where something it runs is not done in that time. `renewed`: what the principal may do changed since it was
+// last opened, and the shell is a new one.
+export type OpenShell = {
+  shell: Shell;
+  renewed: boolean;
+  idle: (waitMs: number) => Promise<boolean>;
+  dispatch: (canvas: string, event: Record<string, unknown>) => void;
+  leave: () => void;
+};
 
 export type FeatureSeams = {
   mountRoutes: (routes: Hono<FeatureEnv>) => void;
@@ -29,7 +38,9 @@ export type FeatureSeams = {
   registerCredential: (prefix: string, principalOf: (token: string, request: Request) => Promise<CredentialAnswer>) => void;
 
   addActing: (prefix: string, acting: (principal: string) => Promise<Acting | undefined>) => void;
-  openShell: (token: string, principal: string) => Promise<OpenShell>;
+  // Undefined: the principal acts for nobody, or no longer.
+  openShell: (token: string, principal: string) => Promise<OpenShell | undefined>;
+  endShell: (principal: string) => void;
   wireOf: (token: string) => FetchFn;
 
   resolveIdentity: (principal: string | null) => Promise<PrincipalIdentity>;
@@ -55,6 +66,8 @@ export type FeatureSeams = {
 
   telemetry: Telemetry | undefined;
 
+  // A page of the app's whose path begins so is never drawn inside another site's.
+  neverFramed: (path: string) => void;
   wrapWire: (wrap: (inner: FetchFn) => FetchFn) => void;
 };
 

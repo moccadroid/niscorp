@@ -1,0 +1,72 @@
+import { labelOf } from './controls';
+import type { Control, Screen } from './screen';
+
+// `key` is null for what cannot be found again and put back: a photo chosen on a page of its own shows on its button
+// alone, and a row of a list can be another row by then.
+export type ChangedField = { key: string | null; label: string; before: unknown; after: unknown };
+
+export type Field = { key: string; label: string; value: unknown; kept: 'whole' | 'said' | 'not' };
+
+// What an agent changed on the screen and has not saved: by the action's instance, then by the field.
+type Changing = { label: string; path: string | undefined; before: unknown; last: unknown; kept: Field['kept'] };
+export type Touched = Map<string, Map<string, Changing>>;
+
+export const same = (one: unknown, other: unknown): boolean => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+
+const SHOWN_ON_A_BUTTON = ['label', 'picture', 'src', 'value'];
+
+const keptOf = (control: Control): Field['kept'] => {
+  if (!control.takesValue || control.secret) return 'not';
+  return control.row === undefined ? 'whole' : 'said';
+};
+
+const keyed = (screen: Screen, origin: string): { control: Control; field: Field }[] => {
+  const met = new Map<string, number>();
+  return screen.controls
+    .filter((control) => control.origin === origin)
+    .map((control) => {
+      // Which of several switches it is, is its value.
+      const which = control.takesValue && control.path === undefined && control.choices === undefined ? [control.props['value'] ?? null] : [];
+      const base = JSON.stringify([control.component, control.path ?? control.ref, ...which]);
+      const nth = met.get(base) ?? 0;
+      met.set(base, nth + 1);
+      const value = control.takesValue ? control.current : Object.fromEntries(SHOWN_ON_A_BUTTON.map((prop) => [prop, control.props[prop] ?? null]));
+      return { control, field: { key: `${base}#${String(nth)}`, label: labelOf(control), value, kept: keptOf(control) } };
+    });
+};
+
+export const fieldsOf = (screen: Screen, origin: string): Field[] => keyed(screen, origin).map(({ field }) => field);
+export const controlAt = (screen: Screen, origin: string, key: string | null): Control | undefined => keyed(screen, origin).find(({ field }) => field.key === key)?.control;
+export const fieldOf = (screen: Screen, control: Control): Field | undefined =>
+  control.origin === undefined ? undefined : keyed(screen, control.origin).find((one) => one.control.number === control.number)?.field;
+
+export const changedField = ({ key, label, kept }: Pick<Field, 'key' | 'label' | 'kept'>, before: unknown, after: unknown): ChangedField =>
+  kept === 'not' ? { key: null, label, before: null, after: null } : { key: kept === 'whole' ? key : null, label, before: before ?? null, after: after ?? null };
+
+// What is different on the screen after something the agent did, and not what somebody else changed in between.
+export const track = (touched: Touched, before: Screen, after: Screen, left: ReadonlySet<string>): void => {
+  const origins = new Set(after.controls.flatMap(({ origin }) => (origin === undefined || left.has(origin) ? [] : [origin])));
+  for (const origin of origins) {
+    const was = new Map(fieldsOf(before, origin).map((field) => [field.key, field.value]));
+    const known: Map<string, Changing> = touched.get(origin) ?? new Map<string, Changing>();
+    for (const { control, field } of keyed(after, origin)) {
+      if (!was.has(field.key) || same(was.get(field.key), field.value)) continue;
+      const earlier = known.get(field.key);
+      known.set(field.key, { label: field.label, path: control.path, before: earlier === undefined ? was.get(field.key) : earlier.before, last: field.value, kept: field.kept });
+    }
+    if (known.size > 0) touched.set(origin, known);
+  }
+};
+
+// Where what the agent filled in is not on the screen any more: another write read the editor's row again under it.
+export const lostOf = (touched: Touched, now: Screen, origin: string): { key: string; label: string; value: unknown } | undefined => {
+  const shown = new Map(fieldsOf(now, origin).map((field) => [field.key, field.value]));
+  const lost = [...(touched.get(origin) ?? [])].find(([key, { kept, last }]) => kept !== 'not' && shown.has(key) && !same(shown.get(key), last));
+  return lost === undefined ? undefined : { key: lost[0], label: lost[1].label, value: shown.get(lost[0]) };
+};
+
+const LONGEST_NAME = 80;
+export const thingOf = (screen: Screen, origin: string): string => {
+  const first = screen.controls.find((control) => control.origin === origin && control.takesValue && !control.secret && control.choices === undefined && typeof control.current === 'string');
+  return typeof first?.current === 'string' ? first.current.slice(0, LONGEST_NAME) : '';
+};

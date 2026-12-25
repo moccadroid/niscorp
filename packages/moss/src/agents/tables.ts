@@ -1,6 +1,6 @@
 import type { Sequence } from '@niscorp/strata';
 
-export const AGENT_TABLES: readonly string[] = ['agent_connections', 'agent_tokens', 'agent_codes', 'agent_changes'];
+export const AGENT_TABLES: readonly string[] = ['moss_agent_connections', 'moss_agent_tokens', 'moss_agent_codes', 'moss_agent_changes'];
 
 // A migration that has run is never edited (its text is checksummed): append one instead.
 export const AGENTS_SEQUENCE: Sequence = {
@@ -11,7 +11,7 @@ export const AGENTS_SEQUENCE: Sequence = {
       steps: [
         {
           kind: 'sql',
-          sql: `CREATE TABLE agent_connections (
+          sql: `CREATE TABLE moss_agent_connections (
   id           uuid PRIMARY KEY,
   person       text NOT NULL,
   name         text NOT NULL,
@@ -23,21 +23,21 @@ export const AGENTS_SEQUENCE: Sequence = {
   revoked_at   timestamptz
 )`,
         },
-        { kind: 'sql', sql: 'CREATE INDEX agent_connections_person ON agent_connections (person)' },
+        { kind: 'sql', sql: 'CREATE INDEX agent_connections_person ON moss_agent_connections (person)' },
         {
           kind: 'sql',
-          sql: `CREATE TABLE agent_tokens (
+          sql: `CREATE TABLE moss_agent_tokens (
   hash        text PRIMARY KEY,
-  connection  uuid NOT NULL REFERENCES agent_connections (id) ON DELETE CASCADE,
+  connection  uuid NOT NULL REFERENCES moss_agent_connections (id) ON DELETE CASCADE,
   kind        text NOT NULL CHECK (kind IN ('key', 'access', 'refresh')),
   expires_at  timestamptz,
   replaced_at timestamptz
 )`,
         },
-        { kind: 'sql', sql: 'CREATE INDEX agent_tokens_connection ON agent_tokens (connection)' },
+        { kind: 'sql', sql: 'CREATE INDEX agent_tokens_connection ON moss_agent_tokens (connection)' },
         {
           kind: 'sql',
-          sql: `CREATE TABLE agent_codes (
+          sql: `CREATE TABLE moss_agent_codes (
   hash         text PRIMARY KEY,
   person       text NOT NULL,
   name         text NOT NULL,
@@ -51,24 +51,26 @@ export const AGENTS_SEQUENCE: Sequence = {
         },
         {
           kind: 'sql',
-          sql: `CREATE TABLE agent_changes (
+          sql: `CREATE TABLE moss_agent_changes (
   id         uuid PRIMARY KEY,
-  connection uuid REFERENCES agent_connections (id) ON DELETE SET NULL,
+  connection uuid REFERENCES moss_agent_connections (id) ON DELETE SET NULL,
   person     text NOT NULL,
   agent      text NOT NULL,
   editor     text NOT NULL,
   title      text NOT NULL,
   thing      text NOT NULL,
   pressed    text NOT NULL,
+  pressed_on jsonb,
   input      jsonb,
   fields     jsonb NOT NULL,
+  is_new     boolean NOT NULL,
   made       text,
   undoes     uuid,
   undone_by  uuid,
   at         timestamptz NOT NULL
 )`,
         },
-        { kind: 'sql', sql: 'CREATE INDEX agent_changes_person ON agent_changes (person, at DESC)' },
+        { kind: 'sql', sql: 'CREATE INDEX agent_changes_person ON moss_agent_changes (person, at DESC)' },
       ],
     },
   ],

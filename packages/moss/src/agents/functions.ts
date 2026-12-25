@@ -8,7 +8,7 @@ import type { OAuth } from './oauth';
 // What of a session these ask: moss's `FunctionSession` has it.
 export type AskingSession = { principal: string | null; actor?: string };
 
-export type FunctionsDeps = { optionsOf: (asked?: readonly string[]) => readonly string[]; oauth: () => OAuth; connections: () => Connections; changes: () => Changes };
+export type FunctionsDeps = { all: readonly string[]; optionsOf: (asked?: readonly string[]) => readonly string[]; oauth: () => OAuth; connections: () => Connections; changes: () => Changes };
 
 const Request = z.looseObject({ request: z.string() });
 const Allowed = Request.extend({ options: z.array(z.string()).optional() });
@@ -16,7 +16,7 @@ const Connection = z.looseObject({ connection: z.string() });
 const Options = Connection.extend({ options: z.array(z.string()) });
 const Change = z.looseObject({ change: z.string() });
 
-export const agentFunctions = ({ optionsOf, oauth, connections, changes }: FunctionsDeps, session: AskingSession): FunctionDefinition[] => {
+export const agentFunctions = ({ all, optionsOf, oauth, connections, changes }: FunctionsDeps, session: AskingSession): FunctionDefinition[] => {
   // An agent acts for its person everywhere but here: it neither lets another in nor ends one.
   const person = (): string => {
     if (session.principal === null) throw new Error('Sign in first.');
@@ -27,8 +27,8 @@ export const agentFunctions = ({ optionsOf, oauth, connections, changes }: Funct
     {
       id: 'agents.request',
       description:
-        'Who asks to be connected: answers { name, host, goesTo } — what the assistant calls itself, the site that vouches for it (empty: none), and where the ' +
-        'answer goes. Send { request }, from the page’s address.',
+        'Who asks to be connected: answers { name, host, goesTo, local } — what the assistant calls itself, the site that vouches for it (empty: none), where the ' +
+        'answer goes, and whether that is a program on this computer, which any program there could be. Send { request }, from the page’s address.',
       execute: async (data) => {
         person();
         return oauth().asking(Request.parse(data).request);
@@ -46,7 +46,7 @@ export const agentFunctions = ({ optionsOf, oauth, connections, changes }: Funct
     },
     {
       id: 'agents.refuse',
-      description: 'Refuses the assistant that asks: answers { to }, the address the browser goes on to. Send { request }.',
+      description: 'Refuses the assistant that asks: answers { to }, the address the browser goes on to, or an empty one: it stays. Send { request }.',
       execute: async (data) => {
         person();
         return oauth().refuse(Request.parse(data).request);
@@ -80,7 +80,7 @@ export const agentFunctions = ({ optionsOf, oauth, connections, changes }: Funct
     {
       id: 'agents.undo',
       description: 'Undoes one change of the person’s assistants through the editor it was made in. Send { change }, its id. Refused in words where it was changed again since.',
-      execute: async (data) => changes().undo(ownAgentOf(person()), Change.parse(data).change),
+      execute: async (data) => changes().undo(ownAgentOf(person(), all), Change.parse(data).change),
     },
   ];
 };

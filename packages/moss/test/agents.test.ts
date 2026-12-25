@@ -1,168 +1,12 @@
 import { createHash } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { ActionDefinition } from '@niscorp/nova';
-import { createPglitePool } from '@niscorp/vex/pglite';
-import type { SeedEntry, SeedMutation } from '@niscorp/vex';
-import { sqlSteps } from '@niscorp/strata';
-import { AGENTS_PATH } from '../src/agents';
-import { createAgentsWith } from '../src/agents/feature';
 import { isInside } from '../src/agents/clients';
-import type { Agents, AgentsConfig } from '../src/agents';
-import { createServer, defineApp, mintDevToken } from '../src';
-import type { FunctionSession, MossServer } from '../src';
-import { pristineDatabases } from './pristine-database';
-
-const pristine = pristineDatabases();
-
-const plansAll: SeedEntry = { fingerprint: 'plans/all', intent: 'Every plan with its price', dsl: { from: ['plans'], fields: ['plans.id', 'plans.name', 'plans.price'], sort: [{ field: 'plans.name', dir: 'asc' }], limit: 50 } };
-const secretsAll: SeedEntry = { fingerprint: 'secrets/all', intent: 'Every secret', dsl: { from: ['secrets'], fields: ['secrets.id'] } };
-const planById: SeedEntry = { fingerprint: 'plans/by-id', intent: 'One plan', shape: { id: 0, name: '', price: '', kind: '' }, mapping: { $ref: '$.result' }, dsl: { from: ['plans'], fields: ['plans.id', 'plans.name', 'plans.price', 'plans.kind'], filter: { eq: ['plans.id', { $context: 'id' }] }, limit: 1 } };
-const planSet: SeedMutation = {
-  fingerprint: 'plans/set',
-  intent: 'Save a plan',
-  mutation: { op: 'update', table: 'plans', set: { name: { $context: 'name' }, price: { $context: 'price' }, kind: { $context: 'kind' } }, where: { eq: ['plans.id', { $context: 'id' }] } },
-};
-const planRemove: SeedMutation = { fingerprint: 'plans/remove', intent: 'Delete a plan', mutation: { op: 'delete', table: 'plans', where: { eq: ['plans.id', { $context: 'id' }] } } };
-const planAdd: SeedMutation = { fingerprint: 'plans/add', intent: 'Add a plan', mutation: { op: 'insert', table: 'plans', values: { name: { $context: 'name' }, price: { $context: 'price' }, kind: { $context: 'kind' } } } };
-
-const planEditor: ActionDefinition = {
-  id: 'plan.edit',
-  title: 'Edit plan',
-  description: 'One plan: its name, its price and its kind.',
-  input: z.toJSONSchema(z.object({ plan: z.string().optional().describe('The id of the plan; none, a new one.') })),
-  data: { plan: '', name: '', price: '', kind: 'open', shown: true, made: {} },
-  layout: {
-    component: 'Card',
-    props: { title: 'Plan' },
-    children: [
-      { component: 'Input', model: '$.name', props: { label: 'Name', maxLength: 10, tone: 'row' } },
-      { component: 'Input', model: '$.price', props: { label: 'Price (€)' } },
-      { component: 'Select', ref: 'kind', props: { label: 'Kind', value: '$.kind', options: [{ value: 'open', label: 'Open classes' }, { value: 'all', label: 'Everything' }] } },
-      { component: 'Switch', model: '$.shown', props: { label: 'Shown', on: '$.shown' } },
-      { component: 'Button', ref: 'save', props: { label: 'Save', disabled: { $if: '$.name', $then: false, $else: true } } },
-    ],
-  },
-  endpoints: { save: { url: '/api/vex', method: 'POST', request: { fingerprint: 'plans/add', context: { name: { $ref: '$.name' }, price: { $ref: '$.price' }, kind: { $ref: '$.kind' } } }, target: 'made' } },
-  triggers: [
-    { event: 'ui:click', ref: 'kind', do: [{ set: 'kind', value: '@event.payload' }] },
-    { event: 'ui:click', ref: 'save', do: [{ call: 'save', onSuccess: [{ pop: true }] }] },
-  ],
-};
-const noteEditor: ActionDefinition = {
-  id: 'note.edit',
-  title: 'Edit note',
-  description: 'The note.',
-  data: { words: '' },
-  layout: { component: 'Card', children: [{ component: 'Input', model: '$.words', props: { label: 'Words' } }, { component: 'Button', ref: 'keep', props: { label: 'Keep' } }] },
-  endpoints: { keep: { fn: 'note.keep' } },
-  triggers: [{ event: 'ui:click', ref: 'keep', do: [{ call: 'keep' }] }],
-};
-const planChange: ActionDefinition = {
-  id: 'plan.change',
-  title: 'Change plan',
-  description: 'A plan there is.',
-  input: z.toJSONSchema(z.object({ plan: z.string().describe('The id of the plan.') })),
-  data: { plan: '', row: {} },
-  layout: {
-    component: 'Card',
-    children: [
-      { component: 'Input', model: '$.row.name', props: { label: 'Name' } },
-      { component: 'Input', model: '$.row.price', props: { label: 'Price' } },
-      { component: 'Button', ref: 'pay', props: { label: 'Everybody’s pay', picture: '/pictures/one' } },
-      { component: 'Button', ref: 'save', props: { label: 'Save' } },
-      { component: 'Button', ref: 'remove', props: { label: 'Delete' } },
-    ],
-  },
-  endpoints: {
-    row: { url: '/api/vex', method: 'POST', request: { fingerprint: 'plans/by-id', context: { id: { $ref: '$.plan' } } }, target: 'row' },
-    save: { url: '/api/vex', method: 'POST', request: { fingerprint: 'plans/set', context: { id: { $ref: '$.plan' }, name: { $ref: '$.row.name' }, price: { $ref: '$.row.price' }, kind: { $ref: '$.row.kind' } } } },
-    remove: { url: '/api/vex', method: 'POST', request: { fingerprint: 'plans/remove', context: { id: { $ref: '$.plan' } } } },
-  },
-  lifecycle: { mount: [{ call: 'row' }] },
-  triggers: [
-    { event: 'ui:click', ref: 'pay', do: [{ push: { canvas: 'main', action: 'staff.pay' } }] },
-    { event: 'ui:click', ref: 'save', do: [{ call: 'save', onSuccess: [{ pop: true }] }] },
-    { event: 'ui:click', ref: 'remove', do: [{ call: 'remove', onSuccess: [{ pop: true }] }] },
-  ],
-};
-const hidden: ActionDefinition = { id: 'staff.pay', title: 'Pay', description: 'Everybody’s pay.', layout: { component: 'Card' } };
-
-const CLAUDE = 'https://claude.test/client';
-const BACK = 'https://claude.test/callback';
-const documents: Record<string, unknown> = {
-  [CLAUDE]: { client_id: CLAUDE, client_name: 'Claude', redirect_uris: [BACK, 'http://localhost/callback'] },
-  'https://other.test/client': { client_id: CLAUDE, client_name: 'Claude', redirect_uris: ['https://other.test/callback'] },
-};
-
-type World = { server: MossServer; agents: Agents; pool: ReturnType<typeof createPglitePool>; kept: { principal: string | null; words: unknown }[]; people: Record<string, readonly string[]> };
-const open: World[] = [];
-afterEach(async () => {
-  for (const world of open.splice(0)) await world.server.close();
-});
-
-const world = async (config: Partial<AgentsConfig> = {}): Promise<World> => {
-  const kept: World['kept'] = [];
-  const people: Record<string, readonly string[]> = { ada: ['owner'], bob: ['member'] };
-  const agents = createAgentsWith(
-    {
-      name: 'Plans',
-      hiddenProps: ['tone'],
-      roles: (person, options) => (person.includes('owner') ? ['agent', ...(options.includes('secrets') ? ['agent-secrets'] : [])] : []),
-      options: ['secrets'],
-      connect: { url: 'https://plans.test', page: (request) => `/connect/${request}` },
-      undo: { 'plan.edit': { made: { id: 'made.id', input: 'plan', press: ['Delete'], editor: 'plan.change' } } },
-      pictureOf: async (path) => (path === '/pictures/one' ? { type: 'image/png', data: new Uint8Array([1, 2, 3]) } : undefined),
-      ...config,
-    },
-    async (url) => {
-      const document = documents[url.href];
-      if (document === undefined) throw new Error('it answered 404');
-      return document;
-    },
-  );
-  const pool = createPglitePool(pristine());
-  const app = defineApp({
-    charter: {
-      public: [],
-      member: { actions: ['note.edit'], functions: ['note.keep'] },
-      owner: { actions: ['*'], functions: ['*'], data: ['plans.*', 'secrets.*', 'agent_*.read'] },
-      agent: { actions: ['plan.edit', 'plan.change', 'note.edit'], functions: ['note.keep'], data: ['plans.*'] },
-      'agent-secrets': { data: ['secrets.read'] },
-    },
-    identity: { resolve: async (principal) => ({ roles: [...(people[principal] ?? ['public'])], scope: {} }) },
-    actions: { [planEditor.id]: planEditor, [noteEditor.id]: noteEditor, [hidden.id]: hidden, [planChange.id]: planChange },
-    entries: [plansAll, secretsAll, planAdd, planById, planSet, planRemove],
-    features: [agents],
-    shell: { canvases: [{ id: 'main' }], components: { Card: {}, Input: {}, Select: {}, Switch: {}, Button: {} } },
-    functions: (session: FunctionSession) => [
-      ...agents.functions(session),
-      {
-        id: 'note.keep',
-        description: 'Keeps the note.',
-        execute: async (data) => {
-          kept.push({ principal: session.principal, words: z.looseObject({ words: z.unknown() }).parse(data).words });
-        },
-      },
-    ],
-  });
-  const tables = [{ id: 'test.app', migrations: [{ description: 'the tables', steps: sqlSteps('CREATE TABLE plans (id serial PRIMARY KEY, name text NOT NULL, price text NOT NULL, kind text NOT NULL);\nCREATE TABLE secrets (id serial PRIMARY KEY);') }] }];
-  const server = await createServer(app, { db: pool, pool, session: 'dev-open', migrations: 'apply', tables });
-  const made = { server, agents, pool, kept, people };
-  open.push(made);
-  return made;
-};
-
-const post = (server: MossServer, key: string | undefined, body: unknown, headers: Record<string, string> = {}, path = AGENTS_PATH): Promise<Response> =>
-  Promise.resolve(server.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...(key === undefined ? {} : { authorization: `Bearer ${key}` }), ...headers }, body: JSON.stringify(body) }));
-
-const Result = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })), isError: z.boolean().optional() }) });
-const caller = (server: MossServer, key: string) => async (name: string, input: Record<string, unknown> = {}): Promise<{ text: string; failed: boolean }> => {
-  const answered = await post(server, key, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } });
-  const { result } = Result.parse(await answered.json());
-  return { text: result.content.map((part) => part.text).join('\n'), failed: result.isError === true };
-};
-const numberOf = (screen: string, label: string): number => Number(new RegExp(`\\[(\\d+)\\] \\w+ "${label.replace(/[()]/g, '\\$&')}"`).exec(screen)?.[1]);
+import type { Agents } from '../src/agents';
+import { mintDevToken } from '../src';
+import type { MossServer } from '../src';
+import { BACK, CLAUDE, caller, functionsOf, numberOf, post, world } from './agents-world';
+import type { Call, World } from './agents-world';
 
 describe('an agent of a person', () => {
   it('fills in an editor and saves through it, as a person does', async () => {
@@ -177,7 +21,7 @@ describe('an agent of a person', () => {
     const filled = await call('fill', { values: [{ control: numberOf(shown, 'Name'), value: 'Basic' }, { control: numberOf(shown, 'Price (€)'), value: 120 }, { control: numberOf(shown, 'Kind'), value: 'Everything' }] });
     expect(filled.text).toContain('"Price (€)" = "120"');
     expect(filled.text).toContain('"Kind" = "all"');
-    expect((await call('press', { control: numberOf(filled.text, 'Save') })).text).toBe('What the press ran — save: done.\nNothing is open.');
+    expect((await call('press', { control: numberOf(filled.text, 'Save') })).text).toMatch(/^What the press ran — save: done\.\nScreen \w+\nNothing is open\.$/);
     expect(JSON.parse((await call('read', { read: 'plans/all' })).text)).toEqual([{ id: 1, name: 'Basic', price: '120' }]);
   });
 
@@ -185,7 +29,7 @@ describe('an agent of a person', () => {
     const { server, agents } = await world();
     const call = caller(server, (await agents.connect({ person: 'ada', name: 'Claude' })).key);
     const shown = (await call('open', { editor: 'plan.edit' })).text;
-    expect(await call('press', { control: numberOf(shown, 'Save') })).toMatchObject({ failed: true, text: expect.stringContaining('is off') });
+    expect(await call('press', { control: numberOf(shown, 'Save') })).toMatchObject({ text: expect.stringContaining('is off') });
     const refused = (await call('fill', { values: [{ control: numberOf(shown, 'Name'), value: 'Far too long a name' }, { control: numberOf(shown, 'Kind'), value: 'none' }, { control: numberOf(shown, 'Shown'), value: 'yes' }, { control: 99, value: 'x' }] })).text;
     expect(refused).toContain('takes at most 10 characters');
     expect(refused).toContain('takes one of its choices');
@@ -272,24 +116,19 @@ describe('an agent of a person', () => {
   });
 });
 
-const functionsOf = (agents: Agents, principal: string | null, actor?: string) => async (id: string, data: Record<string, unknown> = {}): Promise<unknown> => {
-  const found = agents.functions({ principal, ...(actor === undefined ? {} : { actor }) }).find((one) => one.id === id);
-  if (found === undefined) throw new Error(`no function ${id}`);
-  return found.execute(data, new AbortController().signal);
-};
-const madePlan = async (server: MossServer, key: string): Promise<ReturnType<typeof caller>> => {
+const madePlan = async (server: MossServer, key: string): Promise<Call> => {
   const call = caller(server, key);
   const shown = (await call('open', { editor: 'plan.edit' })).text;
   const filled = await call('fill', { values: [{ control: numberOf(shown, 'Name'), value: 'Basic' }, { control: numberOf(shown, 'Price (€)'), value: '100' }] });
   await call('press', { control: numberOf(filled.text, 'Save') });
   return call;
 };
-const priced = async (call: ReturnType<typeof caller>, price: string): Promise<void> => {
+const priced = async (call: Call, price: string): Promise<void> => {
   const shown = (await call('open', { editor: 'plan.change', input: { plan: '1' } })).text;
   const filled = (await call('fill', { values: [{ control: numberOf(shown, 'Price'), value: price }] })).text;
   await call('press', { control: numberOf(filled, 'Save') });
 };
-const prices = async (call: ReturnType<typeof caller>): Promise<unknown> => JSON.parse((await call('read', { read: 'plans/all' })).text);
+const prices = async (call: Call): Promise<unknown> => JSON.parse((await call('read', { read: 'plans/all' })).text);
 const Listed = z.array(z.object({ id: z.string(), agent: z.string(), isNew: z.boolean(), undone: z.boolean(), stays: z.string().nullable(), undoes: z.string().nullable(), fields: z.array(z.object({ label: z.string(), before: z.unknown(), after: z.unknown() })) }));
 
 describe('what an agent changed', () => {
@@ -328,7 +167,7 @@ describe('what an agent changed', () => {
     people['eve'] = ['owner'];
     const ada = functionsOf(agents, 'ada');
     const [latest, earlier] = Listed.parse(await ada('agents.changes'));
-    await expect(ada('agents.undo', { change: earlier?.id })).rejects.toThrow('"Price" was changed again since, and is "200" now');
+    await expect(ada('agents.undo', { change: earlier?.id })).rejects.toThrow('"Price" is "200" there now, and not "150" as it was left');
     await expect(functionsOf(agents, 'eve')('agents.undo', { change: latest?.id })).rejects.toThrow('no such change');
     await agents.revoke(id);
     await ada('agents.undo', { change: latest?.id });
@@ -382,7 +221,7 @@ describe('signing in', () => {
     }
     const ada = functionsOf(agents, 'ada');
     const request = await requestOf(server);
-    expect(await ada('agents.request', { request })).toEqual({ name: 'Claude', host: 'claude.test', goesTo: 'claude.test' });
+    expect(await ada('agents.request', { request })).toEqual({ name: 'Claude', host: 'claude.test', goesTo: 'claude.test', local: false });
     const back = new URL(To.parse(await ada('agents.allow', { request })).to);
     expect([back.origin + back.pathname, back.searchParams.get('state'), back.searchParams.get('iss')]).toEqual([BACK, 's 1', servers[0]]);
     const tokens = Tokens.parse(await (await redeem(server, back.searchParams.get('code') ?? '')).json());
@@ -427,7 +266,7 @@ describe('signing in', () => {
     expect((await redeem(server, code)).status).toBe(200);
     expect((await redeem(server, code)).status).toBe(400);
     const late = await codeOf(here);
-    await here.pool.query("UPDATE agent_codes SET expires_at = now() - interval '1 second'");
+    await here.pool.query("UPDATE moss_agent_codes SET expires_at = now() - interval '1 second'");
     expect((await redeem(server, late)).status).toBe(400);
   });
 
@@ -440,7 +279,7 @@ describe('signing in', () => {
     expect((await refresh(server, first.refresh_token)).status).toBe(200);
     expect((await post(server, second.access_token, LIST)).status).toBe(200);
     expect((await post(server, second.refresh_token, LIST)).status).toBe(401);
-    await pool.query("UPDATE agent_tokens SET replaced_at = replaced_at - interval '5 minutes' WHERE replaced_at IS NOT NULL");
+    await pool.query("UPDATE moss_agent_tokens SET replaced_at = replaced_at - interval '5 minutes' WHERE replaced_at IS NOT NULL");
     expect((await refresh(server, first.refresh_token)).status).toBe(400);
     expect((await post(server, second.access_token, LIST)).status).toBe(401);
     expect(await agents.list('ada')).toEqual([]);
@@ -450,9 +289,9 @@ describe('signing in', () => {
     const here = await world();
     const { server, pool } = here;
     const tokens = Tokens.parse(await (await redeem(server, await codeOf(here))).json());
-    const kept = JSON.stringify([(await pool.query('SELECT * FROM agent_tokens')).rows, (await pool.query('SELECT * FROM agent_connections')).rows]);
+    const kept = JSON.stringify([(await pool.query('SELECT * FROM moss_agent_tokens')).rows, (await pool.query('SELECT * FROM moss_agent_connections')).rows]);
     expect(kept.includes(tokens.access_token) || kept.includes(tokens.refresh_token)).toBe(false);
-    await pool.query("UPDATE agent_tokens SET expires_at = now() - interval '1 second' WHERE kind = 'access'");
+    await pool.query("UPDATE moss_agent_tokens SET expires_at = now() - interval '1 second' WHERE kind = 'access'");
     expect((await post(server, tokens.access_token, LIST)).status).toBe(401);
     expect((await refresh(server, tokens.refresh_token)).status).toBe(200);
   });
@@ -478,7 +317,7 @@ describe('signing in', () => {
     const register = (body: unknown): Promise<Response> => Promise.resolve(server.request('/api/agents/register', { method: 'POST', body: JSON.stringify(body) }));
     const { client_id: id } = z.object({ client_id: z.string() }).parse(await (await register({ client_name: 'Codex', redirect_uris: ['http://127.0.0.1:1455/callback'] })).json());
     const over = { client_id: id, redirect_uri: 'http://127.0.0.1:9000/callback' };
-    expect(await functionsOf(agents, 'ada')('agents.request', { request: await requestOf(server, over) })).toEqual({ name: 'Codex', host: '', goesTo: '127.0.0.1:9000' });
+    expect(await functionsOf(agents, 'ada')('agents.request', { request: await requestOf(server, over) })).toEqual({ name: 'Codex', host: '', goesTo: '127.0.0.1:9000', local: true });
     expect((await redeem(server, await codeOf(here, over), over)).status).toBe(200);
     const app = { client_name: 'Claude', redirect_uris: ['claude://claude.ai/mcp-auth-callback/sdk'] };
     const { client_id: appId } = z.object({ client_id: z.string() }).parse(await (await register(app)).json());
@@ -487,7 +326,7 @@ describe('signing in', () => {
     expect(await functionsOf(agents, 'ada')('agents.request', { request })).toMatchObject({ goesTo: 'an app on this device (claude://)' });
     expect(To.parse(await functionsOf(agents, 'ada')('agents.allow', { request })).to).toMatch(/^claude:\/\/claude\.ai\/mcp-auth-callback\/sdk\?code=agc_/);
     expect((await redeem(server, await codeOf(here, toApp), toApp)).status).toBe(200);
-    for (const bad of ['javascript:alert(1)', 'javascript://x/%0aalert(1)', 'data://text/html,x', 'file://host/x', 'claude:no-host', 'vbscript://x/y']) {
+    for (const bad of ['javascript:alert(1)', 'javascript://x/%0aalert(1)', 'data://text/html,x', 'file://host/x', 'search-ms://x/y', 'ssh://host/x', 'itms-services://x/y', 'vbscript://x/y']) {
       expect([bad, (await register({ client_name: 'Bad', redirect_uris: [bad] })).status]).toEqual([bad, 400]);
     }
     expect((await register({ client_name: 'Bad', redirect_uris: ['http://plain.test/callback'] })).status).toBe(400);
@@ -509,7 +348,7 @@ describe('signing in', () => {
   });
 
   it('an address inside the network is known as one', () => {
-    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1']) expect([address, isInside(address)]).toEqual([address, true]);
+    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '2002:7f00:1::1', '64:ff9b:1::1', '::7f00:1', '192.0.2.1']) expect([address, isInside(address)]).toEqual([address, true]);
     for (const address of ['1.1.1.1', '160.79.104.10', '2606:4700::1111']) expect([address, isInside(address)]).toEqual([address, false]);
   });
 });

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Replay } from '../feature';
-import { RegistrationSchema, allowsRedirect, isAppAddress, registeredId } from './clients';
+import { RegistrationSchema, allowsRedirect, isAppAddress, isLoopback, registeredId } from './clients';
 import type { Clients, KnownClient } from './clients';
 import { ACCESS_MS, KEY_PREFIX, REFRESH_PREFIX, hashOf, rowsOf, secretOf } from './connections';
 import type { Connections, Tokens } from './connections';
@@ -60,7 +60,8 @@ const RefreshSchema = z.looseObject({ grant_type: z.literal('refresh_token'), re
 
 const refused = (error: string, description: string, status = 400): Answered => ({ status, body: { error, error_description: description } });
 
-export type Asking = { name: string; host: string; goesTo: string };
+// `local`: the answer goes to a program on the person's own computer, which any program there can say it is.
+export type Asking = { name: string; host: string; goesTo: string; local: boolean };
 
 export type OAuth = {
   challenge: string;
@@ -183,12 +184,13 @@ export const createOAuth = ({ url, page, clients, connections, replay, mayConnec
     asking: async (request) => {
       const { asked, client } = await read(request);
       const to = new URL(asked.redirect_uri);
-      return { name: client.name, host: client.host, goesTo: isAppAddress(to) ? `an app on this device (${to.protocol}//)` : to.host };
+      const isApp = isAppAddress(to);
+      return { name: client.name, host: client.host, goesTo: isApp ? `an app on this device (${to.protocol}//)` : to.host, local: isApp || isLoopback(to) };
     },
     allow: async (request, person, options) => {
       const { asked, client } = await read(request);
       if (!(await mayConnect(person))) throw new Error('You may not connect an assistant here.');
-      await connections.sweep();
+      connections.sweep();
       const code = secretOf('agc_');
       await replay('agents/code-add', {
         hash: hashOf(code),
@@ -203,7 +205,11 @@ export const createOAuth = ({ url, page, clients, connections, replay, mayConnec
       });
       return backTo(asked, { code });
     },
-    refuse: async (request) => backTo((await read(request)).asked, { error: 'access_denied' }),
+    refuse: async (request) => {
+      const { asked, client } = await read(request);
+      // Nobody vouches for who asked, and it was refused: an app is not opened for it.
+      return client.host === '' && isAppAddress(new URL(asked.redirect_uri)) ? { to: '' } : backTo(asked, { error: 'access_denied' });
+    },
     token: async (form) => {
       if (typeof form['resource'] === 'string' && !isHere(form['resource'])) return refused('invalid_target', 'This server answers for its own address alone.');
       const code = RedeemSchema.safeParse(form);

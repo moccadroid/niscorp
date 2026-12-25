@@ -19,6 +19,8 @@ export type MossServer = Hono<Env> & {
   principalOf: (token: string) => Promise<string | null>;
   page: (path: string) => { name: string; host: ShellHost; inputs: Record<string, Record<string, unknown>>; connect?: 'press' } | undefined;
   pages: readonly { name: string; path: string }[];
+  // Whether the page at a path is one a feature of the app keeps out of other sites' frames.
+  neverFramed?: (path: string) => boolean;
   // Builds nobody's shell once and drops it, and refuses as the boot does where the
   // functions it was given are wrong. The app calls it once it has the server and
   // before it listens: a session hook may reach for the server, and it is here that

@@ -13,8 +13,12 @@ export const labelOf = (control: Control): string => {
 };
 const label = (control: Control): string => `[${String(control.number)}] ${labelOf(control)}`;
 
-// The screen can have changed since it was shown: a number is of the screen the agent last saw.
-export const controlNow = (number: number, shown: Screen | undefined, now: Screen): Control => {
+export const rowKey = (control: Pick<Control, 'origin' | 'row'>): string => JSON.stringify([control.origin, control.row?.path]);
+
+// The screen can have changed since it was shown, by somebody else's hand: a number is what the agent saw there, or it is
+// refused. A list can have moved under it, so what is in a row is compared with the row as it was shown. `rows`: how the
+// rows are that the agent itself changed since.
+export const controlNow = (number: number, shown: Screen | undefined, now: Screen, rows: ReadonlyMap<string, string> = new Map()): Control => {
   const meant = shown?.controls.find((control) => control.number === number);
   if (meant === undefined) throw new Error(`There is no control [${String(number)}] on the screen.`);
   const isMeant = (control: Control): boolean =>
@@ -23,10 +27,15 @@ export const controlNow = (number: number, shown: Screen | undefined, now: Scree
     control.component === meant.component &&
     control.ref === meant.ref &&
     control.path === meant.path &&
-    (meant.takesValue || same(control.props['value'], meant.props['value']));
+    // What is bound to nothing is told from its likes by its value: which one it is, or what is chosen.
+    (meant.path !== undefined || same(control.props['value'], meant.props['value']));
   const alike = (screen: Screen): Control[] => screen.controls.filter(isMeant);
-  const found = alike(now)[alike(shown ?? now).indexOf(meant)];
-  if (found === undefined) throw new Error(`${label(meant)} is no longer on the screen.`);
+  const then = alike(shown ?? now);
+  const found = alike(now).length === then.length ? alike(now)[then.indexOf(meant)] : undefined;
+  const moved = found?.row !== undefined && found.row.said !== (rows.get(rowKey(meant)) ?? meant.row?.said);
+  const unsure = found?.row === undefined && then.length > 1 && now.text !== shown?.text;
+  if (moved || unsure) throw new Error(`${label(meant)} is in a list that changed since it was shown. Nothing was done with it.`);
+  if (found === undefined) throw new Error(`${label(meant)} is no longer on the screen as it was shown. Nothing was done with it.`);
   if (found.disabled) throw new Error(`${label(found)} is off and cannot be used now.`);
   return found;
 };
@@ -40,6 +49,7 @@ const chosen = (control: Control, value: unknown): unknown => {
 };
 
 const fitting = (control: Control, given: unknown): unknown => {
+  if (control.cut) throw new Error(`${label(control)} has more in it than was shown, and would lose it: the person changes it in the app.`);
   const value = chosen(control, given);
   if (control.choices !== undefined) return value;
   const { current } = control;

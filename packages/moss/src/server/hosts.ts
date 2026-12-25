@@ -31,6 +31,7 @@ export type ShellHostsDeps = {
 
 export type Hosts = {
   shells: ShellHost | undefined;
+  endShellOf: (principal: string) => void;
   pageAt: MossServer['page'];
   pages: MossServer['pages'];
   buildForNobody: () => Promise<void>;
@@ -118,6 +119,7 @@ export const buildShellHosts = (deps: ShellHostsDeps): Hosts => {
 
   return {
     shells: shells?.host,
+    endShellOf: (principal) => shells?.end(principal),
     pageAt: (path) => {
       const matched = pageRouter.match(path);
       if (matched === undefined) return undefined;

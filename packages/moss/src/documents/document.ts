@@ -20,6 +20,7 @@ export type DocumentSource = {
   visitorOf?: (request: DrawnRequest) => ShellOpening['visitor'];
   page: (path: string) => { name: string; host: DocumentHost; inputs: Record<string, Record<string, unknown>>; connect?: 'press' } | undefined;
   shells?: DocumentHost;
+  neverFramed?: (path: string) => boolean;
 };
 
 export type DocumentConfig = {
@@ -80,11 +81,14 @@ const screenInRoot = (root: string): ((screen: string) => string) | undefined =>
 
 const escapeAttribute = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
+const NEVER_FRAMED = { 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' };
+
 export const renderDocument = async (config: DocumentConfig): Promise<DrawnDocument> => {
   const { server, template, request, draw } = config;
   const tokenKey = config.tokenKey ?? DEFAULT_TOKEN_KEY;
   const root = config.root ?? DEFAULT_ROOT;
-  const undrawn: DrawnDocument = { html: template, headers: documentHeaders(null), drawn: false, principal: null };
+  const framing = server.neverFramed?.(request.path) === true ? NEVER_FRAMED : {};
+  const undrawn: DrawnDocument = { html: template, headers: { ...documentHeaders(null), ...framing }, drawn: false, principal: null };
   if (!template.includes(root)) return undrawn;
   const inRoot = screenInRoot(root);
   if (inRoot === undefined) {
@@ -126,7 +130,7 @@ export const renderDocument = async (config: DocumentConfig): Promise<DrawnDocum
     return {
       html,
       ...(head !== undefined ? { head } : {}),
-      headers: documentHeaders(principal),
+      headers: { ...documentHeaders(principal), ...framing },
       drawn: true,
       principal,
       ...(route !== undefined ? { page: route.name } : {}),

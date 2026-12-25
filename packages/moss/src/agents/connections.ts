@@ -13,6 +13,7 @@ const MINUTE = 60_000;
 export const ACCESS_MS = 60 * MINUTE;
 const REFRESH_MS = 90 * 24 * 60 * MINUTE;
 const CHANGES_KEPT_MS = 180 * 24 * 60 * MINUTE;
+const SWEPT_EVERY_MS = 60 * MINUTE;
 const USED_EVERY_MS = 5 * MINUTE;
 // Two processes of one client refresh at the same moment: the later is answered too. After that, a token used again was taken.
 const REPLACED_GRACE_MS = MINUTE;
@@ -46,6 +47,7 @@ export const hashOf = (secret: string): string => createHash('sha256').update(se
 export const secretOf = (prefix: string): string => `${prefix}${randomBytes(32).toString('base64url')}`;
 
 const inMs = (ms: number): string => new Date(Date.now() + ms).toISOString();
+export const keptSince = (): string => inMs(-CHANGES_KEPT_MS);
 
 const SHORTEST_KEY = KEY_PREFIX.length + 32;
 const checkedKey = (key: string): string => {
@@ -67,7 +69,8 @@ export type Connections = {
   byPrincipal: (principal: string) => Promise<Agent | undefined>;
   used: (id: string) => Promise<void>;
   forget: (person: string) => Promise<void>;
-  sweep: () => Promise<void>;
+  // At most once an hour, and never in the way of who asks.
+  sweep: () => void;
 };
 
 const agentOf = ({ id, person, name, options }: Omit<z.infer<typeof ConnectionRow>, 'client_id'>): Agent => ({
@@ -77,9 +80,11 @@ const agentOf = ({ id, person, name, options }: Omit<z.infer<typeof ConnectionRo
   options,
   principal: `${PRINCIPAL_PREFIX}${id}`,
 });
-export const ownAgentOf = (person: string): Agent => ({ id: null, person, name: '', options: [], principal: `${OWN_PREFIX}${person}` });
+// The options are what a person lets an assistant: they themselves have all of them.
+export const ownAgentOf = (person: string, options: readonly string[]): Agent => ({ id: null, person, name: '', options, principal: `${OWN_PREFIX}${person}` });
 
-export const createConnections = (replay: Replay): Connections => {
+export const createConnections = (replay: Replay, options: readonly string[], ended: (principal: string) => void): Connections => {
+  let sweptAt = 0;
   const connection = async (id: string): Promise<z.infer<typeof ConnectionRow> | undefined> => ConnectionRow.safeParse(rowsOf(await replay('agents/connection', { id }))[0]).data;
   const token = async (secret: string): Promise<z.infer<typeof TokenRow> | undefined> => {
     const row = TokenRow.safeParse(rowsOf(await replay('agents/token', { hash: hashOf(secret) }))[0]).data;
@@ -89,6 +94,7 @@ export const createConnections = (replay: Replay): Connections => {
     const found = await connection(id);
     if (found === undefined || (person !== undefined && found.person !== person)) return false;
     await replay('agents/revoke', { id, now: inMs(0) });
+    ended(agentOf(found).principal);
     return true;
   };
   const pair = (): { tokens: Tokens; rows: { hash: string; kind: string; expires_at: string }[] } => {
@@ -103,15 +109,15 @@ export const createConnections = (replay: Replay): Connections => {
   };
 
   return {
-    connect: async ({ person, name, key: given, options = [] }) => {
+    connect: async ({ person, name, key: given, options: allowed = [] }) => {
       const key = given === undefined ? secretOf(KEY_PREFIX) : checkedKey(given);
       const id = randomUUID();
-      await replay('agents/connect', { id, person, name, client_id: '', client_host: '', options, connected_at: inMs(0), tokens: [{ hash: hashOf(key), kind: 'key', expires_at: null }] });
+      await replay('agents/connect', { id, person, name, client_id: '', client_host: '', options: allowed, connected_at: inMs(0), tokens: [{ hash: hashOf(key), kind: 'key', expires_at: null }] });
       return { id, key };
     },
-    grant: async ({ person, client, options }) => {
+    grant: async ({ person, client, options: allowed }) => {
       const { tokens, rows } = pair();
-      await replay('agents/connect', { id: randomUUID(), person, name: client.name, client_id: client.id, client_host: client.host, options, connected_at: inMs(0), tokens: rows });
+      await replay('agents/connect', { id: randomUUID(), person, name: client.name, client_id: client.id, client_host: client.host, options: allowed, connected_at: inMs(0), tokens: rows });
       return tokens;
     },
     refresh: async (secret, clientId, mayStill) => {
@@ -129,7 +135,7 @@ export const createConnections = (replay: Replay): Connections => {
       await replay('agents/tokens-add', { connection: of.id, tokens: rows });
       return tokens;
     },
-    setOptions: async (id, person, options) => rowsOf(await replay('agents/options-set', { id, person, options })).length > 0,
+    setOptions: async (id, person, allowed) => rowsOf(await replay('agents/options-set', { id, person, options: allowed })).length > 0,
     revokeToken: async (secret) => {
       const kept = await token(secret);
       if (kept !== undefined) await revoke(kept.connection);
@@ -139,7 +145,7 @@ export const createConnections = (replay: Replay): Connections => {
       z
         .array(ConnectionRow)
         .parse(rowsOf(await replay('agents/connections-of', { person })))
-        .map(({ id, name, client_host: host, options, connected_at: connectedAt, last_used_at: lastUsedAt }) => ({ id, person, name, host, options, connectedAt, lastUsedAt })),
+        .map(({ id, name, client_host: host, options: allowed, connected_at: connectedAt, last_used_at: lastUsedAt }) => ({ id, person, name, host, options: allowed, connectedAt, lastUsedAt })),
     byKey: async (key) => {
       const kept = await token(key);
       if (kept === undefined || kept.kind === 'refresh') return undefined;
@@ -147,14 +153,20 @@ export const createConnections = (replay: Replay): Connections => {
       return of === undefined ? undefined : agentOf(of);
     },
     byPrincipal: async (principal) => {
-      if (principal.startsWith(OWN_PREFIX)) return ownAgentOf(principal.slice(OWN_PREFIX.length));
+      if (principal.startsWith(OWN_PREFIX)) return ownAgentOf(principal.slice(OWN_PREFIX.length), options);
       const id = z.uuid().safeParse(principal.slice(PRINCIPAL_PREFIX.length));
       const of = id.success ? await connection(id.data) : undefined;
       return of === undefined ? undefined : agentOf(of);
     },
     used: async (id) => void (await replay('agents/used', { id, now: inMs(0), before: inMs(-USED_EVERY_MS) })),
     forget: async (person) => void (await replay('agents/forget', { person })),
-    sweep: async () => void (await replay('agents/sweep', { now: inMs(0), changes_before: inMs(-CHANGES_KEPT_MS) })),
+    sweep: () => {
+      if (Date.now() - sweptAt < SWEPT_EVERY_MS) return;
+      sweptAt = Date.now();
+      replay('agents/sweep', { now: inMs(0), kept_since: keptSince() }).catch((error: unknown) => {
+        console.error('[moss:agents] what has run out could not be deleted, and is tried again in an hour:', error);
+      });
+    },
   };
 };
 

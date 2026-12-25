@@ -124,5 +124,7 @@ export type OwnedShellHost = {
   host: ShellHost;
   adopt: () => void;
   adoptFor: (principal: string) => void;
+  // Ends the kept shell of a principal, at once: the next one is built anew.
+  end: (principal: string) => void;
   stop: () => void;
 };

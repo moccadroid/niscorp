@@ -39,9 +39,11 @@ const Open = z
     input: z.record(z.string(), z.unknown()).nullish().describe('What it is opened with, by the fields list_editors gives for it: which existing thing, or that it is a new one.'),
   })
   .strict();
-const Control = z.number().int().describe('The number in [brackets] on the screen last shown.');
+const Shown = z.string().describe('The name of the screen the numbers are of: what the last answer says after "Screen".');
+const Control = z.number().int().describe('The number in [brackets] on that screen.');
 const Fill = z
   .object({
+    screen: Shown,
     values: z
       .array(
         z.object({
@@ -50,10 +52,11 @@ const Fill = z
         }),
       )
       .min(1)
+      .max(100)
       .describe('Filled in this order.'),
   })
   .strict();
-const Press = z.object({ control: Control }).strict();
+const Press = z.object({ screen: Shown, control: Control }).strict();
 const Look = z.object({ pictures: z.array(z.string()).min(1).max(8).describe('The paths of pictures, as the screen last shown says them: /media/….') }).strict();
 const Undo = z.object({ change: z.string().describe('The id of a change, as changes gives it.') }).strict();
 
@@ -154,10 +157,16 @@ const deskTools = ({ desk }: ToolsDeps): readonly Tool[] => [
   {
     name: 'fill',
     title: 'Fill in fields',
-    description: 'Fills in fields of the open editor and shows it again. Most editors keep nothing until their Save is pressed; a switch or a choice in a list can take effect at once.',
+    description:
+      'Fills in fields of the open editor and shows it again, as a screen with a new name. Most editors keep nothing until their Save is pressed; ' +
+      'a switch or a choice in a list can take effect at once, and the answer says so. ' +
+      'One call at a time: every answer has a new screen, and numbers of an older one are refused.',
     readOnly: false,
     input: Fill,
-    run: async (agent, input) => words(await desk.fill(agent, Fill.parse(input).values)),
+    run: async (agent, input) => {
+      const { screen, values } = Fill.parse(input);
+      return words(await desk.fill(agent, screen, values));
+    },
   },
   {
     name: 'press',
@@ -167,7 +176,10 @@ const deskTools = ({ desk }: ToolsDeps): readonly Tool[] => [
       'and where something is wrong the editor stays open and says what. Before one that archives, deletes, publishes or sends, ask the person.',
     readOnly: false,
     input: Press,
-    run: async (agent, input) => words(await desk.press(agent, Press.parse(input).control)),
+    run: async (agent, input) => {
+      const { screen, control } = Press.parse(input);
+      return words(await desk.press(agent, screen, control));
+    },
   },
 ];
 
@@ -181,7 +193,7 @@ const lookTool = ({ desk }: ToolsDeps, pictureOf: PictureOf): Tool => ({
     const { pictures } = Look.parse(input);
     const looked = await Promise.all(
       pictures.map(async (path): Promise<Content[]> => {
-        const picture = desk.shows(agent, path) ? await pictureOf(path, agent.person) : undefined;
+        const picture = desk.picturesOf(agent).has(path) ? await pictureOf(path, agent.person) : undefined;
         if (picture === undefined || !/^image\/(jpeg|png|webp|gif)$/.test(picture.type)) return words(`${path}: there is no such picture on the screen.`);
         if (picture.data.byteLength > LARGEST_PICTURE) return words(`${path}: the picture is too large to show here.`);
         return [...words(path), { type: 'image', data: Buffer.from(picture.data).toString('base64'), mimeType: picture.type }];
@@ -195,17 +207,17 @@ const changeTools = ({ changes }: ToolsDeps): readonly Tool[] => [
   {
     name: 'changes',
     title: 'List changes',
-    description: 'Lists what this person’s assistants changed here, the newest first: each with its id, what it was before and after, and whether it can be undone.',
+    description: 'Lists what you changed here, the newest 100 first: each with its id, what it was before and after, and whether it can be undone.',
     readOnly: true,
     input: Nothing,
-    run: async (agent) => words((await changes.list(agent.person)).map(changeAsText).join('\n') || 'Nothing was changed yet.'),
+    run: async (agent) => words((await changes.list(agent.person, agent.id ?? undefined)).map(changeAsText).join('\n') || 'Nothing was changed yet.'),
   },
   {
     name: 'undo',
     title: 'Undo a change',
     description:
       'Undoes one change of the list: fills its editor in as it was before and saves it, or takes away what was made. ' +
-      'Refused where what it changed was changed again since. It opens the editor in place of whatever was open.',
+      'Refused where what it changed is not as it was left. It opens the editor in place of whatever was open.',
     readOnly: false,
     input: Undo,
     run: async (agent, input) => words(`Undone: ${changeAsText(await changes.undo(agent, Undo.parse(input).change))}`),

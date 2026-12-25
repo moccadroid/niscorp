@@ -100,7 +100,16 @@ export const assembleServer = async (deps: ServerDeps): Promise<MossServer> => {
   }
 };
 
-const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerDeps, stops: Stop[]): Promise<MossServer> => {
+// A principal that acts for a person comes with a credential of the feature that made it. A session that names one was
+// signed in under a name somebody chose.
+const refusingActing =
+  (session: SessionVerifier, identity: Pick<Identity, 'isActing'>): SessionVerifier =>
+  async (token) => {
+    const principal = await session(token);
+    return principal !== null && identity.isActing(principal) ? null : principal;
+  };
+
+const assemble = async ({ app, runtime, session: given, revokeSessions, data }: ServerDeps, stops: Stop[]): Promise<MossServer> => {
   const saved = savedRowsOver(await data.artifactEntries(SAVE_ENTRIES, SAVE_ROW_RULES), data.grammars);
   const running = await buildRunningManifest(app, data, saved);
   stops.push(running.stop);
@@ -119,6 +128,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const identity = buildIdentity(app, runtime, data);
   stops.push(identity.stop);
   stops.push(identity.stopTold);
+  const session = refusingActing(given, identity);
   const remembered = rememberedOf(runtime, session);
   const lookUp = remembered?.lookUp ?? session;
   // The socket is built last: a sign-out before then has no connection to ask about.
@@ -168,7 +178,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const operator = operatorPrefix(runtime);
   // The features mount their routes before the operator prefix is mounted: a
   // prefix's routes are taken when it is mounted.
-  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, shells: hosts.shells, wire, running, data });
+  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, shells: hosts.shells, endShellOf: hosts.endShellOf, wire, running, data });
   server.route('/operator', operator);
   subscribeReactions({ app, onWrite: data.onWrite, deliver: signals.deliver });
 
@@ -192,6 +202,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
     principalOf: async (token: string) => lookUp(token),
     page: hosts.pageAt,
     pages: hosts.pages,
+    neverFramed: (path: string) => registered.neverFramed.some((start) => path.startsWith(start)),
     checkFunctions: hosts.buildForNobody,
     ...(hosts.shells !== undefined ? { shells: hosts.shells } : {}),
     refresh: running.refresh,

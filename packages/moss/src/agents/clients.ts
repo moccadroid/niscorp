@@ -24,17 +24,27 @@ for (const [net, bits] of [
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
   ['224.0.0.0', 3],
 ] as const) {
   inside.addSubnet(net, bits, 'ipv4');
 }
 for (const [net, bits] of [
-  ['::', 127],
+  ['::', 96],
   ['64:ff9b::', 96],
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 23],
+  ['2001:db8::', 32],
+  ['2002::', 16],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10],
   ['ff00::', 8],
 ] as const)
   inside.addSubnet(net, bits, 'ipv6');
@@ -52,10 +62,11 @@ const outsideOnly: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-// A stranger names the address, so it is asked as one: https to a public address, no redirect, little and soon.
+// A stranger names the address, so it is asked as one: https to a public address, no redirect, little and soon, and on a
+// connection of its own — one the app already has open to that name was never asked where it goes.
 export const fetchDocument: FetchDocument = (url) =>
   new Promise((resolve, reject) => {
-    const request = get(url, { lookup: outsideOnly, headers: { accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_MS) }, (response) => {
+    const request = get(url, { agent: false, lookup: outsideOnly, headers: { accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_MS) }, (response) => {
       if (response.statusCode !== 200) {
         response.destroy();
         reject(new Error(`it answered ${String(response.statusCode)}`));
@@ -81,13 +92,13 @@ export const fetchDocument: FetchDocument = (url) =>
   });
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
-const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
+export const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
 
-// Schemes a browser acts on itself, or that reach into this computer: never an app's own.
-const NO_APP = /^(https?|wss?|ftp|file|filesystem|blob|data|javascript|vbscript|about|view-source|chrome|chrome-extension|moz-extension|resource|mailto|tel|sms|facetime|intent|ms-[a-z.-]*):$/;
-
-// An app on somebody's computer or phone is answered at a scheme of its own (RFC 8252, 7.1): `claude://…`.
-export const isAppAddress = (url: URL): boolean => !NO_APP.test(url.protocol) && url.host !== '';
+// An app on somebody's computer or phone is answered at a scheme of its own: one that is a name of its maker's turned
+// round (RFC 8252, 7.1: `com.example.app://`), or one of these. Any other scheme could be whatever this computer opens.
+const APPS = ['chatgpt:', 'claude:', 'codex:', 'cursor:', 'raycast:', 'vscode:', 'vscode-insiders:', 'windsurf:', 'zed:'];
+const MAKERS_OWN = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+:$/;
+export const isAppAddress = (url: URL): boolean => APPS.includes(url.protocol) || MAKERS_OWN.test(url.protocol);
 
 const isRedirect = (address: string): boolean => {
   if (!URL.canParse(address)) return false;
@@ -109,7 +120,11 @@ export const allowsRedirect = (client: Pick<KnownClient, 'redirects'>, address: 
   );
 };
 
-const name = z.string().trim().min(1).max(100);
+// What a client calls itself is read by the person who lets it in: no line breaks, and nothing that turns the writing round.
+const name = z
+  .string()
+  .transform((said) => said.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim())
+  .pipe(z.string().min(1).max(100));
 const redirects = z.array(z.string().max(2000)).min(1).max(20);
 const DocumentSchema = z.looseObject({ client_id: z.string(), client_name: name.optional(), redirect_uris: redirects });
 const RegisteredSchema = z.object({ n: name, r: redirects }).strict();
@@ -141,8 +156,9 @@ export const createClients = (fetched: FetchDocument): Clients => {
     if (url.protocol !== 'https:' || url.pathname === '/' || url.hash !== '' || url.username !== '' || url.password !== '' || isIP(url.hostname.replace(/^\[|\]$/g, '')) !== 0) {
       throw new Error('This assistant does not say who it is in a way that can be checked.');
     }
-    const document = await fetched(url).catch((error: unknown) => {
-      throw new Error(`This assistant says who it is at ${url.host}, and that could not be read: ${error instanceof Error ? error.message : String(error)}.`);
+    // Why is not said: a stranger would learn which names inside there are.
+    const document = await fetched(url).catch(() => {
+      throw new Error(`This assistant says who it is at ${url.host}, and that could not be read.`);
     });
     const said = DocumentSchema.safeParse(document);
     if (!said.success || said.data.client_id !== id) throw new Error(`What ${url.host} says of this assistant is not about it.`);

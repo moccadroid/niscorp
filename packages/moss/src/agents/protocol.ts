@@ -7,6 +7,9 @@ const STATELESS = '2026-07-28';
 const WITH_HANDSHAKE = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SUPPORTED = [STATELESS, ...WITH_HANDSHAKE];
 
+const BATCHES = '2025-03-26';
+const MOST_AT_ONCE = 20;
+
 const VERSION_KEY = 'io.modelcontextprotocol/protocolVersion';
 const SERVER_KEY = 'io.modelcontextprotocol/serverInfo';
 
@@ -19,7 +22,7 @@ const RequestSchema = z.looseObject({
   params: z.looseObject({ _meta: z.looseObject({ [VERSION_KEY]: z.string().optional() }).optional() }).optional(),
 });
 const InitializeSchema = z.looseObject({ protocolVersion: z.string() });
-const CallSchema = z.looseObject({ name: z.string(), arguments: z.record(z.string(), z.unknown()).optional() });
+const CallSchema = z.looseObject({ name: z.string(), arguments: z.record(z.string(), z.unknown()).nullish() });
 
 export type Answer = { status: number; body?: unknown };
 
@@ -31,6 +34,12 @@ const failure = (status: number, id: string | number | undefined, code: number, 
   status,
   body: { jsonrpc: '2.0', ...(id === undefined ? {} : { id }), error: { code, message, ...(data === undefined ? {} : { data }) } },
 });
+
+// A name that is not plain in a header comes as `=?base64?…?=`.
+const namedIn = (header: string | undefined): string | undefined => {
+  const coded = /^=\?base64\?(.*)\?=$/.exec(header ?? '')?.[1];
+  return coded === undefined ? header : Buffer.from(coded, 'base64').toString('utf8');
+};
 
 const words = (error: unknown): string => {
   if (error instanceof z.ZodError) return error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ');
@@ -81,13 +90,7 @@ export const createProtocol = ({ name, version, instructions, tools }: ProtocolD
     return failure(stateless ? 404 : 200, id, CODES.method, `There is no method "${method}".`);
   };
 
-  return async (agent, text, header) => {
-    let body: unknown;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      return failure(400, undefined, CODES.parse, 'The body is not JSON.');
-    }
+  const one = async (agent: Agent, body: unknown, header: (name: string) => string | undefined): Promise<Answer> => {
     const parsed = RequestSchema.safeParse(body);
     if (!parsed.success) return failure(400, undefined, CODES.request, words(parsed.error));
     const { id, method, params = {} } = parsed.data;
@@ -103,6 +106,26 @@ export const createProtocol = ({ name, version, instructions, tools }: ProtocolD
     if (stateless && (inHeader !== inMeta || header('mcp-method') !== method)) {
       return failure(400, id, CODES.header, 'The headers MCP-Protocol-Version and Mcp-Method say what the request says.');
     }
+    if (stateless && method === 'tools/call' && namedIn(header('mcp-name')) !== params['name']) return failure(400, id, CODES.header, 'The header Mcp-Name says which tool the request calls.');
     return answer(agent, { id, method, params, stateless });
+  };
+
+  return async (agent, text, header) => {
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return failure(400, undefined, CODES.parse, 'The body is not JSON.');
+    }
+    if (!Array.isArray(body)) return one(agent, body, header);
+    // Several in one are of 2025-03-26 alone.
+    const asked = header('mcp-protocol-version') ?? BATCHES;
+    if (asked !== BATCHES || body.length === 0 || body.length > MOST_AT_ONCE) return failure(400, undefined, CODES.request, 'One request at a time.');
+    const answers: unknown[] = [];
+    for (const each of body) {
+      const { body: said } = await one(agent, each, header);
+      if (said !== undefined) answers.push(said);
+    }
+    return answers.length === 0 ? { status: 202 } : { status: 200, body: answers };
   };
 };

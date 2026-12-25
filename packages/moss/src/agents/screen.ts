@@ -17,11 +17,19 @@ export type Control = {
   current: unknown;
   choices: readonly Choice[] | undefined;
   disabled: boolean;
+  // A password: said to be there, never what it is.
+  secret: boolean;
+  // Its value was too long to be shown whole.
+  cut: boolean;
+  // The row of a list it is in, by its place in the data and by what the row is.
+  row: { path: string; said: string } | undefined;
 };
 
-export type Screen = { text: string; controls: readonly Control[] };
+// `pictures`: every address the screen itself shows, and none that was typed into it.
+export type Screen = { text: string; controls: readonly Control[]; pictures: ReadonlySet<string> };
 
 const LONGEST_PROP = 300;
+const LONGEST_VALUE = 20_000;
 const NAMES = ['label', 'title', 'text', 'heading', 'name'];
 const ON = ['on', 'checked'];
 
@@ -39,16 +47,41 @@ const choicesIn = (options: unknown): Choice[] | undefined => {
   return choices;
 };
 
-const said = (value: unknown): string => {
+const said = (value: unknown, longest = LONGEST_PROP): string => {
   const text = JSON.stringify(value) ?? '';
-  return text.length > LONGEST_PROP ? `${text.slice(0, LONGEST_PROP)}…` : text;
+  return text.length > longest ? `${text.slice(0, longest)}…` : text;
+};
+
+const valueLine = (control: Control): string => {
+  if (control.secret) return '= (not shown)';
+  return `= ${said(control.current ?? null, LONGEST_VALUE)}${control.cut ? ' (cut: too long to change here)' : ''}`;
+};
+
+const rowOf = (data: unknown, path: string | undefined): Control['row'] => {
+  const row = /^(.*\.\d+)(\.|$)/.exec(path ?? '')?.[1];
+  return row === undefined ? undefined : { path: row, said: JSON.stringify(at(data, row)) ?? '' };
+};
+
+const textsIn = (value: unknown): string[] => {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(textsIn);
+  return isRecord(value) ? Object.values(value).flatMap(textsIn) : [];
 };
 
 const isSaid = (value: unknown): boolean => value !== undefined && value !== null && value !== '' && value !== false && typeof value !== 'function';
 
 const nameOf = (props: Readonly<Record<string, unknown>>): string | undefined => NAMES.find((name) => typeof props[name] === 'string' && props[name] !== '');
 
-type Reading = { canvas: string; origin: string | undefined; depth: number; dataOf: (origin: string) => unknown; lines: string[]; controls: Control[]; hidden: readonly string[] };
+type Reading = {
+  canvas: string;
+  origin: string | undefined;
+  depth: number;
+  dataOf: (origin: string) => unknown;
+  lines: string[];
+  controls: Control[];
+  pictures: Set<string>;
+  hidden: readonly string[];
+};
 
 const controlOf = (node: RenderComponentNode, reading: Reading): Control | undefined => {
   const { props, model } = node;
@@ -56,7 +89,9 @@ const controlOf = (node: RenderComponentNode, reading: Reading): Control | undef
   if (ref === undefined) return undefined;
   const on = ON.find((name) => typeof props[name] === 'boolean');
   const choices = choicesIn(props['options']);
-  const bound = model === undefined || reading.origin === undefined ? undefined : at(reading.dataOf(reading.origin), model.path);
+  const data = model === undefined || reading.origin === undefined ? undefined : reading.dataOf(reading.origin);
+  const current = (model === undefined ? undefined : at(data, model.path)) ?? (on === undefined ? props['value'] : props[on]);
+  const secret = props['type'] === 'password' || node.name === 'Password';
   return {
     number: reading.controls.length + 1,
     canvas: reading.canvas,
@@ -66,9 +101,12 @@ const controlOf = (node: RenderComponentNode, reading: Reading): Control | undef
     ref,
     path: model?.path,
     takesValue: model !== undefined || on !== undefined || choices !== undefined,
-    current: bound ?? (on === undefined ? props['value'] : props[on]),
+    current,
     choices,
     disabled: props['disabled'] === true || props['readOnly'] === true,
+    secret,
+    cut: (JSON.stringify(current) ?? '').length > LONGEST_VALUE,
+    row: rowOf(data, model?.path),
   };
 };
 
@@ -85,7 +123,7 @@ const lineOf = (node: RenderComponentNode, control: Control | undefined, hidden:
     ...(control === undefined ? [] : [`[${String(control.number)}]`]),
     node.name,
     ...(name === undefined ? [] : [said(props[name])]),
-    ...(control?.takesValue === true ? [`= ${said(control.current ?? null)}`] : []),
+    ...(control?.takesValue === true ? [valueLine(control)] : []),
     ...(control?.choices === undefined ? [] : [choicesLine(control.choices)]),
     ...(control?.disabled === true ? ['(off)'] : []),
     ...rest.map(([key, value]) => `${key}=${said(value)}`),
@@ -118,6 +156,7 @@ const readNode = (node: RenderNode, reading: Reading): void => {
   }
   const control = controlOf(node, reading);
   if (control !== undefined) reading.controls.push(control);
+  for (const [prop, value] of Object.entries(node.props)) if (control?.takesValue !== true || prop !== 'value') for (const text of textsIn(value)) reading.pictures.add(text);
   const line = lineOf(node, control, reading.hidden);
   if (line !== undefined) say(line);
   const inside = line === undefined ? reading : { ...reading, depth: reading.depth + 1 };
@@ -128,14 +167,15 @@ const readNode = (node: RenderNode, reading: Reading): void => {
 export const readScreen = (shell: Shell, hidden: readonly string[] = []): Screen => {
   const lines: string[] = [];
   const controls: Control[] = [];
+  const pictures = new Set<string>();
   const dataOf = (origin: string): unknown => shell.getRuntime(origin)?.getData();
   // The frame places the canvases, and is drawn for what it binds.
   shell.flattenRenderTree(shell.getShellRenderTree());
   for (const [canvas, state] of Object.entries(shell.getState().canvases)) {
     if (state.stack.length === 0) continue;
     lines.push(`— ${canvas}: ${state.active?.definitionId ?? ''}`);
-    const reading: Reading = { canvas, origin: state.active?.id, depth: 0, dataOf, lines, controls, hidden };
+    const reading: Reading = { canvas, origin: state.active?.id, depth: 0, dataOf, lines, controls, pictures, hidden };
     for (const node of canvasTreeOf(shell, canvas)) readNode(node, reading);
   }
-  return { text: lines.join('\n'), controls };
+  return { text: lines.join('\n'), controls, pictures };
 };
