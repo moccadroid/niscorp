@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Replay } from '../feature';
 import { keptSince, rowsOf } from './connections';
 import type { Agent } from './connections';
+import { storable } from './storable';
 import type { Made, PutBack, UndoWays } from './desk';
 
 const FieldSchema = z.object({ key: z.string().nullable(), label: z.string(), before: z.unknown(), after: z.unknown(), said: z.object({ before: z.unknown(), after: z.unknown() }).optional() });
@@ -90,14 +91,23 @@ export const createChanges = ({ replay, undo: ways, putBack }: ChangesDeps): Cha
   };
 
   const record: Changes['record'] = async (agent, made, undoes) => {
-    await replay('agents/change-add', {
+    const row = {
       ...made,
+      pressed_on: storable(made.pressed_on),
+      input: storable(made.input),
+      fields: storable(made.fields),
+      thing: storable(made.thing),
       id: undoes?.id ?? randomUUID(),
       connection: agent.id,
       person: agent.person,
       agent: agent.name,
       undoes: undoes?.change ?? null,
       at: new Date().toISOString(),
+    };
+    // That something was changed is kept, whatever is wrong with what it was: nobody keeps a change out of the list.
+    await replay('agents/change-add', row).catch(async (error: unknown) => {
+      console.error('[moss:agents] a change could not be kept with its fields, and is kept without them:', error);
+      await replay('agents/change-add', { ...row, thing: '', pressed_on: null, input: null, fields: [] });
     });
   };
 

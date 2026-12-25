@@ -6,11 +6,12 @@ import { controlNow, fillOf, labelOf, pressOfControl, rowKey } from './controls'
 import type { PressOf, Sent } from './controls';
 import { listen, outcomesAsText, sends } from './outcomes';
 import type { Listening, Ran } from './outcomes';
+import { at, isFunction, isId, opensNew, opensOf } from './definitions';
 import { putBack } from './put-back';
 import { readScreen } from './screen';
 import type { Control, Screen } from './screen';
-import { changedField, controlAt, fieldOf, fieldsOf, lostOf, same, thingOf, track } from './tracking';
-import type { ChangedField, Touched } from './tracking';
+import { changedField, controlAt, fieldOf, fieldsOf, forgetMoved, lostOf, same, see, thingOf, track } from './tracking';
+import type { ChangedField, Seen, Touched } from './tracking';
 
 const WAIT_MS = 20_000;
 // What is not done by then is listened to for this much longer: nova gives an endpoint 30 seconds.
@@ -50,7 +51,7 @@ export type DeskConfig = {
 };
 
 export type DeskDeps = DeskConfig &
-  Pick<FeatureSeams, 'openShell' | 'endShell' | 'onWrite' | 'resolveIdentity' | 'grantedActionIds' | 'actions'> & {
+  Pick<FeatureSeams, 'openShell' | 'endShell' | 'onWrite' | 'scopeOf' | 'resolveIdentity' | 'grantedActionIds' | 'actions'> & {
     inner: InnerTokens;
     record: (agent: Agent, made: Made) => Promise<void>;
     // How long an answer waits for what it started.
@@ -65,7 +66,8 @@ export type Desk = {
   open: (agent: Agent, editor: string, input: Record<string, unknown>) => Promise<string>;
   fill: (agent: Agent, screen: string, values: readonly { control: number; value: unknown }[]) => Promise<string>;
   press: (agent: Agent, screen: string, control: number) => Promise<string>;
-  picturesOf: (agent: Agent) => ReadonlySet<string>;
+  // Whether a picture is on the screen last shown, and not because its address was typed there.
+  shows: (agent: Agent, picture: string) => boolean;
   putBack: (agent: Agent, change: Made) => Promise<PutBack>;
   close: (principal: string) => Promise<void>;
 };
@@ -77,34 +79,32 @@ type Seat = {
   turn: Promise<unknown>;
   at: number;
   touched: Touched;
+  seen: Seen;
+  // What the agent filled in: an address among it is on the screen because it was typed.
+  typed: Set<string>;
   inputs: Map<string, Record<string, unknown> | null>;
   saved: Set<string>;
 };
+const emptySeat = (id: string, at: number): Seat => ({
+  shown: undefined,
+  id,
+  turn: Promise.resolve(),
+  at,
+  touched: new Map(),
+  seen: new Map(),
+  typed: new Set(),
+  inputs: new Map(),
+  saved: new Set(),
+});
+
 export type Work = { seat: Seat; open: OpenShell; agent: Agent; late: Promise<unknown>[]; waitMs: number };
 export type Acted = { ran: Ran[]; made: Made[]; idle: boolean };
-
-const isNew = (value: unknown): boolean => value === undefined || value === null || value === '' || value === 'new';
-const isId = (value: unknown): boolean => typeof value === 'number' || (typeof value === 'string' && value !== '');
-
-const at = (data: unknown, path: string): unknown => path.split('.').reduce<unknown>((into, key) => (into !== null && typeof into === 'object' ? Reflect.get(into, key) : undefined), data);
-
-// Opened for something new, as far as its input says: what it could be told to open was left out, or is said to be new.
-const opensNew = (definition: ActionDefinition, input: Record<string, unknown>): boolean => {
-  const known = Object.keys(definition.input?.['properties'] ?? {});
-  const given = known.filter((key) => Object.hasOwn(input, key));
-  return known.length > 0 && (given.length === 0 || given.some((key) => isNew(input[key])));
-};
-
-// The actions a press of a control opens, as its action says it.
-const opensOf = (definition: ActionDefinition | undefined, ref: string): string[] =>
-  (definition?.triggers ?? [])
-    .filter((trigger) => 'ref' in trigger && trigger.ref === ref)
-    .flatMap((trigger) => [...JSON.stringify(trigger).matchAll(/"push":\{[^{}]*?"action":"([^"$]+)"/g)].flatMap((found) => (found[1] === undefined ? [] : [found[1]])));
 
 export type Hands = {
   screenOf: (work: Work) => Screen;
   activeOf: (work: Work) => string;
-  openEditor: (work: Work, editor: string, input: Record<string, unknown>) => Promise<unknown>;
+  // Answers what opening it wrote, which is nothing as a rule.
+  openEditor: (work: Work, editor: string, input: Record<string, unknown>) => Promise<Made[]>;
   fillNow: (work: Work, control: Control, value: unknown) => Promise<Acted>;
   pressNow: (work: Work, control: Control) => Promise<Acted>;
 };
@@ -115,7 +115,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
   const seatOf = (principal: string): Seat => {
     const now = Date.now();
     for (const [other, seat] of seats) if (now - seat.at > SEAT_KEPT_MS) seats.delete(other);
-    const seat = seats.get(principal) ?? { shown: undefined, id: newId(), turn: Promise.resolve(), at: now, touched: new Map(), inputs: new Map(), saved: new Set() };
+    const seat = seats.get(principal) ?? emptySeat(newId(), now);
     seat.at = now;
     seats.set(principal, seat);
     return seat;
@@ -146,8 +146,9 @@ export const createDesk = (deps: DeskDeps): Desk => {
     const idle = work.late.length === 0 && (await open.idle(work.waitMs));
     const screen = screenOf(work);
     const here = new Set(Object.values(open.shell.getState().canvases).flatMap((canvas) => canvas.stack.map((instance) => instance.id)));
-    for (const known of [seat.touched, seat.inputs]) for (const origin of [...known.keys()]) if (!here.has(origin)) known.delete(origin);
+    for (const known of [seat.touched, seat.seen, seat.inputs]) for (const origin of [...known.keys()]) if (!here.has(origin)) known.delete(origin);
     for (const origin of [...seat.saved]) if (!here.has(origin)) seat.saved.delete(origin);
+    see(seat.seen, screen);
     seat.shown = screen;
     seat.id = newId();
     return [
@@ -159,29 +160,36 @@ export const createDesk = (deps: DeskDeps): Desk => {
     ].join('\n');
   };
 
-  const savedFields = (touched: Touched, writer: Ran, seen: Screen): ChangedField[] => {
-    const its = [...(touched.get(writer.origin) ?? [])].filter(([, { before, last }]) => !same(before, last));
-    const sent = its.filter(([, { path }]) => sends(writer, path));
-    const saved = sent.length > 0 ? sent : its;
-    for (const [key] of saved) touched.get(writer.origin)?.delete(key);
-    return saved.map(([key, { label, before, last, kept, choices }]) =>
-      changedField({ key, label, kept, choices }, before, fieldsOf(seen, writer.origin).find((field) => field.key === key)?.value ?? last));
+  // Of a press, everything the agent changed in the editor since it was last saved: a form can hand a field on under another
+  // name. Of a choice that takes effect at once, what was sent with it besides. What was surely sent is done with; the
+  // rest can be saved later still, and is told then too.
+  const savedFields = (touched: Touched, writers: readonly Ran[], seen: Screen, isFill: boolean): ChangedField[] => {
+    const [first] = writers;
+    if (first === undefined) return [];
+    const its = touched.get(first.origin);
+    return [...(its ?? [])].flatMap(([key, { label, path, before, last, kept, choices }]) => {
+      const sent = writers.map((writer) => sends(writer, path));
+      if (isFill && sent.every((one) => one === 'no')) return [];
+      if (sent.includes('yes')) its?.delete(key);
+      const now = fieldsOf(seen, first.origin).find((field) => field.key === key)?.value ?? last;
+      return same(before, now) ? [] : [changedField({ key, label, kept, choices }, before, now)];
+    });
   };
 
-  const madeBy = ({ seat }: Work, writer: Ran, heard: Listening, control: Control, sent: Sent | undefined, seen: { before: Screen; after: Screen }): Made | undefined => {
+  const madeBy = ({ seat }: Work, writers: readonly Ran[], heard: Listening, control: Control, sent: Sent | undefined, seen: { before: Screen; after: Screen }): Made[] => {
+    const [writer] = writers;
+    if (writer?.definition === undefined) return [];
     const { origin, definition } = writer;
-    if (definition === undefined) return undefined;
     const filled = sent === undefined ? undefined : fieldOf(seen.before, control);
     if (filled !== undefined) seat.touched.get(origin)?.delete(filled.key);
     const now = filled === undefined || control.origin === undefined ? undefined : controlAt(seen.after, control.origin, filled.key)?.current;
-    const fields =
-      filled === undefined
-        ? savedFields(seat.touched, writer, seen.before)
-        : [changedField(filled, filled.value, same(now, filled.value) || now === undefined ? sent?.event['payload'] : now)];
+    const own = filled === undefined ? [] : [changedField(filled, filled.value, same(now, filled.value) || now === undefined ? sent?.event['payload'] : now)];
+    const fields = [...savedFields(seat.touched, writers, seen.before, filled !== undefined), ...own];
 
     const input = seat.inputs.get(origin);
     const way = deps.undo?.[definition.id]?.made;
-    const fresh = input !== undefined && input !== null && !seat.saved.has(origin) && opensNew(definition, input);
+    const inserted = writers.some((one) => one.inserted);
+    const fresh = input !== undefined && input !== null && !seat.saved.has(origin) && opensNew(way, input, inserted);
     const found = way === undefined ? undefined : at(heard.dataAfter(origin), way.id);
     const made = fresh && way !== undefined && isId(found) && !isId(at(heard.dataBefore(origin), way.id)) ? String(found) : null;
     // What was new is there from now on: its editor, if it stays open, is that thing's.
@@ -191,17 +199,19 @@ export const createDesk = (deps: DeskDeps): Desk => {
     }
     // Asked first, it was another button that did it, and that one is not on the editor to be pressed again.
     const elsewhere = control.origin !== origin;
-    return {
-      editor: definition.id,
-      title: definition.title ?? definition.id,
-      thing: thingOf(filled === undefined ? seen.before : seen.after, origin),
-      pressed: sent === undefined ? labelOf(control) : '',
-      pressed_on: sent === undefined ? (control.props['value'] ?? null) : null,
-      input: input ?? null,
-      fields: elsewhere ? fields.map((field) => ({ ...field, key: null })) : fields,
-      is_new: fresh,
-      made,
-    };
+    return [
+      {
+        editor: definition.id,
+        title: definition.title ?? definition.id,
+        thing: thingOf(filled === undefined ? seen.before : seen.after, origin),
+        pressed: sent === undefined ? labelOf(control) : '',
+        pressed_on: sent === undefined ? (control.props['value'] ?? null) : null,
+        input: input ?? null,
+        fields: elsewhere ? fields.map((field) => ({ ...field, key: null })) : fields,
+        is_new: fresh,
+        made,
+      },
+    ];
   };
 
   const KEPT_NOT = 'It was saved, but could not be kept in the list of changes, so it cannot be undone from there.';
@@ -220,19 +230,31 @@ export const createDesk = (deps: DeskDeps): Desk => {
     return [...new Set(notes.flat())];
   };
 
+  const writersOf = (ran: readonly Ran[]): Ran[][] => {
+    const wrote = ran.filter((one) => one.wrote);
+    return [...new Set(wrote.map(({ origin }) => origin))].map((origin) => wrote.filter((one) => one.origin === origin));
+  };
+
   // A press, or a fill, done and listened to until all of it is over. What takes longer than is waited for is kept as a
   // change when it ends, and nothing else is done on this screen before that.
   const act = async (work: Work, control: Control, sent: Sent, isFill: boolean): Promise<Acted> => {
     const { seat, open, agent, waitMs } = work;
+    // Between two of them a person can have ended the connection, or taken back what it was let.
+    if (!(await open.stands())) throw new Error('Nothing more was done: what you may do here was changed or ended.');
+    const { userId } = await deps.scopeOf(agent.principal);
     const before = screenOf(work);
-    const heard = listen(open, agent.person, deps.onWrite, deps.asks ?? []);
+    see(seat.seen, before);
+    const heard = listen(open, userId, deps.onWrite, deps.asks ?? []);
     const over = (): { ran: Ran[]; made: Made[] } => {
       heard.stop();
       const ran = heard.ran();
       const seen = { before, after: screenOf(work) };
-      const writers = [...new Map(ran.filter((one) => one.wrote).map((one) => [one.origin, one])).values()];
-      const made = writers.flatMap((writer) => madeBy(work, writer, heard, control, isFill ? sent : undefined, seen) ?? []);
-      track(seat.touched, seen.before, seen.after, new Set(writers.map(({ origin }) => origin)));
+      const writers = writersOf(ran);
+      const made = writers.flatMap((its) => madeBy(work, its, heard, control, isFill ? sent : undefined, seen));
+      const wrote = new Set(writers.flatMap((its) => its.map(({ origin }) => origin)));
+      track(seat.touched, seat.seen, seen.before, seen.after, wrote);
+      for (const origin of wrote) forgetMoved(seat.touched, seen.after, origin);
+      see(seat.seen, seen.after);
       return { ran, made };
     };
     open.dispatch(sent.canvas, sent.event);
@@ -241,7 +263,10 @@ export const createDesk = (deps: DeskDeps): Desk => {
     return { ran: heard.ran(), made: [], idle: false };
   };
 
-  const fillNow: Hands['fillNow'] = (work, control, value) => act(work, control, fillOf(control, value, deps.pressOf), true);
+  const fillNow: Hands['fillNow'] = (work, control, value) => {
+    if (typeof value === 'string') work.seat.typed.add(value);
+    return act(work, control, fillOf(control, value, deps.pressOf), true);
+  };
   const pressNow: Hands['pressNow'] = (work, control) => act(work, control, pressOfControl(control, deps.pressOf), false);
 
   const openEditor: Hands['openEditor'] = async (work, editor, input) => {
@@ -250,8 +275,19 @@ export const createDesk = (deps: DeskDeps): Desk => {
     for (const [id, state] of Object.entries(canvases)) if (state.stack.length > 0) shell.clear(id);
     const canvas = deps.canvas ?? Object.keys(canvases)[0];
     if (canvas === undefined) throw new Error('This app has no place to open an editor.');
-    work.seat.inputs.set(shell.push(canvas, editor, input, deps.with === undefined ? undefined : [...deps.with]), input);
+    const { userId } = await deps.scopeOf(work.agent.principal);
+    const heard = listen(work.open, userId, deps.onWrite, deps.asks ?? []);
+    const opened = shell.push(canvas, editor, input, deps.with === undefined ? undefined : [...deps.with]);
+    work.seat.inputs.set(opened, input);
     await work.open.idle(work.waitMs);
+    heard.stop();
+    // An editor that writes as it opens: rows that were written are told. A function it calls then is taken to answer.
+    const wrote = writersOf(heard.ran().filter((one) => !isFunction(one)));
+    return wrote.flatMap(([one]) =>
+      one?.definition === undefined
+        ? []
+        : [{ editor: one.definition.id, title: one.definition.title ?? one.definition.id, thing: '', pressed: 'Open', pressed_on: null, input: null, fields: [], is_new: false, made: null }],
+    );
   };
 
   const editorsOf: Desk['editorsOf'] = async (agent) => {
@@ -284,11 +320,14 @@ export const createDesk = (deps: DeskDeps): Desk => {
   return {
     editorsOf,
     show: (agent) => inTurn(agent, (work) => show(work)),
-    picturesOf: (agent) => seats.get(agent.principal)?.shown?.pictures ?? new Set(),
+    shows: (agent, picture) => {
+      const seat = seats.get(agent.principal);
+      return seat?.shown?.pictures.has(picture) === true && picture !== '' && ![...seat.typed].some((typed) => typed.includes(picture));
+    },
     open: (agent, editor, input) =>
       inTurn(agent, async (work) => {
-        await openEditor(work, editor, input);
-        return show(work);
+        const made = await openEditor(work, editor, input);
+        return show(work, [...(made.length === 0 ? [] : ['Opening it already saved something.']), ...(await keep(agent, made))]);
       }),
     fill: (agent, screen, values) =>
       inTurn(agent, async (work) => {
@@ -312,6 +351,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
             notes.push(...(await keep(work.agent, made)));
           } catch (error) {
             notes.push(`Not filled in: ${wordsOf(error)}`);
+            if (!(await work.open.stands())) break;
           }
         }
         return show(work, notes);
@@ -334,6 +374,7 @@ export const createDesk = (deps: DeskDeps): Desk => {
           return show(work, [`NOTHING WAS PRESSED: "${lost.label}" was changed since you filled it in, and is ${JSON.stringify(lost.value ?? null)} now. Fill it in again if it is still wanted.`]);
         }
         const definition = control.origin === undefined ? undefined : work.open.shell.getRuntime(control.origin)?.definition;
+        if (!(await work.open.stands())) return show(work, ['NOTHING WAS PRESSED: what you may do here was changed or ended.']);
         const { ran, made, idle } = await pressNow(work, control);
         const told = outcomesAsText(ran);
         const notes = [

@@ -6,7 +6,7 @@ import type { BuildRequest } from './build';
 import { SHELL_GONE, draftedIn } from './draft';
 import type { DraftState } from './draft';
 import type { OwnedShellHost, ShellComposition, ShellHost, ShellHostConfig, ShellReport } from './types';
-import { endShell, keepGranted, layoutsOf } from './host-state';
+import { endShell, keepGranted, layoutsOf, whoOf } from './host-state';
 import type { Cell, HostState, Live } from './host-state';
 import { sessionOn } from './sessions';
 import { sleepIfLeft, wake } from './sleep';
@@ -37,13 +37,16 @@ const sweep = (host: HostState, idleMs: number): void => {
   }
 };
 
-const endKept = (host: HostState, principal: string): void => {
+const isMadeFor = ({ builtFor, takenFor }: Live, who: string): boolean => builtFor === who && takenFor === who;
+
+const endKept = (host: HostState, principal: string, unlessFor: string | undefined): boolean => {
   const cell = host.durable.get(principal);
-  if (cell === undefined) return;
+  if (cell === undefined || (unlessFor !== undefined && !cell.live.ended && isMadeFor(cell.live, unlessFor))) return false;
   host.durable.delete(principal);
-  if (cell.live.ended) return;
+  if (cell.live.ended) return false;
   endShell(host, cell.live);
   cell.live.shell.dispose();
+  return true;
 };
 
 const rosterOf = (durable: ReadonlyMap<string, Cell>): ShellReport[] => {
@@ -103,6 +106,7 @@ const takeComposition = (live: Live, made: ShellComposition): void => {
   for (const definition of Object.values(made.actions)) live.shell.registerAction(definition);
   live.actionIds = new Set(Object.keys(made.actions));
   live.entries = made.entries;
+  if (live.acts) live.takenFor = whoOf(made);
   takeLayouts(live, made);
   takeCanvases(live, made);
   keepGranted(live.functions, made.grantedFunctions);
@@ -380,5 +384,16 @@ export const createShellHost = (config: ShellHostConfig): OwnedShellHost => {
       return theirs.length > 0;
     },
   };
-  return { host: handedOut, adopt: () => adoptAll(host), adoptFor: (principal) => adoptFor(host, principal), end: (principal) => endKept(host, principal), stop: startSweep(host) };
+  const isFor: OwnedShellHost['isFor'] = (principal, who) => {
+    const cell = host.durable.get(principal);
+    return cell !== undefined && !cell.live.ended && isMadeFor(cell.live, who);
+  };
+  return {
+    host: handedOut,
+    adopt: () => adoptAll(host),
+    adoptFor: (principal) => adoptFor(host, principal),
+    end: (principal, unlessFor) => endKept(host, principal, unlessFor),
+    isFor,
+    stop: startSweep(host),
+  };
 };

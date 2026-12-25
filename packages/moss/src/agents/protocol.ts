@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Agent } from './connections';
+import { refuseUnstorable } from './storable';
 import type { Tool } from './tools';
 
 // The revision that has no handshake: each request says its version, and every result says it is complete.
@@ -62,6 +63,7 @@ export const createProtocol = ({ name, version, instructions, tools }: ProtocolD
     const tool = tools.find((one) => one.name === called);
     if (tool === undefined) return undefined;
     try {
+      refuseUnstorable(input);
       return { content: await tool.run(agent, input ?? {}) };
     } catch (error) {
       return { content: [{ type: 'text', text: words(error) }], isError: true };

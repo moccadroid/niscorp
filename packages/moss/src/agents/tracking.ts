@@ -50,11 +50,19 @@ export const changedField = ({ key, label, kept, choices }: Kept, before: unknow
   return { key: kept === 'whole' ? key : null, label, before: before ?? null, after: after ?? null, ...said };
 };
 
+// What each action showed when it was last on the screen: a page of its own covers the editor it was opened from.
+export type Seen = Map<string, readonly Field[]>;
+export const see = (seen: Seen, screen: Screen): void => {
+  for (const origin of originsOf(screen)) seen.set(origin, fieldsOf(screen, origin));
+};
+const originsOf = (screen: Screen): Set<string> => new Set(screen.controls.flatMap(({ origin }) => (origin === undefined ? [] : [origin])));
+
 // What is different on the screen after something the agent did, and not what somebody else changed in between.
-export const track = (touched: Touched, before: Screen, after: Screen, left: ReadonlySet<string>): void => {
-  const origins = new Set(after.controls.flatMap(({ origin }) => (origin === undefined || left.has(origin) ? [] : [origin])));
-  for (const origin of origins) {
-    const was = new Map(fieldsOf(before, origin).map((field) => [field.key, field.value]));
+export const track = (touched: Touched, seen: Seen, before: Screen, after: Screen, left: ReadonlySet<string>): void => {
+  const there = originsOf(before);
+  for (const origin of originsOf(after)) {
+    if (left.has(origin)) continue;
+    const was = new Map((there.has(origin) ? fieldsOf(before, origin) : (seen.get(origin) ?? [])).map((field) => [field.key, field.value]));
     const known: Map<string, Changing> = touched.get(origin) ?? new Map<string, Changing>();
     for (const { control, field } of keyed(after, origin)) {
       if (!was.has(field.key) || same(was.get(field.key), field.value)) continue;
@@ -77,6 +85,27 @@ export const lostOf = (touched: Touched, now: Screen, origin: string): { key: st
   const shown = new Map(fieldsOf(now, origin).map((field) => [field.key, field.value]));
   const lost = [...(touched.get(origin) ?? [])].find(([key, { kept, last }]) => kept !== 'not' && shown.has(key) && !same(shown.get(key), last));
   return lost === undefined ? undefined : { key: lost[0], label: lost[1].label, value: shown.get(lost[0]) };
+};
+
+// A save can clear a field, or write it another way: what the app itself did to it is nobody's change.
+export const forgetMoved = (touched: Touched, now: Screen, origin: string): void => {
+  for (;;) {
+    const moved = lostOf(touched, now, origin);
+    if (moved === undefined) return;
+    touched.get(origin)?.delete(moved.key);
+  }
+};
+
+const asNumber = (value: unknown): number | undefined => {
+  const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isFinite(number) ? number : undefined;
+};
+// The same as somebody reads it: an app keeps 150 for "150", and "Basic" for "Basic ".
+export const alike = (one: unknown, other: unknown): boolean => {
+  if (same(one ?? '', other ?? '')) return true;
+  const number = asNumber(one);
+  if (number !== undefined && number === asNumber(other)) return true;
+  return typeof one === 'string' && typeof other === 'string' && one.trim() === other.trim();
 };
 
 const LONGEST_NAME = 80;

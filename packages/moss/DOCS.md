@@ -3700,8 +3700,9 @@ ships and not what the person saved, and `shells.list()` leaves it out. It is bu
 shell is, so `onSession`, `seeds`, `inputs` and a canvas's `initial` run for it with
 the person as `principal`: code there that marks somebody as present asks for `session.actor` first.
 
-What the roles or the scope of an agent become counts from its next call: what was open in the old ones is closed, and
-the answer says so. One whose person has no role for it any more is refused (`403`).
+What the roles or the scope of an agent become counts from its next step, also in a call that is running: what was open
+in the old ones is closed, and the answer says so. So what `identity.resolve` answers in `scope` should not move by itself:
+a counter there closes the editor each time it is read again. One whose person has no role for it any more is refused (`403`).
 
 - `name`, and `about` (optional): what a client is told the app is.
 - `roles(person, options)`: the roles the agent has, given the ones the person has now and
@@ -3722,9 +3723,10 @@ the answer says so. One whose person has no role for it any more is refused (`40
   (a tone, an icon), left out of what an agent is shown.
 - `pressOf(control, value)` (optional): `{ ref, payload? }`, what a press sends,
   for a kit whose component sends another than its ref and its `value`.
-- `pictureOf(path, person)` (optional): `{ type, data }`, the bytes of a picture the
+- `pictureOf(path, person, roles)` (optional): `{ type, data }`, the bytes of a picture the
   app's screens show at a path of its own. With it, the agent can look at
-  pictures that are on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see.
+  pictures that are on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see, nor
+  what the agent may not: `roles` are its own, and a screen can show an address it has no right to.
 - `asks` (optional): functions its editors call that change nothing. A press or a fill that runs any other function is
   kept as a change.
 - `undo` (optional), by the editor: `made: { id, input, press, editor? }`, how a new thing is
@@ -3747,7 +3749,7 @@ agent. They act for the person signed in and refuse an agent of theirs.
 |---|---|---|
 | `agents.request` | `{ request }` | `{ name, host, goesTo, local }`: what it calls itself, the site that vouches for it (empty: none), where the answer goes, and whether that is a program on the person's computer |
 | `agents.allow` | `{ request, options? }` | `{ to }`: where the browser goes on to |
-| `agents.refuse` | `{ request }` | `{ to }`, the same; empty where an app nobody vouches for asked, and the browser stays |
+| `agents.refuse` | `{ request }` | `{ to }`, the same; empty where an app of the person's computer asked: it is not opened, and the browser stays |
 | `agents.options` | `{ connection, options }`: all it is let, from now on | `{ set }` |
 | `agents.connections` | | `{ id, name, host, options, connectedAt, lastUsedAt }` for each |
 | `agents.disconnect` | `{ connection }` | `{ ended }` |
@@ -3768,7 +3770,9 @@ It is answered at an https address or at localhost, as it registered it; or, whi
 asks for, at an app's own scheme: one that is a maker's name turned round (`com.example.app:`), or `chatgpt:`, `claude:`, `codex:`,
 `cursor:`, `raycast:`, `vscode:`, `vscode-insiders:`, `windsurf:` and `zed:`. A code lasts five minutes and is used once.
 An access token lasts an hour. A refresh token lasts 90 days and is replaced
-each time it is used; one used again more than a minute after it was replaced ends the connection. Every one is kept as its hash.
+each time it is used; one used again more than a minute after it was replaced ends the connection. Within that minute it is answered
+again, as two programs of one client can refresh at once, and each answer stands by itself: a token stolen and used in
+that minute is not noticed. A code used a second time is refused, and what it was exchanged for stands. Every one is kept as its hash.
 A connection stands until it is disconnected or not used for 90 days: signing out of the app does not end it.
 
 **The address** is `POST /api/agents/mcp`. It speaks MCP over Streamable HTTP with
@@ -3802,11 +3806,12 @@ cannot be used.
 
 **Kept for 180 days**: the editor, the name of the thing, what it was opened with, what the agent
 changed in it, before and after, and what was pressed. Not what somebody else changed meanwhile. It is what vex wrote for
-the press, a function not named in `asks`, or a route of the app's called with anything but `GET`. An agent is told of its own changes, and the
+the press, a function not named in `asks`, or a route of the app's called with anything but `GET`. An editor that writes as
+it opens is kept too, though `open` is said to change nothing: give an agent none that does. An agent is told of its own changes, and the
 person of all their agents'. Values are kept as they were typed: they are personal data where the editor's are.
 
-**Undo** opens the same editor, checks that each field is as the agent left it, fills in what was there before and presses
-the same button. It is refused, in words, where a field is not as it was left, and where the editor cannot say what it
+**Undo** opens the same editor, checks that each field is as the agent left it, fills in what was there before, checks that
+the editor has it all, and presses the same button. A new thing is taken away only where it is as it was left, too. It is refused, in words, where a field is not as it was left, and where the editor cannot say what it
 was: something new with no `made`, a press with no way back, something chosen on a page of its own, a row of a list, or
 what was asked first in another action.
 

@@ -206,6 +206,8 @@ describe('createTideFacts — the feature', () => {
       registerCredential: notAsked('registerCredential'),
       addActing: notAsked('addActing'),
       openShell: notAsked('openShell'),
+      endShell: notAsked('endShell'),
+      neverFramed: notAsked('neverFramed'),
       wireOf: notAsked('wireOf'),
       resolveIdentity: notAsked('resolveIdentity'),
       scopeOf: notAsked('scopeOf'),

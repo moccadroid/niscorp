@@ -11,7 +11,7 @@ import type { Identity } from '../identity';
 import type { NiscApp, ShellManifest } from '../manifest';
 import type { NiscRuntime } from '../runtime';
 import { createShellHost } from '../shells';
-import type { ShellHost, ShellHostConfig } from '../shells';
+import type { OwnedShellHost, ShellHost, ShellHostConfig } from '../shells';
 import type { Env, MossServer } from './moss-server';
 import { sharedLookups } from './routes';
 import type { SharedLookup } from './routes';
@@ -31,7 +31,8 @@ export type ShellHostsDeps = {
 
 export type Hosts = {
   shells: ShellHost | undefined;
-  endShellOf: (principal: string) => void;
+  // The kept shells of whoever acts for a person: ended, and asked whether one is of these roles and scope still.
+  acting: Pick<OwnedShellHost, 'end' | 'isFor'>;
   pageAt: MossServer['page'];
   pages: MossServer['pages'];
   buildForNobody: () => Promise<void>;
@@ -119,7 +120,7 @@ export const buildShellHosts = (deps: ShellHostsDeps): Hosts => {
 
   return {
     shells: shells?.host,
-    endShellOf: (principal) => shells?.end(principal),
+    acting: { end: (principal, unlessFor) => shells?.end(principal, unlessFor) ?? false, isFor: (principal, who) => shells?.isFor(principal, who) ?? false },
     pageAt: (path) => {
       const matched = pageRouter.match(path);
       if (matched === undefined) return undefined;

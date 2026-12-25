@@ -206,9 +206,9 @@ export const createOAuth = ({ url, page, clients, connections, replay, mayConnec
       return backTo(asked, { code });
     },
     refuse: async (request) => {
-      const { asked, client } = await read(request);
-      // Nobody vouches for who asked, and it was refused: an app is not opened for it.
-      return client.host === '' && isAppAddress(new URL(asked.redirect_uri)) ? { to: '' } : backTo(asked, { error: 'access_denied' });
+      const { asked } = await read(request);
+      // An app of the computer's is not opened by somebody who was refused.
+      return isAppAddress(new URL(asked.redirect_uri)) ? { to: '' } : backTo(asked, { error: 'access_denied' });
     },
     token: async (form) => {
       if (typeof form['resource'] === 'string' && !isHere(form['resource'])) return refused('invalid_target', 'This server answers for its own address alone.');

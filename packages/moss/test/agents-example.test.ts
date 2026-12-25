@@ -97,6 +97,7 @@ describe('the example of the docs', () => {
     session?.dispatch('ask', { type: 'ui:click', ref: 'allow' });
     await expect.poll(() => JSON.stringify(session?.shell.getState().canvases['ask']?.active?.id === undefined ? '' : session.shell.getRuntime(session.shell.getState().canvases['ask']?.active?.id ?? '')?.getData())).toContain(`${REDIRECT}?code=agc_`);
     expect(AGENTS_PATH).toBe('/api/agents/mcp');
+    expect([path, '//connect/x', '/connect//x', '/', '/other'].map((one) => server.neverFramed?.(one))).toEqual([true, true, true, false, false]);
   });
 
   it('is turned off by answering no roles, and taken out by keeping its sequence', async () => {

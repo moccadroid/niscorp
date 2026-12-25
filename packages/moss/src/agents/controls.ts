@@ -55,6 +55,7 @@ const fitting = (control: Control, given: unknown): unknown => {
   const { current } = control;
   if (typeof current === 'boolean' && typeof value !== 'boolean') throw new Error(`${label(control)} is true or false, not ${JSON.stringify(value)}.`);
   if (typeof current === 'string' && typeof value === 'number') return fitting(control, String(value));
+  if (typeof current === 'number' && typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
   const longest = control.props['maxLength'];
   if (typeof value === 'string' && typeof longest === 'number' && value.length > longest)
     throw new Error(`${label(control)} takes at most ${String(longest)} characters; this has ${String(value.length)}.`);

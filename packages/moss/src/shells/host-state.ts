@@ -56,6 +56,9 @@ export type Live = {
   ended: boolean;
   // Whose it is acts for a person: no screen is behind it, and it is left off the roster.
   acts: boolean;
+  // The roles and the scope its functions are told, and those of the composition it last took (`whoOf`), where it acts.
+  builtFor: string;
+  takenFor: string;
   builtAt: number;
   idleSince: number | null;
   reads: Set<LiveRead>;
@@ -97,6 +100,9 @@ export type HostState = {
 
 // Disposing stays with the caller: the shell of a session that signs out
 // nobody is disposed when its last terminal leaves.
+export const whoOf = ({ roles, scope }: { roles: readonly string[]; scope: Record<string, unknown> }): string => 
+  JSON.stringify([roles, scope], (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value));
+
 export const endShell = (host: HostState, live: Live): void => {
   live.ended = true;
   host.living.delete(live);

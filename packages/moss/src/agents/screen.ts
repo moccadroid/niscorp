@@ -59,7 +59,10 @@ const valueLine = (control: Control): string => {
 
 const rowOf = (data: unknown, path: string | undefined): Control['row'] => {
   const row = /^(.*\.\d+)(\.|$)/.exec(path ?? '')?.[1];
-  return row === undefined ? undefined : { path: row, said: JSON.stringify(at(data, row)) ?? '' };
+  if (row === undefined) return undefined;
+  // Without the lists inside it, each row of which is a row of its own.
+  const said = at(data, row);
+  return { path: row, said: JSON.stringify(isRecord(said) ? Object.fromEntries(Object.entries(said).filter(([, value]) => !Array.isArray(value))) : said) ?? '' };
 };
 
 const textsIn = (value: unknown): string[] => {

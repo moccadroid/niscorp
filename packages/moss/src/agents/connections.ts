@@ -159,7 +159,11 @@ export const createConnections = (replay: Replay, options: readonly string[], en
       return of === undefined ? undefined : agentOf(of);
     },
     used: async (id) => void (await replay('agents/used', { id, now: inMs(0), before: inMs(-USED_EVERY_MS) })),
-    forget: async (person) => void (await replay('agents/forget', { person })),
+    forget: async (person) => {
+      const theirs = z.array(ConnectionRow).parse(rowsOf(await replay('agents/connections-of', { person })));
+      await replay('agents/forget', { person });
+      for (const one of theirs) ended(agentOf(one).principal);
+    },
     sweep: () => {
       if (Date.now() - sweptAt < SWEPT_EVERY_MS) return;
       sweptAt = Date.now();

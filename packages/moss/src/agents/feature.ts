@@ -107,7 +107,7 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
   const known: { desk?: Desk } = {};
   const connections = createConnections(replay, config.options ?? [], (principal) => void known.desk?.close(principal));
   const inner = createInnerTokens();
-  const { openShell, endShell, onWrite, wireOf, resolveIdentity, grantedActionIds, actions } = seams;
+  const { openShell, endShell, onWrite, scopeOf, wireOf, resolveIdentity, grantedActionIds, actions } = seams;
   const mayConnect = async (person: string): Promise<boolean> => config.roles((await resolveIdentity(person)).roles, []).length > 0;
   const oauth = config.connect === undefined ? undefined : createOAuth({ ...config.connect, clients: createClients(fetched), connections, replay, mayConnect });
   const refusal: CredentialAnswer = {
@@ -141,6 +141,7 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
     openShell,
     endShell,
     onWrite,
+    scopeOf,
     resolveIdentity,
     grantedActionIds,
     actions,
@@ -156,7 +157,7 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
     name: config.name,
     version: '1',
     instructions: config.about === undefined ? INSTRUCTIONS : `${config.about}\n\n${INSTRUCTIONS}`,
-    tools: createTools({ desk, changes, inner, wireOf, reads: config.reads, pictureOf: config.pictureOf }),
+    tools: createTools({ desk, changes, inner, resolveIdentity, wireOf, reads: config.reads, pictureOf: config.pictureOf }),
   });
 
   const routes = new Hono<FeatureEnv>();
@@ -173,7 +174,7 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
   routes.on(['GET', 'DELETE'], AGENTS_PATH, (c) => c.body(null, 405, { allow: 'POST' }));
   seams.mountRoutes(routes);
   if (oauth !== undefined) seams.mountRoutes(signInRoutes(oauth));
-  if (config.connect !== undefined) seams.neverFramed(new URL(config.connect.page(''), config.connect.url).pathname);
+  if (config.connect !== undefined) seams.neverFramed(new URL(config.connect.page('request'), config.connect.url).pathname);
   connections.sweep();
   return { connections, changes, oauth };
 };

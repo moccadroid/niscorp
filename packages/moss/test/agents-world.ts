@@ -130,6 +130,7 @@ export type Extra = {
   functions?: (session: FunctionSession) => FunctionDefinition[];
   db?: ReturnType<typeof pristine>;
   waitMs?: number;
+  scope?: (principal: string | null) => Record<string, unknown>;
 };
 
 export const world = async (config: Partial<AgentsConfig> = {}, extra: Extra = {}): Promise<World> => {
@@ -168,6 +169,7 @@ export const world = async (config: Partial<AgentsConfig> = {}, extra: Extra = {
     actions: { [planEditor.id]: planEditor, [noteEditor.id]: noteEditor, [hidden.id]: hidden, [planChange.id]: planChange, ...Object.fromEntries((extra.actions ?? []).map((action) => [action.id, action])) },
     entries: [plansAll, secretsAll, planAdd, planById, planSet, planRemove, ...(extra.entries ?? [])],
     features: [agents],
+    ...(extra.scope === undefined ? {} : { scope: extra.scope }),
     shell: { canvases: [{ id: 'main' }], components: { Card: {}, Input: {}, Select: {}, Switch: {}, Button: {} } },
     functions: (session: FunctionSession) => [
       ...agents.functions(session),

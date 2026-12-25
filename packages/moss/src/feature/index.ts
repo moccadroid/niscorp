@@ -27,6 +27,10 @@ export type Acting = { person: string; roles: (person: readonly string[]) => rea
 export type OpenShell = {
   shell: Shell;
   renewed: boolean;
+  // Whether what the principal may do is still what this shell was made for. False too where it is nobody any more.
+  stands: () => Promise<boolean>;
+  // How long the app lets a call take, where it says so.
+  callsLastMs: number | undefined;
   idle: (waitMs: number) => Promise<boolean>;
   dispatch: (canvas: string, event: Record<string, unknown>) => void;
   leave: () => void;
@@ -66,7 +70,7 @@ export type FeatureSeams = {
 
   telemetry: Telemetry | undefined;
 
-  // A page of the app's whose path begins so is never drawn inside another site's.
+  // The page of the app's that answers at this path, whatever else it is asked with, is never drawn inside another site's.
   neverFramed: (path: string) => void;
   wrapWire: (wrap: (inner: FetchFn) => FetchFn) => void;
 };

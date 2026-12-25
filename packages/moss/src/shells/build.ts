@@ -9,7 +9,7 @@ import { spanClock } from '../runtime';
 import { noDraft } from './draft';
 import { functionSessionFor, instrumentFunctions } from './sessions';
 import type { ShellRef } from './sessions';
-import { keepGranted, layoutsOf, withLayoutInPlace } from './host-state';
+import { keepGranted, layoutsOf, whoOf, withLayoutInPlace } from './host-state';
 import type { HostState, Live, ShellFunctions } from './host-state';
 import { follow } from './stream';
 import type { ShellOpening } from './types';
@@ -263,6 +263,8 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     flushing: false,
     ended: false,
     acts: made.actsFor !== undefined,
+    builtFor: made.actsFor === undefined ? '' : whoOf(made),
+    takenFor: made.actsFor === undefined ? '' : whoOf(made),
     builtAt: Date.now(),
     idleSince: Date.now(),
     reads,

@@ -124,7 +124,9 @@ export type OwnedShellHost = {
   host: ShellHost;
   adopt: () => void;
   adoptFor: (principal: string) => void;
-  // Ends the kept shell of a principal, at once: the next one is built anew.
-  end: (principal: string) => void;
+  // Ends the kept shell of a principal, at once: the next one is built anew. `unlessFor`: only where it was made for
+  // other roles or another scope than these (`whoOf`). Answers whether it did.
+  end: (principal: string, unlessFor?: string) => boolean;
+  isFor: (principal: string, who: string) => boolean;
   stop: () => void;
 };
