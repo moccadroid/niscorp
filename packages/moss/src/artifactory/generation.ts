@@ -25,6 +25,8 @@ const MOVE_ATTEMPTS = 5;
 export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | Promise<void> }): Generation => {
   // -1 until the first read, which sets a baseline and reports no move.
   let seen = -1;
+  // The first look failed: what moved until one works is not known, so that one is followed like a move.
+  let isBaselineLate = false;
   let checking = false;
   // Asked for while a look runs, which may have read the pointer before it moved: looked at again after it.
   let again = false;
@@ -59,8 +61,9 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
     try {
       const n = await readPointer();
       if (n === undefined || n === seen) return;
-      if (seen !== -1 && !(await follow(n))) return;
+      if ((seen !== -1 || isBaselineLate) && !(await follow(n))) return;
       seen = n;
+      isBaselineLate = false;
     } finally {
       checking = false;
       if (again && !stopped) {
@@ -83,6 +86,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
         console.error(`[moss:generation] ${what} — this process may be serving stale resolutions, and tries again at every look; this is said again only when it changes`, err);
       }
       unread = { said: what, tries: (unread?.tries ?? 0) + 1 };
+      if (seen === -1) isBaselineLate = true;
       lookLater();
       return undefined;
     }
@@ -99,7 +103,8 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
     try {
       await ctx.onMoved();
     } catch (err) {
-      const what = `the generation pointer moved (${seen} → ${n}) and this process could not follow it: ${err instanceof Error ? err.message : String(err)}`;
+      const where = seen === -1 ? `is at ${n} and may have moved while it could not be read,` : `moved (${seen} → ${n})`;
+      const what = `the generation pointer ${where} and this process could not follow it: ${err instanceof Error ? err.message : String(err)}`;
       if (unfollowed?.said !== what) {
         console.error(`[moss:generation] ${what} — it is serving what it had, and tries again at every look; this is said again only when it changes`, err);
       }
@@ -124,7 +129,7 @@ export const createGeneration = (pointer: Pointer, ctx: { onMoved: () => void | 
         // Our own move counts as seen, so the next poll does not reload for
         // it. Not when the counter was already ahead of `seen`: another
         // process's move is still unread here, and counting ours would skip it.
-        if (seen === n || seen === -1) seen = n + 1;
+        if (seen === n || (seen === -1 && !isBaselineLate)) seen = n + 1;
         return;
       }
     }

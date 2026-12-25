@@ -493,6 +493,37 @@ describe('watch — the pointer the other processes poll', () => {
     }
   });
 
+  it('a move made while this process could not read the pointer yet is followed once it can', async () => {
+    const { pointer, poke, moves } = pointerRow();
+    const rows: { now: Record<string, ActionDefinition> } = { now: { [desk.id]: desk } };
+    const database = { away: true };
+    const read = async (): Promise<number> => {
+      if (database.away) throw new Error('the database went away');
+      return pointer.read();
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const manifest = running(shippedApp(), { pointer: { ...pointer, read } });
+    try {
+      const integrations = manifest.claim('integrations', 'the feature "integrations"');
+      integrations.setLoader(async () => rows.now);
+      integrations.replace(rows.now);
+      manifest.watch()?.told.hearing(false);
+      await aMoment();
+
+      rows.now = { [desk.id]: desk, [grades.id]: grades };
+      poke();
+      database.away = false;
+      await aMoment();
+
+      expect(Object.keys(manifest.actions())).toEqual(['home', 'panel', desk.id, grades.id]);
+      expect(moves()).toBe(0);
+    } finally {
+      manifest.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('a set has its place from when its loader was named, whichever set was replaced first', async () => {
     const { pointer, poke, moves } = pointerRow();
     const rows: { now: Record<string, ActionDefinition> } = { now: { [desk.id]: desk } };

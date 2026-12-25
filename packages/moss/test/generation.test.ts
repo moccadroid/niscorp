@@ -268,6 +268,79 @@ describe('generation pointer', () => {
     }
   });
 
+  describe('the first looks failed, so what moved meanwhile is not known', () => {
+    const unreadable = (start: number) => {
+      const pool = fakePool(start);
+      const state = { failing: true };
+      const pointer: Pointer = {
+        ...pool,
+        read: async () => {
+          if (state.failing) throw new Error('the database went away');
+          return pool.value();
+        },
+      };
+      return { pool, pointer, state };
+    };
+    beforeEach(() => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('the first read that works is followed once, and is where it counts from', async () => {
+      const { pool, pointer, state } = unreadable(3);
+      let followed = 0;
+      const gen = createGeneration(pointer, { onMoved: () => void (followed += 1) });
+      await looks(2);
+      pool.poke();
+      state.failing = false;
+      await looks(1);
+      expect([followed, gen.current()]).toEqual([1, 4]);
+      await looks(5);
+      expect(followed).toBe(1);
+      gen.stop();
+    });
+
+    it('one that could not be followed is followed at a later look, and is not said to be a move', async () => {
+      const { pointer, state } = unreadable(3);
+      let tries = 0;
+      const gen = createGeneration(pointer, {
+        onMoved: () => {
+          tries += 1;
+          if (tries < 3) throw new Error('not now');
+        },
+      });
+      await looks(1);
+      vi.mocked(console.error).mockClear();
+      state.failing = false;
+      await looks(1);
+      expect([tries, gen.current()]).toEqual([1, -1]);
+      await looks(5);
+      expect([tries, gen.current()]).toEqual([3, 3]);
+      const said = vi.mocked(console.error).mock.calls.map(([line]) => String(line));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('the generation pointer is at 3 and may have moved while it could not be read, and this process could not follow it: not now');
+      gen.stop();
+    });
+
+    it('its own move does not pass over what it may have missed', async () => {
+      const { pool, pointer, state } = unreadable(3);
+      let followed = 0;
+      const gen = createGeneration(pointer, { onMoved: () => void (followed += 1) });
+      await settled();
+      pool.poke();
+      state.failing = false;
+      gen.bump();
+      await settled();
+      expect([pool.value(), followed, gen.current()]).toEqual([5, 0, -1]);
+      await looks(5);
+      expect([followed, gen.current()]).toEqual([1, 5]);
+      gen.stop();
+    });
+  });
+
   it('a move that is followed at once says nothing', async () => {
     const pool = fakePool();
     const said: string[] = [];

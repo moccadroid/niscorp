@@ -2401,10 +2401,13 @@ tables changed, so a reactive read over one of them answers again.
   process could not follow, are tried again at the next look until it is
   followed: a write the database tells of, being heard again, a minute's read
   while it is not heard, and, while it is heard, a look a minute after the
-  failure, so a failure is not left until the next write. It is logged when that is
-  news: when it first fails (`[moss:generation] could not read the generation
-  pointer: …`, `[moss:generation] the generation pointer moved
-  (3 → 4) and this process could not follow it: …`), again when the pointer
+  failure, so a failure is not left until the next write. A process counts from
+  the first number it reads. Where the reads before that one failed, the
+  pointer may have moved meanwhile, so the process does once what it does for a
+  move. A failure is logged when that is news: when it first fails
+  (`[moss:generation] could not read the generation pointer: …`,
+  `[moss:generation] the generation pointer moved (3 → 4) and this process
+  could not follow it: …`), again when the pointer
   has moved on or the read or the reload fails another way, and once when it
   is read again (`read the generation pointer again, after 12 looks that
   failed`) or followed (`followed the generation pointer to 4, after 12 looks
