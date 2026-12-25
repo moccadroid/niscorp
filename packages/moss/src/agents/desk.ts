@@ -4,7 +4,7 @@ import type { FeatureSeams, OpenShell } from '../feature';
 import type { Agent, InnerTokens } from './connections';
 import { controlNow, fillOf, labelOf, pressOfControl, rowKey } from './controls';
 import type { PressOf, Sent } from './controls';
-import { handsOn, listen, outcomesAsText, sends } from './outcomes';
+import { listen, namesOf, outcomesAsText, sends } from './outcomes';
 import type { Listening, Ran } from './outcomes';
 import { at, isFunction, isId, opensNew, opensOf } from './definitions';
 import { putBack } from './put-back';
@@ -161,16 +161,16 @@ export const createDesk = (deps: DeskDeps): Desk => {
     ].join('\n');
   };
 
-  // What the agent filled in and a write took with it. Of a choice that takes effect at once, only what its request names. Of
-  // a press also what the action hands on under another name, and all of it where a function was given everything. What
-  // was not taken stays, for the button that saves it.
+  // What the agent filled in and a write took with it: what its request names, by a name the action gives it. Of a press
+  // also what cannot be told, as where a function was given everything. What was not taken stays, for the button that saves it.
   const savedFields = (touched: Touched, writers: readonly Ran[], seen: Screen, isFill: boolean): ChangedField[] => {
     const [first] = writers;
     if (first === undefined) return [];
     const its = touched.get(first.origin);
     return [...(its ?? [])].flatMap(([key, { label, path, ref, before, last, kept, choices }]) => {
-      const sent = writers.map((writer) => sends(writer, path));
-      const taken = sent.includes('yes') || (!isFill && (kept === 'not' || sent.includes('unknown') || handsOn(first.definition, path, ref)));
+      const known = namesOf(first.definition, path, ref);
+      const sent = writers.flatMap((writer) => (known.length === 0 ? [sends(writer, undefined)] : known.map((one) => sends(writer, one))));
+      const taken = sent.includes('yes') || (!isFill && (kept === 'not' || sent.includes('unknown')));
       if (!taken) return [];
       its?.delete(key);
       const now = fieldsOf(seen, first.origin).find((field) => field.key === key)?.value ?? last;

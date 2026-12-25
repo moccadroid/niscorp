@@ -115,10 +115,13 @@ const names = (written: unknown, path: string): boolean => {
   return keys.some((_, at) => new RegExp(`\\$\\.${keys.slice(0, at + 1).join('\\.')}(?![\\w.])`).test(text));
 };
 
-// Whether the action hands a field on to another of its data before it saves: from its path, or as it is typed.
-export const handsOn = (definition: ActionDefinition | undefined, path: string | undefined, ref: string): boolean =>
-  (definition?.triggers ?? []).some((trigger) => {
-    if (path !== undefined && names(trigger.do, path)) return true;
+// What a field is called in the action's data: its path, and every name the action sets it to, as it is typed or chosen or
+// before it saves. None: nothing says what becomes of it.
+export const namesOf = (definition: ActionDefinition | undefined, path: string | undefined, ref: string): string[] => [
+  ...(path === undefined ? [] : [path]),
+  ...(definition?.triggers ?? []).flatMap((trigger) => {
     const steps = JSON.stringify(trigger.do);
-    return 'ref' in trigger && trigger.ref === ref && steps.includes('"set"') && steps.includes('@event.payload');
-  });
+    const its = (path !== undefined && names(trigger.do, path)) || ('ref' in trigger && trigger.ref === ref && steps.includes('@event.payload'));
+    return its ? [...steps.matchAll(/"set":"([^"]+)"/g)].flatMap(([, to]) => (to === undefined ? [] : [to])) : [];
+  }),
+];

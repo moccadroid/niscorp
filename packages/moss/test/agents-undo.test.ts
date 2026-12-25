@@ -55,15 +55,16 @@ const rereads = editor('rereads', {
   triggers: [on('kind', [{ set: 'row.kind', value: '@event.payload' }, { call: 'kind', onSuccess: [{ call: 'row' }] }]), on('cover', [{ push: { action: 'picker' } }]), on('save', [{ call: 'save' }])],
 });
 const sections = editor('sections', {
-  layout: card(input('Name', '$.row.name'), input('Price', '$.row.price'), input('Search', '$.note'), button('Save name', 'name'), button('Save price', 'price'), button('Archive', 'shut'), button('Restore', 'open')),
+  layout: card(select('Kind', 'kind', '$.row.kind', ['open', 'all', 'shut']), button('Save kind', 'keep'), input('Name', '$.row.name'), input('Price', '$.row.price'), input('Search', '$.note'), button('Save name', 'name'), button('Save price', 'price'), button('Archive', 'shut'), button('Restore', 'open')),
   endpoints: {
     row,
     name: vex('plans/name', { id: ref('$.plan'), name: ref('$.row.name') }),
     price: vex('plans/price', { id: ref('$.plan'), price: ref('$.row.price') }),
+    keep: vex('plans/kind', { id: ref('$.plan'), kind: ref('$.row.kind') }),
     shut: vex('plans/kind', { id: ref('$.plan'), kind: 'shut' }),
     open: vex('plans/kind', { id: ref('$.plan'), kind: 'open' }),
   },
-  triggers: [on('name', [{ call: 'name' }]), on('price', [{ call: 'price' }]), on('shut', [{ call: 'shut' }]), on('open', [{ call: 'open' }])],
+  triggers: [on('kind', [{ set: 'row.kind', value: '@event.payload' }]), on('keep', [{ call: 'keep' }]), on('name', [{ call: 'name' }]), on('price', [{ call: 'price' }]), on('shut', [{ call: 'shut' }]), on('open', [{ call: 'open' }])],
 });
 const picker: ActionDefinition = { id: 'picker', title: 'Picker', layout: button('Take it', 'take'), triggers: [{ event: 'ui:click', ref: 'take', do: [{ emit: { channel: 'picked', payload: '/pictures/one' } }, { pop: true }] }] };
 const settings: ActionDefinition = { ...noteEditor, id: 'settings', title: 'Settings', input: { type: 'object', properties: { section: { type: 'string' } } } };
@@ -171,6 +172,19 @@ describe('an undo is of all that was saved', () => {
     await world.undo(archive?.id);
     await world.undo(price?.id);
     expect(await world.rows()).toEqual([{ id: 1, name: 'New', price: '100', kind: 'open' }]);
+  });
+
+  it('nor of a choice that another button saves', async () => {
+    const world = await here(['A'], [], { undo: { sections: { press: { Archive: ['Restore'] } } } });
+    const named = await edit(world, 'sections', { Kind: 'all', Name: 'New' }, 'Save name');
+    expect((await world.changes())[0]?.fields).toEqual([{ label: 'Name', before: 'A', after: 'New' }]);
+    const shut = (await world.call('press', { control: numberOf(named, 'Archive') })).text;
+    expect((await world.changes())[0]?.fields).toEqual([]);
+    await world.call('press', { control: numberOf(shut, 'Save kind') });
+    const [kind, archive] = await world.changes();
+    expect(kind?.fields).toEqual([{ label: 'Kind', before: 'open', after: 'all' }]);
+    await world.undo(archive?.id);
+    expect(await world.rows()).toMatchObject([{ name: 'New', kind: 'open' }]);
   });
 
   it('nor of what somebody else did under a page that covered the editor', async () => {
