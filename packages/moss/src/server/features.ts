@@ -7,6 +7,7 @@ import type { Identity } from '../identity';
 import { endlessChains, layoutMisfits, refusalOf } from '../manifest';
 import type { KitComponents, NiscApp } from '../manifest';
 import type { NiscRuntime } from '../runtime';
+import type { ShellHost } from '../shells';
 import type { FeatureCredential } from './routes';
 import type { Env } from './moss-server';
 
@@ -28,19 +29,21 @@ export type SeamDeps = {
   server: Hono<Env>;
   operator: Hono<Env>;
   registered: Registered;
-  identity: Pick<Identity, 'resolve' | 'scopeValuesFor'>;
+  identity: Pick<Identity, 'resolve' | 'scopeValuesFor' | 'addActing'>;
+  shells: Pick<ShellHost, 'session'> | undefined;
+  wire: (token: string) => FetchFn;
   running: Pick<RunningManifest, 'catalogFor' | 'actions' | 'claim' | 'verify' | 'addCatalogFilter'>;
   data: Pick<Data, 'ownEntries' | 'grammars' | 'upgradeStore' | 'fingerprints' | 'fingerprintsFor' | 'onWrite'>;
 };
 
-export const seamsOf = (feature: Pick<Feature, 'name'>, { app, runtime, server, operator, registered, identity, running, data }: SeamDeps): FeatureSeams => {
+export const seamsOf = (feature: Pick<Feature, 'name'>, { app, runtime, server, operator, registered, identity, shells, wire, running, data }: SeamDeps): FeatureSeams => {
   const actions = running.claim(feature.name, `the feature "${feature.name}"`);
-  return seamsFor(feature, actions, { app, runtime, server, operator, registered, identity, running, data });
+  return seamsFor(feature, actions, { app, runtime, server, operator, registered, identity, shells, wire, running, data });
 };
 
 const kitOf = (app: Pick<NiscApp, 'shell'>): KitComponents => new Map(Object.entries(app.shell?.components ?? {}).map(([name, contract]) => [name, { propsSchema: contract.meta?.propsSchema }]));
 
-const seamsFor = (feature: Pick<Feature, 'name'>, owned: OwnedActions, { app, runtime, server, operator, registered, identity, running, data }: SeamDeps): FeatureSeams => ({
+const seamsFor = (feature: Pick<Feature, 'name'>, owned: OwnedActions, { app, runtime, server, operator, registered, identity, shells, wire, running, data }: SeamDeps): FeatureSeams => ({
   mountRoutes: (routes) => {
     server.route('/', routes);
   },
@@ -50,6 +53,16 @@ const seamsFor = (feature: Pick<Feature, 'name'>, owned: OwnedActions, { app, ru
   registerCredential: (prefix, principalOf) => {
     registered.credentials.push({ prefix, principalOf });
   },
+  addActing: identity.addActing,
+  openShell: async (token, principal) => {
+    if (shells === undefined) throw new Error(`moss: the feature "${feature.name}" opens the app’s shell, and the manifest has none.`);
+    const session = await shells.session(token, principal);
+    // Nobody is shown what is drawn: it is there so the shell does not fall asleep while it is used.
+    const connection = { send: (): void => undefined, close: (): void => undefined };
+    session.attach(connection);
+    return { shell: session.shell, dispatch: session.dispatch, leave: () => session.detach(connection) };
+  },
+  wireOf: wire,
   resolveIdentity: identity.resolve,
   scopeOf: identity.scopeValuesFor,
   grantedActionIds: (roles, installed) => running.catalogFor(roles, installed).ids,

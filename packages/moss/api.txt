@@ -32,6 +32,12 @@
 . sessionCookies
 . tableStatus
 . verifyApp
+./agents AGENTS_PATH
+./agents AgentChange
+./agents Agents
+./agents AgentsConfig
+./agents ConnectedAgent
+./agents createAgents
 ./client DocumentSnapshot
 ./client Wire
 ./client WireConfig

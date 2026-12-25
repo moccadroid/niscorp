@@ -70,7 +70,7 @@ const lookUp = (session: SessionVerifier, token: string, shared: SharedLookup | 
   return shared.out;
 };
 
-type Found = { principal: string | null; resolved: Env['Variables']['resolved'] } | { refused: { status: 401 | 403; error: string; message: string } };
+type Found = { principal: string | null; resolved: Env['Variables']['resolved'] } | { refused: { status: 401 | 403; error: string; message: string; headers?: Record<string, string> } };
 
 const INVALID_TOKEN = { refused: { status: 401, error: 'invalid_token', message: 'The session token did not resolve to a principal.' } } as const;
 
@@ -101,7 +101,7 @@ export const authentication =
       console.error('[moss] who is calling could not be found out — answering 500:', error);
       return c.json({ error: 'identity_failed', message: 'The server could not find out who is calling. Why is in its log, not here.' }, 500);
     }
-    if ('refused' in found) return c.json({ error: found.refused.error, message: found.refused.message }, found.refused.status);
+    if ('refused' in found) return c.json({ error: found.refused.error, message: found.refused.message }, found.refused.status, found.refused.headers);
     c.set('principal', found.principal);
     c.set('resolved', found.resolved);
     return next();

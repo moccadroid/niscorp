@@ -67,6 +67,9 @@ const world = async (
     registerCredential: (prefix, principalOf) => {
       said.credentials.set(prefix, principalOf);
     },
+    addActing: () => undefined,
+    openShell: async () => Promise.reject(new Error('no shell is opened here')),
+    wireOf: () => async () => Promise.reject(new Error('nothing is asked here')),
     resolveIdentity: async (principal) => over.who?.(principal) ?? { roles: ['public'], installed: undefined },
     scopeOf: async (principal) => ({ userId: principal }),
     grantedActionIds: () => [],

@@ -36,7 +36,9 @@ const world = async (features: readonly Feature[] = []): Promise<{ deps: SeamDep
     server,
     operator,
     registered: emptyRegister(),
-    identity: { resolve: async () => resolved, scopeValuesFor: async () => ({}) },
+    identity: { resolve: async () => resolved, scopeValuesFor: async () => ({}), addActing: () => undefined },
+    shells: undefined,
+    wire: () => async () => Promise.reject(new Error('nothing is asked here')),
     running,
     data,
   };

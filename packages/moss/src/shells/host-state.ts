@@ -54,6 +54,8 @@ export type Live = {
   deltaReady: Set<ShellConnection>;
   flushing: boolean;
   ended: boolean;
+  // Whose it is acts for a person: no screen is behind it, and it is left off the roster.
+  acts: boolean;
   builtAt: number;
   idleSince: number | null;
   reads: Set<LiveRead>;

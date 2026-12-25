@@ -33,7 +33,7 @@ export type SiteConfig = Pick<DocumentConfig, 'draw' | 'htmlAttributes' | 'site'
 // Names a feature's prefix (`integrations`) on purpose: the dev plugin answers
 // an owned path 503 when the app did not boot, and a server that did not boot
 // cannot say what it owns.
-export const MOSS_PATHS = /^\/(api|catalog|socket|operator|integrations)(\/|$)/;
+export const MOSS_PATHS = /^\/(api|catalog|socket|operator|integrations)(\/|$)|^\/\.well-known\/oauth-(protected-resource|authorization-server)\/api\/agents(\/|$)/;
 
 // A request the server's own fetch made (an action's endpoint) carries no
 // `incoming`: whatever headers it has, it says nothing of a visitor.

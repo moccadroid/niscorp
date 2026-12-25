@@ -134,6 +134,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const registered = emptyRegister();
   mountRoutes(server, { app, session: lookUp, credentials: registered.credentials, identity, running, data });
 
+  const wire = createInternalWire(server);
   const hosts = buildShellHosts({
     app,
     runtime,
@@ -141,7 +142,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
     running,
     data,
     savedAs: saved.of,
-    wire: createInternalWire(server),
+    wire,
     wrapWire: composeWireWraps(registered),
     revokeSessions: endingSessions(revokeSessions, remembered, sessionsEnded),
   });
@@ -167,7 +168,7 @@ const assemble = async ({ app, runtime, session, revokeSessions, data }: ServerD
   const operator = operatorPrefix(runtime);
   // The features mount their routes before the operator prefix is mounted: a
   // prefix's routes are taken when it is mounted.
-  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, running, data });
+  await startFeatures(app.features ?? [], { app, runtime, server, operator, registered, identity, shells: hosts.shells, wire, running, data });
   server.route('/operator', operator);
   subscribeReactions({ app, onWrite: data.onWrite, deliver: signals.deliver });
 

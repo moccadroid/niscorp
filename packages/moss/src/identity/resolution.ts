@@ -13,7 +13,13 @@ export type ResolvedIdentity = {
   installed: readonly string[] | undefined;
   memoKey: string;
   record?: IdentityRecord;
+  // The person this principal acts for: whose `userId` it reads and writes under, with roles of its own.
+  actsFor?: string;
 };
+
+// Whom a principal acts for, and which roles it has given the ones that person has now. No roles: it is nobody.
+export type Acting = { person: string; roles: (person: readonly string[]) => readonly string[] };
+export type ActingPrincipal = (principal: string) => Promise<Acting | undefined>;
 
 export type IdentitySeam = {
   as?: string;
@@ -45,6 +51,7 @@ export type Identity = {
   invalidate: (principal: string) => boolean;
   invalidateTag: (tag: string) => readonly string[];
   invalidateAll: () => void;
+  addActing: (prefix: string, acting: ActingPrincipal) => void;
   roster?: Pick<IdentityCache, 'list' | 'meter'>;
   stop: () => void;
 };
@@ -105,7 +112,21 @@ export const createIdentity = (config: IdentityConfig): Identity => {
     return { roles, scope: {}, installed: undefined, memoKey: memoKey(roles, undefined) };
   };
 
-  const resolve = async (principal: string | null): Promise<ResolvedIdentity> => {
+  const acting = new Map<string, ActingPrincipal>();
+  const actingOf = (principal: string): ActingPrincipal | undefined => [...acting].find(([prefix]) => principal.startsWith(prefix))?.[1];
+
+  // Never kept: it follows the person's own record, which is.
+  const resolveActing = async (principal: string, find: ActingPrincipal): Promise<ResolvedIdentity> => {
+    const found = await find(principal);
+    if (found === undefined) return fromAssignments(null);
+    const person = await resolvePerson(found.person);
+    const roles = found.roles(person.roles);
+    if (roles.length === 0) return fromAssignments(null);
+    const { installed, scope } = person;
+    return { roles, scope, installed, memoKey: memoKey(roles, installed), record: { ...person.record, roles: [...roles], scope }, actsFor: found.person };
+  };
+
+  const resolvePerson = async (principal: string | null): Promise<ResolvedIdentity> => {
     if (cache !== undefined && principal !== null) {
       const record = await cache.get(principal);
       return { roles: record.roles, scope: record.scope, installed: record.installed, memoKey: keyOf(record), record };
@@ -113,13 +134,21 @@ export const createIdentity = (config: IdentityConfig): Identity => {
     return fromAssignments(principal);
   };
 
+  const resolve = async (principal: string | null): Promise<ResolvedIdentity> => {
+    const find = principal === null ? undefined : actingOf(principal);
+    return principal === null || find === undefined ? resolvePerson(principal) : resolveActing(principal, find);
+  };
+
   // The scope hook is applied last and for each request, never kept with the
   // record: its values may follow the clock.
-  const composeScope = (principal: string | null, resolved: ResolvedIdentity): Record<string, unknown> => ({
-    userId: principal ?? NOBODY_USER_ID,
-    ...resolved.scope,
-    ...(config.scope?.(principal, resolved.record, { ago }) ?? {}),
-  });
+  const composeScope = (principal: string | null, resolved: ResolvedIdentity): Record<string, unknown> => {
+    const person = resolved.actsFor ?? principal;
+    return {
+      userId: person ?? NOBODY_USER_ID,
+      ...resolved.scope,
+      ...(config.scope?.(person, resolved.record, { ago }) ?? {}),
+    };
+  };
 
   return {
     resolve,
@@ -128,6 +157,9 @@ export const createIdentity = (config: IdentityConfig): Identity => {
     invalidate: (principal) => cache?.invalidate(principal) ?? false,
     invalidateTag: (tag) => cache?.invalidateTag(tag) ?? [],
     invalidateAll: () => cache?.invalidateAll(),
+    addActing: (prefix, find) => {
+      acting.set(prefix, find);
+    },
     ...(cache !== undefined ? { roster: { list: cache.list, meter: cache.meter } } : {}),
     stop: () => cache?.stop(),
   };

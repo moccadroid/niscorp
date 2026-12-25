@@ -41,7 +41,7 @@ const rosterOf = (durable: ReadonlyMap<string, Cell>): ShellReport[] => {
   const reports: ShellReport[] = [];
   for (const [principal, cell] of durable) {
     const live = cell.live;
-    if (live.ended) continue;
+    if (live.ended || live.acts) continue;
     try {
       const canvases = snapshotShell(live.shell)
         .canvases.filter((canvas) => canvas.items.length > 0)

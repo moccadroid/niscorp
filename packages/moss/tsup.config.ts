@@ -31,6 +31,7 @@ export default defineConfig([
       // reaches imports one (scripts/check-modules.mts).
       integrations: 'src/integrations/index.ts',
       tide: 'src/tide/index.ts',
+      agents: 'src/agents/index.ts',
       protocol: 'src/server/protocol.ts',
       unverified: 'src/shells/unverified.ts',
       client: 'src/client/index.ts',

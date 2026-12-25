@@ -18,6 +18,7 @@ const ENTRIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     '.': 'src/index.ts',
     './node': 'src/node/index.ts',
     './vite': 'src/node/vite.ts',
+    './agents': 'src/agents/index.ts',
     './integrations': 'src/integrations/index.ts',
     './tide': 'src/tide/index.ts',
     './protocol': 'src/server/protocol.ts',

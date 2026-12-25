@@ -6,6 +6,8 @@ import type { ArtifactKind, DraftArtifact, NiscApp, SessionArtifacts, ShellCanva
 import type { Telemetry } from '../runtime';
 
 export type ShellComposition = {
+  // Where the principal acts for somebody: whom the app's code is told is asking.
+  actsFor?: string;
   roles: readonly string[];
   scope: Record<string, unknown>;
   actions: Readonly<Record<string, ActionDefinition>>;

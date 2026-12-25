@@ -249,7 +249,7 @@ from an entry point of its own, and the core never imports it: the app creates
 it and names it in its manifest's `features`, and the server starts it with
 the seams (`FeatureSeams`: every member one function or one narrow value of
 the module that owns it). `Feature` and `FeatureSeams` are the contract between
-moss and its two features, and are not exported: an app names a feature and
+moss and its three features, and are not exported: an app names a feature and
 cannot write one. **The seams are made for the feature they are handed
 to, and what they reach is that feature's**: its own tables, which it names on
 itself before it runs (`Feature.tables.names`); its own set of actions, kept
@@ -257,9 +257,15 @@ under its name, which it alone writes; the documents in its own rows. The core r
 writes no row of a feature, reads no header of one, and keeps no setting of
 one (the key the integrations feature signs with is that feature's own).
 `feature` is the module that says what a feature and
-its seams are: types, and no code. There are two features: `integrations`
-(`@niscorp/moss/integrations`), and `tide` (`@niscorp/moss/tide`), a committed
-write minted into tide as a fact. A feature that needs something the seams do
+its seams are: types, and no code. There are three features: `integrations`
+(`@niscorp/moss/integrations`), `tide` (`@niscorp/moss/tide`), a committed
+write minted into tide as a fact, and `agents` (`@niscorp/moss/agents`), a
+person's own AI assistant using the app's editors. An agent is a terminal that
+reads text: it opens an action, fills in what is drawn and presses it, so what
+an editor checks and what the charter grants hold for it with nothing written
+twice, and no function has to be described to a model. It is a principal of its
+own that acts for a person (`identity`'s `addActing`): its roles are the
+feature's to answer, and its `userId` is the person's. A feature that needs something the seams do
 not offer does not reach for it: the seam is added to the module that owns
 the answer first, as a change of its own.
 
@@ -288,6 +294,7 @@ this is a copy of it:
 | `node` | `runtime`, `protocol`, `identity`, `manifest`, `socket`, `documents`, `server` |
 | `integrations` (a feature) | `runtime`, `feature` |
 | `tide` (a feature) | `feature` |
+| `agents` (a feature) | `feature` |
 | `client` | `protocol` |
 | `terminal` | `client` |
 

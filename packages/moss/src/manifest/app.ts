@@ -154,6 +154,8 @@ export type FunctionSession = {
   artifacts: SessionArtifacts;
   draft: SessionDraft;
   principal: string | null;
+  // Set where an agent of the principal's asks, and not they themselves: the agent's own principal.
+  actor?: string;
   roles: readonly string[];
   identity: Record<string, unknown>;
   actions: readonly string[];

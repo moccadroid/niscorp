@@ -4,6 +4,7 @@ Eighteen entry points: `@niscorp/moss` (the server), `@niscorp/moss/node` (the
 Node listener and the built site), `@niscorp/moss/vite` (the dev plugin),
 `@niscorp/moss/integrations` (a feature: services that add screens),
 `@niscorp/moss/tide` (a feature: a write minted into tide as a fact),
+`@niscorp/moss/agents` (a feature: a person’s own AI assistant using the app’s editors),
 `@niscorp/moss/protocol` (the names of code that speaks the wire itself),
 `@niscorp/moss/unverified` (the whole shell of a session),
 `@niscorp/moss/client` and `@niscorp/moss/client/node` (the wire and its Node
@@ -428,6 +429,7 @@ type FunctionSession = {
   artifacts: SessionArtifacts;     // what this principal saved, and saving: `session.artifacts`, below
   draft: SessionDraft;             // what is being generated in this one shell, before it is saved: `session.draft`, below
   principal: string | null;
+  actor?: string;                  // set where an agent of the principal's asks: the agent's own principal
   roles: readonly string[];
   identity: Record<string, unknown>;  // the scope half of the resolved identity
   actions: readonly string[];      // the ids of the actions the shell was built with: what the roles are granted, installs filtered, and what the principal generated
@@ -2314,9 +2316,10 @@ grantable, and scoped by a behavior like any other.
 A feature is something moss adds to its core and keeps apart from it: it owns
 none of what the core answers (who is calling, what exists for them, what they
 may read and write, what they are looking at, how it reaches them). It ships
-from an entry point of its own, and the core never imports it. There are two,
-[`@niscorp/moss/integrations`](#niscorpmossintegrations) and
-[`@niscorp/moss/tide`](#niscorpmosstide), and they are moss's own: an app
+from an entry point of its own, and the core never imports it. There are three,
+[`@niscorp/moss/integrations`](#niscorpmossintegrations),
+[`@niscorp/moss/tide`](#niscorpmosstide) and
+[`@niscorp/moss/agents`](#niscorpmossagents), and they are moss's own: an app
 cannot write one, and `Feature` and `FeatureSeams`, the types moss and its
 features meet at, are not exported. An app creates the ones it wants and names
 them in `features: [createIntegrations(...), createTideFacts(...)]`.
@@ -3578,6 +3581,123 @@ const facts: TideFactsConfig = {
 };
 const app = defineApp({ charter, actions, features: [createTideFacts(facts)] });
 ```
+
+## `@niscorp/moss/agents`
+
+A person's own AI assistant (Claude, ChatGPT, any MCP client), connected to the
+app: it opens the app's editors, fills them in and presses their buttons, as a
+terminal does, with roles of its own.
+
+```typescript
+import { createAgents } from '@niscorp/moss/agents';
+
+const agents = createAgents({
+  name: 'Studio',
+  roles: (person) => (person.includes('owner') ? ['agent'] : []),
+  connect: { url: 'https://app.example.com', page: (request) => `/connect/${request}` },
+  open: { canvas: 'over', with: ['frame.editor'] },
+  reads: ['plans/all'],
+});
+const app = defineApp({ charter, actions, features: [agents], functions: (session) => [...agents.functions(session), ...others(session)] });
+```
+
+**It reaches what its roles are granted in the charter, and nothing else.** Its
+editors are the actions they are granted, each offered with its `title`, its
+`description` and its `input`. What a button may call is their `functions`, what a
+read or a write reaches is their `data`. It reads and writes as the person it
+acts for: `userId`, what the app's `scope` answers and `session.principal` are
+theirs, and `session.actor` is set to the agent's own principal. A role of an
+agent's own, that extends no person's, is what keeps it to what was meant for it.
+
+- `name`, and `about` (optional): what a client is told the app is.
+- `roles(person, options)`: the roles the agent has, given the ones the person has now and
+  the `options` they let it. An empty list: that person may connect none, and one they connected is refused
+  (`403`). Asked on each request, so an agent ends with its person's role. Declare
+  the sets it answers in `wearable`.
+- `options` (optional): names of the app's own for what a person may let an agent besides (`['people']`).
+  Each is off until the person says so, for one connection, and can be changed at any time; `roles` turns it into a
+  role. One that is not named here is refused.
+- `connect` (optional): `url`, the address people open the app at (https anywhere but
+  on localhost, `.localhost` and `.test`), and `page(request)`, the path of the app's page that asks the
+  person. Left out, an agent connects with a key alone.
+- `open` (optional): the canvas an editor is opened on and the fragments around
+  it. Left out: the shell's first canvas, and none.
+- `reads` (optional): the reads the agent may ask, by fingerprint. Left out:
+  every one its roles may. An editor asks what it needs either way, so a role can
+  be granted a table for an editor's list and the agent still cannot ask for its
+  rows. One the app does not serve refuses the boot.
+- `hiddenProps` (optional): names of props that only say how a component looks
+  (a tone, an icon), left out of what an agent is shown.
+- `pressOf(control, value)` (optional): `{ ref, payload? }`, what a press sends,
+  for a kit whose component sends another than its ref and its `value`.
+- `pictureOf(path, person)` (optional): `{ type, data }`, the bytes of a picture the
+  app's screens show at a path of its own. With it, the agent can look at
+  pictures on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see.
+- `asks` (optional): functions its editors call that change nothing, so a press of one
+  is not kept as a change.
+- `undo` (optional), by the editor: `made: { id, input, press, editor? }`, how a new thing is
+  taken away (`id`, a path in the editor's data where its id is once saved; `input`, the key the
+  editor is opened with; `press`, the labels pressed in turn), and `press`, the labels
+  pressed to take a press back (`{ Archive: ['Restore'] }`).
+- `origins` (optional): web pages of other origins that may call the address.
+
+**What `Agents` carries**, once a server has started it: `connect({ person, name, key?, options? })`
+answers `{ id, key }`, a key that does not run out (shown once), for a script or a
+development machine; `revoke(id)`; `list(person)`; `forget(person)`, which deletes everything of a person's agents
+(call it where the app deletes a person); and `functions(session)`, for the app's own screens.
+
+**`agents.functions(session)`** answers eight functions. The app grants them in its charter to whoever may connect an
+agent. They act for the person signed in and refuse an agent of theirs.
+
+| Function | Send | Answers |
+|---|---|---|
+| `agents.request` | `{ request }` | `{ name, host, goesTo }`: what it calls itself, the site that vouches for it (empty: none), where the answer goes |
+| `agents.allow` | `{ request, options? }` | `{ to }`: where the browser goes on to |
+| `agents.refuse` | `{ request }` | `{ to }`, the same |
+| `agents.options` | `{ connection, options }`: all it is let, from now on | `{ set }` |
+| `agents.connections` | | `{ id, name, host, options, connectedAt, lastUsedAt }` for each |
+| `agents.disconnect` | `{ connection }` | `{ ended }` |
+| `agents.changes` | | `AgentChange` for each, the newest 100 first |
+| `agents.undo` | `{ change }` | the change, undone |
+
+The page asks with a `params` canvas: `/connect/:request` gives its action `request`. Show `host` and `goesTo` and
+not the name alone: a client says its own name.
+
+**Signing in** is OAuth 2.1 as MCP asks for it: a code with PKCE (`S256`), for a client known by its metadata
+document (its id is an https address, read from a public address only) or registered (`/api/agents/register`, which keeps nothing).
+It is answered at an https address, at localhost, or at an app's own scheme (`claude://…`), as it registered it. A code lasts five minutes and is used once. An access token lasts an hour. A refresh token lasts 90 days and is replaced
+each time it is used; one used again more than a minute after it was replaced ends the connection. Every one is kept as its hash.
+The metadata is at `/.well-known/oauth-protected-resource/api/agents/mcp` and
+`/.well-known/oauth-authorization-server/api/agents`, which `MOSS_PATHS` includes.
+
+**The address** is `POST /api/agents/mcp`. It speaks MCP over Streamable HTTP with
+JSON answers and no session: `2026-07-28`, and the revisions with a handshake back to
+`2025-03-26`. A token opens this address and no other: `/api/vex` replays a
+write by its name, past every editor.
+
+**The tools**: `list_editors`, `list_reads`, `read`, `screen`, `open`, `look` and `changes`
+change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may. A screen
+is answered as lines of text, each control with a number. A control that is off, a value that is
+none of its choices or longer than its `maxLength`, and a control that has left the
+screen are refused, as the screen would refuse a person. A press that opens an action the agent is not granted says
+so. A component is read by its props: `label` or `title` names it, `options` are its choices, `on` or
+`checked` is a switch. One that holds several controls in one prop is shown and
+cannot be used.
+
+**What it changed** is kept for 180 days: the editor, the name of the thing (its first line of text), what it was opened with, each field before and after, and what
+was pressed. A press is kept where it ran a write, or a function not named in `asks`. **Undo** opens the same
+editor, checks each field is still what the agent left, fills in what was there before and presses the same button,
+as an agent of the person's with the roles `roles` answers. It is refused where a field was changed again since, and
+where the editor cannot say what it was: a new thing with no `made`, a press with no way back, something chosen on a
+page of its own. `AgentChange.stays` says which, in words.
+
+**Its tables** (`agent_connections`, `agent_tokens`, `agent_codes`, `agent_changes`) are a sequence of its own,
+`nisc.moss.agents`, in an app that names the feature: name it in the app `nisc migrate` is given too. They are in the
+charter's `data` universe: a role granted a data wildcard denies them (`agent_*.*`).
+
+An agent's shell is its own: the person's screens do not move, it draws what the app
+ships and not what the person saved, and `shells.list()` leaves it out. Holding a save until a person approves it is not
+built.
 
 ## `@niscorp/moss/protocol`
 

@@ -73,7 +73,7 @@ const revoke = (host: HostState, shellRef: ShellRef, principal: string | null): 
 
 export const functionSessionFor = (
   host: HostState,
-  who: { principal: string | null; roles: readonly string[]; scope: Record<string, unknown>; actions: readonly string[]; visitor: Visitor | null },
+  who: { principal: string | null; person: string | null; roles: readonly string[]; scope: Record<string, unknown>; actions: readonly string[]; visitor: Visitor | null },
   wire: FetchFn,
   shellRef: ShellRef,
 ): FunctionSession => {
@@ -86,7 +86,8 @@ export const functionSessionFor = (
       return artifacts;
     },
     draft: sessionDraftOn({ saving: config.draftSaving?.(principal), liveOf: () => shellRef.live, adopt: host.adoptDraft }),
-    principal,
+    principal: who.person,
+    ...(principal !== null && who.person !== principal ? { actor: principal } : {}),
     roles: who.roles,
     identity: who.scope,
     actions: who.actions,

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { Charter } from '@niscorp/charter';
-import type { ActionDefinition, FetchFn } from '@niscorp/nova';
+import type { ActionDefinition, FetchFn, Shell } from '@niscorp/nova';
 import type { Sequence, Upgrader } from '@niscorp/strata';
 import type { DocumentStore } from '@niscorp/strata/postgres';
 import type { SeedEntry, SeedMutation, WriteEvent } from '@niscorp/vex';
@@ -11,16 +11,26 @@ export type FeatureEnv = { Variables: { principal: string | null } };
 // `installed` undefined: the app keeps no list, and every integration is live.
 export type PrincipalIdentity = { roles: readonly string[]; installed: readonly string[] | undefined };
 
-export type CredentialAnswer = { principal: string } | { refused: { status: 401 | 403; error: string; message: string } };
+export type CredentialAnswer = { principal: string } | { refused: { status: 401 | 403; error: string; message: string; headers?: Record<string, string> } };
 
 type Actions = Readonly<Record<string, ActionDefinition>>;
 
 export type Replay = (fingerprint: string, context: Record<string, unknown>) => Promise<unknown>;
 
+// Whom a principal acts for, and which roles it has given the ones that person has now. No roles: it is nobody.
+export type Acting = { person: string; roles: (person: readonly string[]) => readonly string[] };
+
+// The shell of a principal, kept as a person's is. It stays awake until `leave`.
+export type OpenShell = { shell: Shell; dispatch: (canvas: string, event: Record<string, unknown>) => void; leave: () => void };
+
 export type FeatureSeams = {
   mountRoutes: (routes: Hono<FeatureEnv>) => void;
   mountOperatorRoutes: (routes: Hono<FeatureEnv>) => void;
   registerCredential: (prefix: string, principalOf: (token: string, request: Request) => Promise<CredentialAnswer>) => void;
+
+  addActing: (prefix: string, acting: (principal: string) => Promise<Acting | undefined>) => void;
+  openShell: (token: string, principal: string) => Promise<OpenShell>;
+  wireOf: (token: string) => FetchFn;
 
   resolveIdentity: (principal: string | null) => Promise<PrincipalIdentity>;
   scopeOf: (principal: string) => Promise<Record<string, unknown>>;

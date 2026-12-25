@@ -56,9 +56,11 @@ const hostConfig = (deps: ShellHostsDeps, shell: ShellManifest, kept: boolean): 
   return {
     composition: async (principal, drafted) => {
       const { resolved, saved, ...caller } = await callerOf(principal);
-      // Nobody signed in has no rows of their own: they share one `userId`.
-      const who = { principal, ...caller, ...(principal === null ? {} : { saved, ...(drafted === undefined ? {} : { drafted }) }) };
-      return { roles: resolved.roles, scope: resolved.scope, ...(await running.artifactsFor(shell, who)) };
+      const { actsFor } = resolved;
+      // Nobody signed in has no rows of their own: they share one `userId`. Whoever acts for a person is shown what
+      // the app ships, not what that person made of it.
+      const who = { principal, ...caller, ...(principal === null || actsFor !== undefined ? {} : { saved, ...(drafted === undefined ? {} : { drafted }) }) };
+      return { ...(actsFor === undefined ? {} : { actsFor }), roles: resolved.roles, scope: resolved.scope, ...(await running.artifactsFor(shell, who)) };
     },
     artifacts: (principal) => running.sessionArtifacts(principal, () => callerOf(principal)),
     draftSaving: (principal) => running.draftSavingFor(shell, principal, () => callerOf(principal)),

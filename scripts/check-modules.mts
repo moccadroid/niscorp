@@ -35,10 +35,12 @@ const PACKAGES: Readonly<Record<string, Shape>> = {
       server: ['runtime', 'protocol', 'feature', 'identity', 'manifest', 'artifactory', 'data', 'shells', 'socket', 'documents', 'liveness'],
       node: ['runtime', 'protocol', 'identity', 'manifest', 'socket', 'documents', 'server'],
       tide: ['feature'],
+      // A feature. It uses a shell as a terminal does, through the seam it is handed.
+      agents: ['feature'],
       client: ['protocol'],
       terminal: ['client'],
     },
-    features: ['integrations', 'tide'],
+    features: ['integrations', 'tide', 'agents'],
   },
   cli: {
     modules: {

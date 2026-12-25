@@ -167,22 +167,23 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
   const made = await config.composition(principal);
   if (!wanted()) return undefined;
   const ids = Object.keys(made.actions);
+  const person = made.actsFor ?? principal;
   const granted = new Set(ids);
-  const inputs = (await hooks.inputs?.({ principal, actions: ids, roles: made.roles, identity: made.scope, wire: config.wire(token) })) ?? {};
+  const inputs = (await hooks.inputs?.({ principal: person, actions: ids, roles: made.roles, identity: made.scope, wire: config.wire(token) })) ?? {};
   if (!wanted()) return undefined;
   const canvases = mountedCanvases(made.canvases, granted, inputs, opening?.inputs);
 
   const reads = new Set<LiveRead>();
   const wire = config.wrapWire === undefined ? config.wire(token, reads) : config.wrapWire(config.wire(token, reads));
-  const userId = principal ?? 'anonymous';
+  const userId = person ?? 'anonymous';
 
   const registry = createComponentRegistry();
   for (const [name, contract] of Object.entries(made.components)) registry.register(name, contract);
 
   const shellRef: ShellRef = {};
-  const session = functionSessionFor(host, { principal, roles: made.roles, scope: made.scope, actions: ids, visitor: opening?.visitor ?? null }, wire, shellRef);
+  const session = functionSessionFor(host, { principal, person, roles: made.roles, scope: made.scope, actions: ids, visitor: opening?.visitor ?? null }, wire, shellRef);
 
-  const phrases = (await hooks.phrases?.({ principal, identity: made.scope, wire: config.wire(token) })) ?? {};
+  const phrases = (await hooks.phrases?.({ principal: person, identity: made.scope, wire: config.wire(token) })) ?? {};
   if (!wanted()) return undefined;
 
   // No await between here and `shellRef.shell = shell`: app code defers its
@@ -261,6 +262,7 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     deltaReady: new Set(),
     flushing: false,
     ended: false,
+    acts: made.actsFor !== undefined,
     builtAt: Date.now(),
     idleSince: Date.now(),
     reads,
@@ -270,7 +272,7 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
   };
   shellRef.live = live;
 
-  seedCanvases(live, hooks.seeds?.({ principal, actions: ids, roles: made.roles, wire }), granted);
+  seedCanvases(live, hooks.seeds?.({ principal: person, actions: ids, roles: made.roles, wire }), granted);
   follow(live, delta);
 
   if (emit !== undefined && buildClock !== undefined) {

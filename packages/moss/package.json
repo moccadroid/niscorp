@@ -61,6 +61,16 @@
         "default": "./dist/tide.cjs"
       }
     },
+    "./agents": {
+      "import": {
+        "types": "./dist/agents.d.ts",
+        "default": "./dist/agents.js"
+      },
+      "require": {
+        "types": "./dist/agents.d.cts",
+        "default": "./dist/agents.cjs"
+      }
+    },
     "./protocol": {
       "import": {
         "types": "./dist/protocol.d.ts",
