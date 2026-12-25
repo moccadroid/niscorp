@@ -5,7 +5,7 @@ import { keptSince, rowsOf } from './connections';
 import type { Agent } from './connections';
 import type { Made, PutBack, UndoWays } from './desk';
 
-const FieldSchema = z.object({ key: z.string().nullable(), label: z.string(), before: z.unknown(), after: z.unknown() });
+const FieldSchema = z.object({ key: z.string().nullable(), label: z.string(), before: z.unknown(), after: z.unknown(), said: z.object({ before: z.unknown(), after: z.unknown() }).optional() });
 const ChangeRow = z.object({
   id: z.string(),
   connection: z.string().nullable(),
@@ -76,7 +76,7 @@ export const createChanges = ({ replay, undo: ways, putBack }: ChangesDeps): Cha
     thing: row.thing,
     pressed: row.pressed,
     isNew: row.is_new,
-    fields: row.fields.map(({ label, before, after }) => ({ label, before: before ?? null, after: after ?? null })),
+    fields: row.fields.map(({ label, said, ...value }) => ({ label, before: (said ?? value).before ?? null, after: (said ?? value).after ?? null })),
     at: row.at,
     undoes: row.undoes,
     undone: row.undone_by !== null,

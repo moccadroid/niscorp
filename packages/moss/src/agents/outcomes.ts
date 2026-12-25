@@ -89,7 +89,12 @@ const outcome = ({ ok, status, lost, wrote, foundNothing }: Ran): string => {
   return wrote ? 'done, though its answer did not come' : 'no answer came in time, so it is NOT KNOWN whether it was done: look before you do it again';
 };
 
-export const outcomesAsText = (ran: readonly Ran[]): string => ran.map((one) => `${one.name}: ${outcome(one)}`).join(', ');
+// What was only read, and was answered, is on the screen and needs no word.
+export const outcomesAsText = (ran: readonly Ran[]): string =>
+  ran
+    .filter((one) => one.wrote || one.foundNothing || !one.ok)
+    .map((one) => `${one.name}: ${outcome(one)}`)
+    .join(', ');
 
 // Whether what an endpoint sends names a field of the action's data, or something the field is part of. One that says
 // nothing of what it sends (a function) is given everything.

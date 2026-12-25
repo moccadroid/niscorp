@@ -3757,7 +3757,7 @@ agent. They act for the person signed in and refuse an agent of theirs.
 An `AgentChange` is `{ id, agent, editor, title, thing, pressed, isNew, fields, at, undoes, undone, stays }`: the agent's
 name (empty where the person undid something themselves), the editor's id and title, the first line of text in it (as a
 rule, the thing's name), the button (empty for a choice that took effect at once), whether it was something new, `fields`
-as `{ label, before, after }`, the change it undoes, whether it was undone, and `stays`: why it cannot be undone, in words,
+as `{ label, before, after }` (a choice by its words), the change it undoes, whether it was undone, and `stays`: why it cannot be undone, in words,
 or null.
 
 ### Signing in

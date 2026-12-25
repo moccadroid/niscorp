@@ -25,7 +25,7 @@ export type Control = {
   row: { path: string; said: string } | undefined;
 };
 
-// `pictures`: every address the screen itself shows, and none that was typed into it.
+// `pictures`: every address the screen itself shows, with its query and without, and none that was typed into it.
 export type Screen = { text: string; controls: readonly Control[]; pictures: ReadonlySet<string> };
 
 const LONGEST_PROP = 300;
@@ -156,7 +156,8 @@ const readNode = (node: RenderNode, reading: Reading): void => {
   }
   const control = controlOf(node, reading);
   if (control !== undefined) reading.controls.push(control);
-  for (const [prop, value] of Object.entries(node.props)) if (control?.takesValue !== true || prop !== 'value') for (const text of textsIn(value)) reading.pictures.add(text);
+  const shown = Object.entries(node.props).filter(([prop]) => control?.takesValue !== true || prop !== 'value');
+  for (const text of shown.flatMap(([, value]) => textsIn(value))) reading.pictures.add(text).add(text.split('?')[0] ?? '');
   const line = lineOf(node, control, reading.hidden);
   if (line !== undefined) say(line);
   const inside = line === undefined ? reading : { ...reading, depth: reading.depth + 1 };

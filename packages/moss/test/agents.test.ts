@@ -141,12 +141,16 @@ describe('what an agent changed', () => {
     const [change, made] = Listed.parse(await ada('agents.changes'));
     expect(change).toMatchObject({ agent: 'Claude', isNew: false, stays: null, fields: [{ label: 'Price', before: '100', after: '150' }] });
     expect(made).toMatchObject({ isNew: true, stays: null });
+    const shown = (await call('open', { editor: 'plan.edit' })).text;
+    await call('press', { control: numberOf((await call('fill', { values: [{ control: numberOf(shown, 'Name'), value: 'X' }, { control: numberOf(shown, 'Kind'), value: 'all' }] })).text, 'Save') });
+    expect(Listed.parse(await ada('agents.changes'))[0]?.fields).toContainEqual({ label: 'Kind', before: 'Open classes', after: 'Everything' });
+    await call('undo', { change: Listed.parse(await ada('agents.changes'))[0]?.id });
     expect((await call('changes')).text).toContain('Change plan “Basic” — Price: "100" → "150" (can be undone)');
     await ada('agents.undo', { change: change?.id });
     expect(await prices(call)).toMatchObject([{ name: 'Basic', price: '100' }]);
     const after = Listed.parse(await ada('agents.changes'));
     expect(after[0]).toMatchObject({ agent: '', undoes: change?.id, fields: [{ label: 'Price', before: '150', after: '100' }] });
-    expect(after[1]).toMatchObject({ undone: true });
+    expect(after.find(({ id }) => id === change?.id)).toMatchObject({ undone: true });
     await expect(ada('agents.undo', { change: change?.id })).rejects.toThrow('undone already');
   });
 

@@ -164,7 +164,8 @@ export const createDesk = (deps: DeskDeps): Desk => {
     const sent = its.filter(([, { path }]) => sends(writer, path));
     const saved = sent.length > 0 ? sent : its;
     for (const [key] of saved) touched.get(writer.origin)?.delete(key);
-    return saved.map(([key, { label, before, last, kept }]) => changedField({ key, label, kept }, before, fieldsOf(seen, writer.origin).find((field) => field.key === key)?.value ?? last));
+    return saved.map(([key, { label, before, last, kept, choices }]) =>
+      changedField({ key, label, kept, choices }, before, fieldsOf(seen, writer.origin).find((field) => field.key === key)?.value ?? last));
   };
 
   const madeBy = ({ seat }: Work, writer: Ran, heard: Listening, control: Control, sent: Sent | undefined, seen: { before: Screen; after: Screen }): Made | undefined => {
@@ -306,7 +307,8 @@ export const createDesk = (deps: DeskDeps): Desk => {
             const { ran, made } = await fillNow(work, control, value);
             const row = fieldOf(screenOf(work), control) === undefined ? undefined : screenOf(work).controls.find((one) => rowKey(one) === rowKey(control))?.row;
             if (row !== undefined) rows.set(rowKey(control), row.said);
-            if (ran.some((one) => one.wrote || !one.ok || one.foundNothing)) notes.push(`What filling in "${labelOf(control)}" ran — ${outcomesAsText(ran)}.`);
+            const told = outcomesAsText(ran);
+            if (told !== '') notes.push(`What filling in "${labelOf(control)}" ran — ${told}.`);
             notes.push(...(await keep(work.agent, made)));
           } catch (error) {
             notes.push(`Not filled in: ${wordsOf(error)}`);
@@ -333,8 +335,9 @@ export const createDesk = (deps: DeskDeps): Desk => {
         }
         const definition = control.origin === undefined ? undefined : work.open.shell.getRuntime(control.origin)?.definition;
         const { ran, made, idle } = await pressNow(work, control);
+        const told = outcomesAsText(ran);
         const notes = [
-          ...(ran.length === 0 ? [] : [`What the press ran — ${outcomesAsText(ran)}.`]),
+          ...(told === '' ? [] : [`What the press ran — ${told}.`]),
           ...(idle ? [] : ['What it does is NOT DONE YET, and whether it will be is not known. Do not press again: ask for the screen in a moment.']),
           ...(await keep(agent, made)),
         ];
