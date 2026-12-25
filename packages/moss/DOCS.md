@@ -1,6 +1,6 @@
 # Moss — API Reference
 
-Eighteen entry points: `@niscorp/moss` (the server), `@niscorp/moss/node` (the
+Nineteen entry points: `@niscorp/moss` (the server), `@niscorp/moss/node` (the
 Node listener and the built site), `@niscorp/moss/vite` (the dev plugin),
 `@niscorp/moss/integrations` (a feature: services that add screens),
 `@niscorp/moss/tide` (a feature: a write minted into tide as a fact),
@@ -3127,9 +3127,11 @@ Correctness, which matters more than the saving:
   said here: `nisc start` puts both around the whole server (`@niscorp/cli`,
   "`nisc start`"). A host running its own listener over `mountSite` says them
   itself.
-- `MOSS_PATHS` — the prefixes the app server answers itself:
-  `/^\/(api|catalog|socket|operator|integrations)(\/|$)/`. The default `owned`
-  here and in the dev plugin.
+- `MOSS_PATHS` — the prefixes the app server answers itself: `/api`, `/catalog`,
+  `/socket`, `/operator`, `/integrations`, and the two addresses under
+  `/.well-known` an assistant asks how to sign in
+  ([`@niscorp/moss/agents`](#niscorpmossagents)). The default `owned` here and in
+  the dev plugin.
 
 A host with a listener of its own does by hand what `serve` does:
 
@@ -3588,38 +3590,128 @@ A person's own AI assistant (Claude, ChatGPT, any MCP client), connected to the
 app: it opens the app's editors, fills them in and presses their buttons, as a
 terminal does, with roles of its own.
 
+### Turning it on
+
+Four things: the feature, a role for the assistant, a page that asks the person,
+and the tables. This is a whole app's worth of it.
+
 ```typescript
 import { createAgents } from '@niscorp/moss/agents';
 
-const agents = createAgents({
+export const agents = createAgents({
   name: 'Studio',
-  roles: (person) => (person.includes('owner') ? ['agent'] : []),
+  about: 'A dance studio: its classes and its plans. Prices are in euros.',
+  roles: (person) => (person.includes('owner') ? ['assistant'] : []),
   connect: { url: 'https://app.example.com', page: (request) => `/connect/${request}` },
-  open: { canvas: 'over', with: ['frame.editor'] },
-  reads: ['plans/all'],
 });
-const app = defineApp({ charter, actions, features: [agents], functions: (session) => [...agents.functions(session), ...others(session)] });
+
+const charter = {
+  public: { actions: ['signin.form'], functions: ['signin.*'] },
+  owner: {
+    actions: ['plan.edit', 'plan.pay', 'assistant.connect'],
+    // What the page below and a list of the connected ones call.
+    functions: ['agents.*'],
+    data: ['plans.*'],
+  },
+  // What an assistant reaches. It extends no person's role, so what that role gains later is not the assistant's.
+  assistant: { actions: ['plan.edit'], data: ['plans.read', 'plans.write.insert', 'plans.write.update'] },
+};
+
+const app = defineApp({
+  charter,
+  wearable: [['public'], ['owner'], ['assistant']], // every set `roles` can answer is one of them
+  features: [agents],
+  functions: (session) => [...agents.functions(session), ...others(session)],
+  pages: {
+    connect: {
+      path: '/connect/:request',
+      params: 'ask', // the page's `request` is the action's
+      // An owner is asked; whoever is not signed in signs in, on this page, and is asked then.
+      canvases: [{ id: 'ask', initial: ['assistant.connect', 'signin.form'] }],
+      layout: { component: 'CanvasSlot', props: { canvasId: 'ask' } },
+    },
+  },
+  actions, // …
+});
 ```
 
-**It reaches what its roles are granted in the charter, and nothing else.** Its
+The page's action says who asks and what it could do, and sends the answer:
+
+```typescript
+export const connectAction: ActionDefinition = {
+  id: 'assistant.connect',
+  title: 'Connect an assistant',
+  input: z.toJSONSchema(z.object({ request: z.string().describe('What the assistant asked, from the address.') })),
+  data: { request: '', asks: { name: '', host: '', goesTo: '', local: false }, answer: { to: '' }, error: '' },
+  layout: {
+    component: 'Card',
+    children: [
+      { component: 'Text', children: 'Connect {{$.asks.name}}?' },
+      { component: 'Text', children: 'The answer goes to {{$.asks.goesTo}}.' },
+      { component: 'Text', children: 'It can change plans, at once. What it reads goes to the company behind it.' },
+      { component: 'Button', ref: 'refuse', props: { label: 'Don’t connect' } },
+      { component: 'Button', ref: 'allow', props: { label: 'Connect' } },
+      { component: 'Text', children: '{{$.error}}' },
+      { component: 'Leave', props: { to: '$.answer.to' } },
+    ],
+  },
+  endpoints: {
+    asks: { fn: 'agents.request', target: 'asks' },
+    allow: { fn: 'agents.allow', target: 'answer' },
+    refuse: { fn: 'agents.refuse', target: 'answer' },
+  },
+  lifecycle: { mount: [{ call: 'asks', onError: [{ set: 'error', value: '{{@error.message}}' }] }] },
+  triggers: [
+    { event: 'ui:click', ref: 'allow', do: [{ call: 'allow', onError: [{ set: 'error', value: '{{@error.message}}' }] }] },
+    { event: 'ui:click', ref: 'refuse', do: [{ call: 'refuse', onError: [{ set: 'error', value: '{{@error.message}}' }] }] },
+  ],
+};
+```
+
+- **`Leave` is a component of the app's kit**: no step of nova's leaves the app. When `to` is not empty it does
+  `window.location.assign(to)`, once, in an effect, and draws a link to it as well: a browser may ask before it opens an
+  app (`claude://…`), and the page stays where it is then.
+- **Say what is true on that page**: which of its changes are live at once, what it reads, and that what it reads is sent
+  to the company behind the assistant. Show `goesTo`, and `host`, the site that vouches for it: a client says its own name.
+  Where `local` is true the answer goes to a program on the person's computer, and any program there can say it is that one.
+- **The tables**: name the feature in the app `nisc migrate` is given, and run it before the new version is deployed.
+- **The address a person gives their assistant** is `https://app.example.com/api/agents/mcp` (`AGENTS_PATH`): in Claude or
+  ChatGPT, a custom connector. It is asked to sign in, and sends the person to the page.
+- **In front of it**, a proxy passes on `/api/agents/*`, `/.well-known/oauth-protected-resource/api/agents/mcp` and
+  `/.well-known/oauth-authorization-server/api/agents`, with the `Authorization` header, and keeps no answer of theirs.
+  Assistants call from their companies' servers: bot protection must let them through. Only the origin of `connect.url`
+  is used.
+- **Trying it on your own machine**: `await agents.connect({ person, name: 'Trying', options: [] })` answers a key, once a
+  server has started; a client sends it as `Authorization: Bearer ag_…`. The Claude app opens a page to sign in on https
+  only, so signing in cannot be tried on `http://localhost` with it.
+
+### What it reaches
+
+**What its roles are granted in the charter, and nothing else.** Its
 editors are the actions they are granted, each offered with its `title`, its
 `description` and its `input`. What a button may call is their `functions`, what a
 read or a write reaches is their `data`. It reads and writes as the person it
 acts for: `userId`, what the app's `scope` answers and `session.principal` are
-theirs, and `session.actor` is set to the agent's own principal. A role of an
-agent's own, that extends no person's, is what keeps it to what was meant for it.
+theirs, and `session.actor` is set to the agent's own principal (`agent:…`). To a route of
+the app's own (Hono's `c.get('principal')`) it is that principal, and not the person.
+
+An agent's shell is its own: the person's screens do not move, it draws what the app
+ships and not what the person saved, and `shells.list()` leaves it out. It is built as any
+shell is, so `onSession`, `seeds`, `inputs` and a canvas's `initial` run for it with
+the person as `principal`: code there that marks somebody as present asks for `session.actor` first.
+
+What the roles or the scope of an agent become counts from its next call: what was open in the old ones is closed, and
+the answer says so. One whose person has no role for it any more is refused (`403`).
 
 - `name`, and `about` (optional): what a client is told the app is.
 - `roles(person, options)`: the roles the agent has, given the ones the person has now and
-  the `options` they let it. An empty list: that person may connect none, and one they connected is refused
-  (`403`). Asked on each request, so an agent ends with its person's role. Declare
-  the sets it answers in `wearable`.
+  the `options` they let it. An empty list: that person may connect none.
 - `options` (optional): names of the app's own for what a person may let an agent besides (`['people']`).
   Each is off until the person says so, for one connection, and can be changed at any time; `roles` turns it into a
-  role. One that is not named here is refused.
+  role. One that is not named here is refused. The person undoing a change themselves has them all.
 - `connect` (optional): `url`, the address people open the app at (https anywhere but
   on localhost, `.localhost` and `.test`), and `page(request)`, the path of the app's page that asks the
-  person. Left out, an agent connects with a key alone.
+  person. That page is never drawn in a frame. Left out, an agent connects with a key alone.
 - `open` (optional): the canvas an editor is opened on and the fragments around
   it. Left out: the shell's first canvas, and none.
 - `reads` (optional): the reads the agent may ask, by fingerprint. Left out:
@@ -3632,18 +3724,20 @@ agent's own, that extends no person's, is what keeps it to what was meant for it
   for a kit whose component sends another than its ref and its `value`.
 - `pictureOf(path, person)` (optional): `{ type, data }`, the bytes of a picture the
   app's screens show at a path of its own. With it, the agent can look at
-  pictures on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see.
-- `asks` (optional): functions its editors call that change nothing, so a press of one
-  is not kept as a change.
+  pictures that are on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see.
+- `asks` (optional): functions its editors call that change nothing. A press or a fill that runs any other function is
+  kept as a change.
 - `undo` (optional), by the editor: `made: { id, input, press, editor? }`, how a new thing is
   taken away (`id`, a path in the editor's data where its id is once saved; `input`, the key the
-  editor is opened with; `press`, the labels pressed in turn), and `press`, the labels
+  editor, or `editor`, is opened with; `press`, the labels pressed in turn), and `press`, the labels
   pressed to take a press back (`{ Archive: ['Restore'] }`).
-- `origins` (optional): web pages of other origins that may call the address.
 
-**What `Agents` carries**, once a server has started it: `connect({ person, name, key?, options? })`
+### What `Agents` carries
+
+Once a server has started it: `connect({ person, name, key?, options? })`
 answers `{ id, key }`, a key that does not run out (shown once), for a script or a
-development machine; `revoke(id)`; `list(person)`; `forget(person)`, which deletes everything of a person's agents
+development machine; `revoke(id)`; `list(person)`, a `ConnectedAgent` for each (`{ id, person, name, host, options,
+connectedAt, lastUsedAt }`); `forget(person)`, which deletes everything of a person's agents
 (call it where the app deletes a person); and `functions(session)`, for the app's own screens.
 
 **`agents.functions(session)`** answers eight functions. The app grants them in its charter to whoever may connect an
@@ -3651,53 +3745,96 @@ agent. They act for the person signed in and refuse an agent of theirs.
 
 | Function | Send | Answers |
 |---|---|---|
-| `agents.request` | `{ request }` | `{ name, host, goesTo }`: what it calls itself, the site that vouches for it (empty: none), where the answer goes |
+| `agents.request` | `{ request }` | `{ name, host, goesTo, local }`: what it calls itself, the site that vouches for it (empty: none), where the answer goes, and whether that is a program on the person's computer |
 | `agents.allow` | `{ request, options? }` | `{ to }`: where the browser goes on to |
-| `agents.refuse` | `{ request }` | `{ to }`, the same |
+| `agents.refuse` | `{ request }` | `{ to }`, the same; empty where an app nobody vouches for asked, and the browser stays |
 | `agents.options` | `{ connection, options }`: all it is let, from now on | `{ set }` |
 | `agents.connections` | | `{ id, name, host, options, connectedAt, lastUsedAt }` for each |
 | `agents.disconnect` | `{ connection }` | `{ ended }` |
-| `agents.changes` | | `AgentChange` for each, the newest 100 first |
+| `agents.changes` | | an `AgentChange` for each, the newest 100 first |
 | `agents.undo` | `{ change }` | the change, undone |
 
-The page asks with a `params` canvas: `/connect/:request` gives its action `request`. Show `host` and `goesTo` and
-not the name alone: a client says its own name.
+An `AgentChange` is `{ id, agent, editor, title, thing, pressed, isNew, fields, at, undoes, undone, stays }`: the agent's
+name (empty where the person undid something themselves), the editor's id and title, the first line of text in it (as a
+rule, the thing's name), the button (empty for a choice that took effect at once), whether it was something new, `fields`
+as `{ label, before, after }`, the change it undoes, whether it was undone, and `stays`: why it cannot be undone, in words,
+or null.
 
-**Signing in** is OAuth 2.1 as MCP asks for it: a code with PKCE (`S256`), for a client known by its metadata
+### Signing in
+
+OAuth 2.1 as MCP asks for it: a code with PKCE (`S256`), for a client known by its metadata
 document (its id is an https address, read from a public address only) or registered (`/api/agents/register`, which keeps nothing).
-It is answered at an https address, at localhost, or at an app's own scheme (`claude://…`), as it registered it. A code lasts five minutes and is used once. An access token lasts an hour. A refresh token lasts 90 days and is replaced
+It is answered at an https address or at localhost, as it registered it; or, which MCP does not foresee and the Claude app
+asks for, at an app's own scheme: one that is a maker's name turned round (`com.example.app:`), or `chatgpt:`, `claude:`, `codex:`,
+`cursor:`, `raycast:`, `vscode:`, `vscode-insiders:`, `windsurf:` and `zed:`. A code lasts five minutes and is used once.
+An access token lasts an hour. A refresh token lasts 90 days and is replaced
 each time it is used; one used again more than a minute after it was replaced ends the connection. Every one is kept as its hash.
-The metadata is at `/.well-known/oauth-protected-resource/api/agents/mcp` and
-`/.well-known/oauth-authorization-server/api/agents`, which `MOSS_PATHS` includes.
+A connection stands until it is disconnected or not used for 90 days: signing out of the app does not end it.
 
 **The address** is `POST /api/agents/mcp`. It speaks MCP over Streamable HTTP with
 JSON answers and no session: `2026-07-28`, and the revisions with a handshake back to
 `2025-03-26`. A token opens this address and no other: `/api/vex` replays a
-write by its name, past every editor.
+write by its name, past every editor. A page of another site cannot call it. There is no limit on how often it is called:
+put one in front where strangers reach the app.
 
-**The tools**: `list_editors`, `list_reads`, `read`, `screen`, `open`, `look` and `changes`
-change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may. A screen
-is answered as lines of text, each control with a number. A control that is off, a value that is
+### The tools
+
+`list_editors`, `list_reads`, `read`, `screen`, `open`, `look` and `changes`
+change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may.
+
+**A screen** is answered as lines of text, each control with a number, under a name (`Screen 3fa9c1`). `fill` and
+`press` say the name with the numbers. One that is not the screen last shown does nothing: of two calls sent at once, the
+second is shown the new screen instead. So is a row of a list that moved under it, and a button, once what was filled in was
+changed on the screen by somebody else. A control that is off, a value that is
 none of its choices or longer than its `maxLength`, and a control that has left the
-screen are refused, as the screen would refuse a person. A press that opens an action the agent is not granted says
-so. A component is read by its props: `label` or `title` names it, `options` are its choices, `on` or
+screen are refused, as the screen would refuse a person. A text of more than 20,000 characters is shown cut and cannot be
+changed. What is in a control with `type: 'password'` is never shown, and never kept.
+
+**What a press did** is said from what was written: done; refused; that there was nothing to change; not known, where no
+answer came in time; or not done yet, after 20 seconds. What finishes later than that is kept as a change when it does.
+A press that opens an action the agent is not granted says so.
+
+A component is read by its props: `label` or `title` names it, `options` are its choices, `on` or
 `checked` is a switch. One that holds several controls in one prop is shown and
 cannot be used.
 
-**What it changed** is kept for 180 days: the editor, the name of the thing (its first line of text), what it was opened with, each field before and after, and what
-was pressed. A press is kept where it ran a write, or a function not named in `asks`. **Undo** opens the same
-editor, checks each field is still what the agent left, fills in what was there before and presses the same button,
-as an agent of the person's with the roles `roles` answers. It is refused where a field was changed again since, and
-where the editor cannot say what it was: a new thing with no `made`, a press with no way back, something chosen on a
-page of its own. `AgentChange.stays` says which, in words.
+### What it changed, and undoing it
 
-**Its tables** (`agent_connections`, `agent_tokens`, `agent_codes`, `agent_changes`) are a sequence of its own,
-`nisc.moss.agents`, in an app that names the feature: name it in the app `nisc migrate` is given too. They are in the
-charter's `data` universe: a role granted a data wildcard denies them (`agent_*.*`).
+**Kept for 180 days**: the editor, the name of the thing, what it was opened with, what the agent
+changed in it, before and after, and what was pressed. Not what somebody else changed meanwhile. It is what vex wrote for
+the press, a function not named in `asks`, or a route of the app's called with anything but `GET`. An agent is told of its own changes, and the
+person of all their agents'. Values are kept as they were typed: they are personal data where the editor's are.
 
-An agent's shell is its own: the person's screens do not move, it draws what the app
-ships and not what the person saved, and `shells.list()` leaves it out. Holding a save until a person approves it is not
-built.
+**Undo** opens the same editor, checks that each field is as the agent left it, fills in what was there before and presses
+the same button. It is refused, in words, where a field is not as it was left, and where the editor cannot say what it
+was: something new with no `made`, a press with no way back, something chosen on a page of its own, a row of a list, or
+what was asked first in another action.
+
+### Several processes
+
+The connections, the tokens and the changes are rows, and any process answers for them. **The editor that is open is not**: it is in
+the memory of the process that opened it, as every shell is. A `fill` or a `press` that reaches another process does nothing
+and says so, and the assistant opens the editor again. Where the app runs in more than one process, send the calls of one
+assistant to the same one: route `/api/agents/mcp` by its `Authorization` header (a client keeps no cookie), or run one process
+for that path.
+
+### Its tables, and taking it out again
+
+`moss_agent_connections`, `moss_agent_tokens`, `moss_agent_codes` and `moss_agent_changes` are a sequence of its own,
+`nisc.moss.agents`, in an app that names the feature. They are in the
+charter's `data` universe: a role granted a data wildcard denies them (`moss_agent_*.*`).
+
+Once `nisc migrate` has run it, the database's ledger has that sequence, and a version of the app that does not name the
+feature refuses to start (`UNKNOWN_SEQUENCE`), as with any sequence. So:
+
+- **To turn it off, leave it in `features`** and answer no roles: `roles: () => []`. Nobody can connect one and every one
+  that is connected is refused.
+- **To take it out**, keep its sequence in the runtime (`tables: [...appTables, ...agents.tables.sequences]`), and drop the
+  tables in a migration of the app's own where they are not wanted.
+- **To go back to the version before it** after the migration, that version needs the sequence named as well: turn it off
+  instead.
+
+Holding a save until a person approves it is not built.
 
 ## `@niscorp/moss/protocol`
 
