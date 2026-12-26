@@ -58,6 +58,19 @@ describe('createPolicies — the policy for a set of roles, kept', () => {
     expect(policies.of(who('member'))).not.toBe(first);
   });
 
+  it('two roles whose rules tie are under those of the one listed first, whoever asked before', () => {
+    const own = { match: 'person_id', to: 'userId' };
+    const taught = { match: 'teacher_id', to: 'userId' };
+    const tied: Charter = { member: { data: ['bookings.read'], scoping: 'own' }, teacher: { data: ['bookings.read'], scoping: 'taught' } };
+    const rules: ScopeBehaviors = { bookings: { default: { read: [own] }, own: { read: [own] }, taught: { read: [taught] } } };
+    const askedInOrder = (...asked: string[][]): (readonly unknown[] | undefined)[] => {
+      const policies = createPolicies({ charter: tied, behaviors: rules, grants });
+      return asked.map((roles) => rulesOn(policies.of(who(...roles)), 'bookings', 'read'));
+    };
+    expect(askedInOrder(['member', 'teacher'], ['teacher', 'member'])).toEqual([[own], [taught]]);
+    expect(askedInOrder(['teacher', 'member'], ['member', 'teacher'])).toEqual([[taught], [own]]);
+  });
+
   it('keeps a policy at a reach by the roles and the reach', () => {
     const policies = createPolicies({ charter, behaviors, grants });
     const both = who('viewer', 'member');
