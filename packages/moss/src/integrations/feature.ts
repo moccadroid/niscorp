@@ -15,9 +15,11 @@ export type IntegrationsConfig<Extension = undefined> = {
   // 32 bytes, as base64.
   signingSeed?: string;
   outboundTimeoutMs?: number;
+  maxRequestBytes?: number;
 };
 
 const DEFAULT_OUTBOUND_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 
 // The longest delay a timer of Node's keeps: a longer one is cut to 1 ms.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -33,6 +35,17 @@ const outboundTimeoutOf = (asked: number | undefined): number => {
   return asked;
 };
 
+const maxRequestBytesOf = (asked: number | undefined): number => {
+  if (asked === undefined) return DEFAULT_MAX_REQUEST_BYTES;
+  if (asked !== Infinity && !(Number.isSafeInteger(asked) && asked > 0)) {
+    throw new Error(
+      `moss: the \`maxRequestBytes\` of \`createIntegrations\` is ${String(asked)}. ` +
+        'It is the largest body a webhook or a call to an integration may send: a whole number of bytes above 0, or `Infinity` for no limit.',
+    );
+  }
+  return asked;
+};
+
 export type Integrations<Extension = undefined> = Feature & {
   listIntegrations: () => Promise<RegisteredIntegration<Extension>[]>;
   callIntegration: CallIntegration;
@@ -42,7 +55,7 @@ export type Integrations<Extension = undefined> = Feature & {
 
 type Started = { replay: Replay; call: CallIntegration };
 
-const start = async <Extension>(config: IntegrationsConfig<Extension>, timeoutMs: number, seams: FeatureSeams): Promise<Started> => {
+const start = async <Extension>(config: IntegrationsConfig<Extension>, timeoutMs: number, maxRequestBytes: number, seams: FeatureSeams): Promise<Started> => {
   const replay = await seams.ownEntries(REGISTRY_ENTRIES);
   await seams.upgradeStore(STORED_ACTIONS);
   const find = (id: string): ReturnType<typeof findIntegration> => findIntegration(replay, id);
@@ -77,7 +90,7 @@ const start = async <Extension>(config: IntegrationsConfig<Extension>, timeoutMs
       timeoutMs,
     }),
   );
-  seams.mountRoutes(proxyRoutes({ grantedActionIds: seams.grantedActionIds, forward }));
+  seams.mountRoutes(proxyRoutes({ grantedActionIds: seams.grantedActionIds, forward, maxRequestBytes }));
 
   const approved = await stored();
   if (Object.keys(approved).length > 0) seams.replaceActions(approved);
@@ -87,6 +100,7 @@ const start = async <Extension>(config: IntegrationsConfig<Extension>, timeoutMs
 
 export const createIntegrations = <Extension = undefined>(config: IntegrationsConfig<Extension> = {}): Integrations<Extension> => {
   const timeoutMs = outboundTimeoutOf(config.outboundTimeoutMs);
+  const maxRequestBytes = maxRequestBytesOf(config.maxRequestBytes);
   let started: Started | undefined;
   const running = (call: string): Started => {
     if (started === undefined) {
@@ -100,7 +114,7 @@ export const createIntegrations = <Extension = undefined>(config: IntegrationsCo
     name: 'integrations',
     tables: { names: REGISTRY_TABLES },
     start: async (seams) => {
-      started = await start(config, timeoutMs, seams);
+      started = await start(config, timeoutMs, maxRequestBytes, seams);
     },
     callIntegration: async (id, path, init) => running('callIntegration').call(id, path, init),
     listIntegrations: async () => registeredIntegrations(running('listIntegrations').replay, config.extension?.schema),

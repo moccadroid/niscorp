@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import type { Context, Env } from 'hono';
+import type { Context, Env, MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { vex } from '@niscorp/vex/hono';
 import { createQueryEngine } from '@niscorp/vex';
 import type {
@@ -30,6 +31,18 @@ export type VexRoutesDeps<E extends Env> = {
   writes: Pick<WriteNotifier, 'within' | 'report'>;
   answerReadableRows?: boolean;
   checkMovedRows?: boolean;
+  requestLimit?: RequestLimit<E>;
+};
+
+export type RequestLimit<E extends Env> = { maxBytes: number; appliesTo: (c: Context<E>) => boolean };
+
+const limiting = <E extends Env>({ maxBytes, appliesTo }: RequestLimit<E>): MiddlewareHandler<E> => {
+  const limited: MiddlewareHandler<E> = bodyLimit({
+    maxSize: maxBytes,
+    onError: (c) => c.json({ error: 'request_too_large', message: `The body is larger than ${maxBytes} bytes, the most a request may send here.` }, 413),
+  });
+  // A body a host's middleware has read already is in memory, and hono hands it on: there is nothing left to limit.
+  return (c, next) => (appliesTo(c) && !c.req.raw.bodyUsed ? limited(c, next) : next());
 };
 
 export const createVexRoutes = <E extends Env>(deps: VexRoutesDeps<E>): Hono<E> => {
@@ -43,6 +56,7 @@ export const createVexRoutes = <E extends Env>(deps: VexRoutesDeps<E>): Hono<E> 
   );
 
   const mount = (path: string, entities?: readonly string[]): void => {
+    if (deps.requestLimit !== undefined) routes.use(path, limiting(deps.requestLimit));
     routes.route(
       path,
       vex<E>({

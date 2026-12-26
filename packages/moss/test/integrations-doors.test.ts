@@ -130,6 +130,7 @@ describe('the proxy — a declared path is for whoever is granted the action tha
   const door = (granted: readonly string[]) => {
     const service = serviceAnswering(() => new Response('{"rows":[]}', { status: 200, headers: json }));
     const proxied = proxyRoutes({
+      maxRequestBytes: 1024,
       grantedActionIds: () => [...granted],
       forward: createForwarder({
         find: async (id) => (id === 'belts' ? found : undefined),
