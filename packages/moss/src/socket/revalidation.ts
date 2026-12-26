@@ -2,6 +2,8 @@ import { countMechanism } from '../liveness';
 import type { MechanismReport } from '../liveness';
 import { CLOSE_INVALID_TOKEN } from '../protocol';
 import type { ServerMessage } from '../protocol';
+import { createPresenting } from './presenting';
+import type { Presented } from './presenting';
 import type { Connection, SocketConfig } from './socket';
 
 export const DEFAULT_REVALIDATE_MS = 60 * 1000;
@@ -10,7 +12,7 @@ export const DEFAULT_REVALIDATE_MS = 60 * 1000;
 // interval above this is no revalidation, as `0` is.
 const MAX_INTERVAL_MS = 2 ** 31 - 1;
 
-export type Credential = { token: string; principal: string } | null;
+export type Credential = Presented | null;
 
 // What the database tells of the sessions table: `changed` when it was written, `hearing` whether it is told at all.
 export type SessionsTold = { changed: () => void; hearing: (heard: boolean) => void };
@@ -26,7 +28,7 @@ export type Revalidation = {
 };
 
 export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'revalidateMs' | 'remembered' | 'sessionsLastMs' | 'sweepsUnheard'>): Revalidation => {
-  const live = new Map<Connection, Credential>();
+  const presenting = createPresenting();
   const revalidateMs = config.revalidateMs ?? DEFAULT_REVALIDATE_MS;
   // A token's checks, one at a time: a check asked for while one runs runs after it, so a sign-out
   // that lands during an earlier check is still asked about.
@@ -36,14 +38,12 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const count = countMechanism(revalidateMs);
 
   const forget = (connection: Connection): void => {
-    const credential = live.get(connection);
-    live.delete(connection);
-    if (credential === null || credential === undefined) return;
-    config.remembered?.release(credential.token, connection);
-    if (![...live.values()].some((held) => held?.token === credential.token)) {
-      clearTimeout(checks.get(credential.token)?.timer);
-      checks.delete(credential.token);
-    }
+    const presented = presenting.delete(connection);
+    if (presented === undefined) return;
+    config.remembered?.release(presented.token, connection);
+    if (presenting.presented(presented.token)) return;
+    clearTimeout(checks.get(presented.token)?.timer);
+    checks.delete(presented.token);
   };
 
   const expire = (connection: Connection): void => {
@@ -62,22 +62,20 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   // A connection whose question is still out is not asked again: a verifier that never answers is asked once for each.
   const asking = new Set<Connection>();
 
-  type Presenting = { connection: Connection; principal: string };
-
-  const question = async (token: string, presenting: readonly Presenting[]): Promise<void> => {
-    for (const { connection } of presenting) asking.add(connection);
+  const question = async (token: string, asked: readonly Connection[]): Promise<void> => {
+    for (const connection of asked) asking.add(connection);
     try {
       count.queried();
       const resolved = await config.session(token);
       config.remembered?.settle(token, resolved);
-      for (const { connection, principal } of presenting) if (resolved !== principal && live.has(connection)) expire(connection);
+      for (const connection of asked) {
+        const presented = presenting.of(connection);
+        if (presented?.token === token && presented.principal !== resolved) expire(connection);
+      }
     } finally {
-      for (const { connection } of presenting) asking.delete(connection);
+      for (const connection of asked) asking.delete(connection);
     }
   };
-
-  const holdersOf = (token: string): Presenting[] =>
-    [...live].flatMap(([connection, credential]) => (credential?.token === token ? [{ connection, principal: credential.principal }] : []));
 
   const later = (token: string, entry: TokenCheck, inMs: number): void => {
     entry.timer = setTimeout(() => void check(token, 'ask'), Math.min(Math.max(inMs, 0), MAX_INTERVAL_MS));
@@ -107,9 +105,9 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     entry.running = true;
     clearTimeout(entry.timer);
     try {
-      if (holdersOf(token).length === 0) return;
-      if (how === 'ask') await question(token, holdersOf(token));
-      if (stopped || holdersOf(token).length === 0) return;
+      if (!presenting.presented(token)) return;
+      if (how === 'ask') await question(token, presenting.by(token));
+      if (stopped || !presenting.presented(token)) return;
       count.queried();
       const remaining = (await lastsMs([token])).get(token) ?? null;
       if (stopped) return;
@@ -128,7 +126,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       const then = entry.then;
       entry.then = undefined;
       if (checks.get(token) !== entry) clearTimeout(entry.timer);
-      else if (holdersOf(token).length === 0) {
+      else if (!presenting.presented(token)) {
         clearTimeout(entry.timer);
         checks.delete(token);
       } else if (then !== undefined) void check(token, then);
@@ -138,13 +136,10 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   // A pass asks about every token at once, one question for each, and waits for the answers until the next pass is due.
   // One that comes later is acted on when it comes.
   const revalidate = async (): Promise<void> => {
-    const byToken = new Map<string, Presenting[]>();
-    let asked = 0;
-    for (const [connection, credential] of live) {
-      if (credential === null || asking.has(connection)) continue;
-      asked += 1;
-      byToken.set(credential.token, [...(byToken.get(credential.token) ?? []), { connection, principal: credential.principal }]);
-    }
+    const questions = presenting.tokens().flatMap((token) => {
+      const asked = presenting.by(token).filter((connection) => !asking.has(connection));
+      return asked.length === 0 ? [] : [{ token, asked }];
+    });
     let due: ReturnType<typeof setTimeout> | undefined;
     const passDue = new Promise<false>((resolve) => {
       due = setTimeout(() => resolve(false), revalidateMs);
@@ -153,8 +148,8 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     const unanswered: unknown[] = [];
     try {
       await Promise.all(
-        [...byToken].map(async ([token, presenting]) => {
-          const answer = question(token, presenting);
+        questions.map(async ({ token, asked }) => {
+          const answer = question(token, asked);
           try {
             if (!(await Promise.race([answer.then(() => true), passDue]))) {
               answer.catch((error: unknown) =>
@@ -164,7 +159,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
           } catch (error) {
             // An unreachable verifier is not evidence that a session ended: the
             // connection stays, and is asked about again next pass.
-            unanswered.push(...presenting.map(() => error));
+            unanswered.push(...asked.map(() => error));
           }
         }),
       );
@@ -172,6 +167,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
       clearTimeout(due);
     }
     if (unanswered.length > 0) {
+      const asked = questions.flatMap((question) => question.asked).length;
       console.error(`[moss/socket] the session verifier could not be asked about ${unanswered.length} of ${asked} connection(s). They stay open and are asked again:`, unanswered[0]);
     }
   };
@@ -216,7 +212,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
   const readAll = (): Promise<void> => tracked(readAllNow());
   const readAllNow = async (): Promise<void> => {
     const lastsMs = config.sessionsLastMs;
-    const tokens = [...new Set([...live.values()].flatMap((credential) => (credential === null ? [] : [credential.token])))];
+    const tokens = presenting.tokens();
     if (lastsMs === undefined || stopped || tokens.length === 0) return;
     let ends: ReadonlyMap<string, number>;
     try {
@@ -229,7 +225,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     }
     for (const token of tokens) {
       const entry = checks.get(token);
-      if (stopped || holdersOf(token).length === 0) continue;
+      if (stopped || !presenting.presented(token)) continue;
       if (entry?.running === true) {
         entry.then ??= 'read';
         continue;
@@ -246,8 +242,9 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
 
   return {
     track: (connection, credential) => {
-      live.set(connection, credential);
+      if (credential === null || presenting.of(connection)?.token !== credential.token) forget(connection);
       if (credential === null) return;
+      presenting.set(connection, credential);
       if (!checks.has(credential.token)) void check(credential.token, 'read');
       // A token is taken as verified for as long as a connection holds it only
       // where that connection is asked about it again.
@@ -255,8 +252,7 @@ export const createRevalidation = (config: Pick<SocketConfig, 'session' | 'reval
     },
     release: forget,
     askAbout: async (principal) => {
-      const tokens = new Set([...live.values()].flatMap((credential) => (credential?.principal === principal ? [credential.token] : [])));
-      await Promise.all([...tokens].map((token) => check(token, 'ask')));
+      await Promise.all(presenting.tokensOf(principal).map((token) => check(token, 'ask')));
     },
     // While the database is not heard, the minute pass asks about every token; once it is again, every end is read.
     sessionsTold: {
