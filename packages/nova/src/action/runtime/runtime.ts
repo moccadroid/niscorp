@@ -13,6 +13,7 @@ import type {
   ActionRuntimeConfig,
   ActionStatus,
   DataChangeHandler,
+  LanguageOptions,
   NavigationEffect,
   OnErrorHandler,
   StatusChangeHandler,
@@ -21,6 +22,7 @@ import type {
 import { applyMutations } from '../mutations';
 import { buildInitialData, runLifecycleHook } from './lifecycle';
 import { collectModelBindings } from './model-bindings';
+import { drawnFrom, isSameList } from './drawn-from';
 import { renderRuntime } from './render';
 import { executeSteps, noopOnError, type EndpointCalls, type StepContext } from './steps';
 import { attachTriggers, type TriggerHandle } from './triggers';
@@ -59,8 +61,10 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
   const modelPaths = new Map<string, string>();
   const fieldRefs = new Map<string, string>();
 
+  let dataRevision = 0;
   dataStore.subscribe((next) => {
     instance.data = next;
+    dataRevision += 1;
   });
 
   const ledger = new Map<string, { issued: number; landed: number; stop?: Unsubscribe }>();
@@ -274,6 +278,7 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
     stopFollowing();
     detach();
     modelPaths.clear();
+    kept = undefined;
     const unmountController = new AbortController();
     await runLifecycleHook('unmount', definition, () =>
       buildContext(unmountController.signal),
@@ -297,7 +302,9 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
     await runLifecycleHook('resume', definition, buildContext);
   };
 
+  let boundTo: RenderNode[] | undefined;
   const reconcileModelBindings = (nodes: RenderNode[]): void => {
+    boundTo = nodes;
     modelPaths.clear();
     fieldRefs.clear();
     for (const b of collectModelBindings(nodes)) {
@@ -309,13 +316,12 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
     }
   };
 
-  const render = (): RenderNode[] => {
-    const language = config.i18n?.();
+  const draw = (language: LanguageOptions | undefined, report: OnErrorHandler): RenderNode[] => {
     const out = renderRuntime(definition, dataStore, {
       store: config.layoutStore,
       registry: config.registry,
       strict,
-      onError,
+      onError: report,
       ...(onFailedValue === undefined ? {} : { onFailedValue }),
       ...(language?.phrases === undefined ? {} : { phrases: language.phrases }),
       ...(language?.phraseKeys === undefined ? {} : { phraseKeys: language.phraseKeys }),
@@ -323,6 +329,31 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
     });
     reconcileModelBindings(out);
     return out;
+  };
+
+  const render = (): RenderNode[] => draw(config.i18n?.(), onError);
+
+  let kept: { from: readonly unknown[]; tree: RenderNode[] } | undefined;
+  // Data nothing can be said about is not asked about again until it is set.
+  let untoldAt: number | undefined;
+  // One that reported an error is drawn again, to report it again.
+  const renderKept = (): RenderNode[] => {
+    const language = config.i18n?.();
+    const from =
+      untoldAt === dataRevision ? undefined : drawnFrom({ definition, data: dataStore.get(), dataRevision, layoutStore: config.layoutStore, registry: config.registry, language });
+    if (from === undefined) untoldAt = dataRevision;
+    if (from !== undefined && kept !== undefined && isSameList(from, kept.from)) {
+      // Drawn anew for somebody meanwhile, its fields were bound to that tree.
+      if (boundTo !== kept.tree) reconcileModelBindings(kept.tree);
+      return kept.tree;
+    }
+    let hasReported = false;
+    const tree = draw(language, (error) => {
+      hasReported = true;
+      onError(error);
+    });
+    kept = from === undefined || hasReported ? undefined : { from, tree };
+    return tree;
   };
 
   const onDataChange = (handler: DataChangeHandler): Unsubscribe => dataStore.subscribe(handler);
@@ -362,6 +393,7 @@ export const createActionRuntime = (config: ActionRuntimeConfig): ActionRuntime 
     suspend,
     resume,
     render,
+    renderKept,
     onDataChange,
     onStatusChange,
     dispose,

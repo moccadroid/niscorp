@@ -1,4 +1,5 @@
 import type { RenderNode } from '../layout';
+import { keptCanvasesOf } from './kept-canvases';
 import type { RenderApi, Shell } from './types';
 import { isHeadNode } from './head';
 import { chainsInFlight } from './chains';
@@ -20,6 +21,17 @@ export const hasVisibleContent = (nodes: readonly RenderNode[]): boolean =>
 
 export const canvasTreeOf = (shell: Shell, canvasId: string): RenderNode[] => {
   const tree = shell.flattenRenderTree(shell.getCanvasRenderTree(canvasId));
+  return hasVisibleContent(tree) ? tree : [];
+};
+
+/**
+ * What `canvasTreeOf` answers, and the same object as before where nothing it is drawn from changed: for a host that
+ * draws at every change and sends what differs. The tree is to read only, and what is in it is answered again.
+ */
+export const keptCanvasTreeOf = (shell: Shell, canvasId: string): RenderNode[] => {
+  const kept = keptCanvasesOf(shell);
+  if (kept === undefined) return canvasTreeOf(shell, canvasId);
+  const tree = kept.treeOf(canvasId);
   return hasVisibleContent(tree) ? tree : [];
 };
 

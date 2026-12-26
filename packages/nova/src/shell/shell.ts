@@ -23,6 +23,7 @@ import { rememberShellRegistry } from './shell-internals';
 import { createCanvas, type Canvas } from './canvas';
 import { DEFAULT_ACTION_LAYOUT, DEFAULT_SHELL_LAYOUT } from './default-layouts';
 import { flattenRenderTree } from './flatten-render-tree';
+import { createKeptCanvases, rememberKeptCanvases } from './kept-canvases';
 import { reconcileCanvas } from './reconcile';
 import type { Reconciler } from './reconcile';
 import { createJournal, DEFAULT_HISTORY_DEPTH } from './journal';
@@ -162,7 +163,7 @@ export const createShell = (config: ShellConfig): Shell => {
   // no book at all, a counted phrase would reach the adapter as its
   // `{ phrase, slots }` object.
   let bearing = config.phrases !== undefined || config.phraseKeys !== undefined;
-  const SOURCE: Phrasebook = {};
+  const SOURCE: Phrasebook = Object.freeze({});
 
   const language = (): LanguageOptions | undefined => {
     if (!bearing) return undefined;
@@ -588,6 +589,7 @@ export const createShell = (config: ShellConfig): Shell => {
     if (canvas === undefined) return;
     for (const inst of canvas.clearStack()) ops.unmountInstance(inst.id);
     canvases.delete(canvasId);
+    keptCanvases.forget(canvasId);
     journal.forgetCanvas(canvasId);
     announced.delete(canvasId);
     actionLayouts.delete(canvasId);
@@ -724,6 +726,9 @@ export const createShell = (config: ShellConfig): Shell => {
     return renderLayoutOrRef(actionLayouts.get(canvasId) ?? DEFAULT_ACTION_LAYOUT, scope);
   };
 
+  // Through the shell, as whoever draws anew: a host can have put a method of its own there.
+  const keptCanvases = createKeptCanvases({ draw: (canvasId) => shell.getCanvasRenderTree(canvasId), runtimeOf: registry.get });
+
   const dispatch = (event: Parameters<typeof eventBus.emit>[0]): void => {
     eventBus.emit(event);
   };
@@ -768,6 +773,7 @@ export const createShell = (config: ShellConfig): Shell => {
   };
   rememberShellRegistry(shell, registry);
   rememberChainCount(shell, chains);
+  rememberKeptCanvases(shell, keptCanvases);
 
   for (const cfg of config.canvases) seedCanvas(cfg);
 

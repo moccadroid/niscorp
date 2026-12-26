@@ -1,3 +1,4 @@
+import { bumpRevision } from '../shared/revision';
 import type {
   ComponentEntry,
   ComponentMeta,
@@ -38,6 +39,7 @@ export const createComponentRegistry = <TComponent = unknown>(): ComponentRegist
     const staticMeta = extractStaticMeta(component);
     const merged: ComponentMeta = { ...(staticMeta ?? {}), ...(meta ?? {}) };
     entries.set(name, { component, meta: merged });
+    bumpRevision(registry);
   };
 
   const registerAll = (batch: Record<string, RegistrationInput<TComponent>>): void => {
@@ -58,5 +60,7 @@ export const createComponentRegistry = <TComponent = unknown>(): ComponentRegist
 
   const list = (): string[] => Array.from(entries.keys());
 
-  return { register, registerAll, get, has, list };
+  const registry: ComponentRegistry<TComponent> = { register, registerAll, get, has, list };
+  bumpRevision(registry);
+  return registry;
 };

@@ -121,6 +121,9 @@ export type PublicActionRuntime = {
 export type ActionRuntime = PublicActionRuntime & {
   readonly dataStore: DataStore;
 
+  // What `render` answers, and the tree it answered before where nothing it is drawn from changed. To read only.
+  renderKept: () => RenderNode[];
+
   updateData: (updates: Record<string, unknown>) => void;
   applyMutations: (mutations: Mutation[]) => void;
   executeSteps: (steps: Step[]) => Promise<void>;

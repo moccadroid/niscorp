@@ -21,14 +21,19 @@ import {
   type DefinitionValidationFailure,
 } from '../shared/errors';
 import type { FailedValueReporter } from '../shared/failed-value';
+import { createKnownValid } from '../shared/known-valid';
 import type { IdFactory } from '../shared/ids';
 import type { FetchFn, TransformFn } from '../action';
 import type { Canvas } from './canvas';
 import type { CanvasState } from './types';
 
+const validActions = createKnownValid();
+const validFragments = createKnownValid();
+
 export const validateActions = (actions: Record<string, ActionDefinition>): void => {
   const failures: DefinitionValidationFailure[] = [];
   for (const [actionId, def] of Object.entries(actions)) {
+    if (validActions.has(def)) continue;
     // Asked before the schema reads it: a recursive schema overflows the
     // stack on a deep enough document instead of refusing it.
     if (exceedsDepth(def)) {
@@ -36,7 +41,8 @@ export const validateActions = (actions: Record<string, ActionDefinition>): void
       continue;
     }
     const result = ActionDefinitionSchema.safeParse(def);
-    if (!result.success) failures.push({ id: actionId, issues: result.error.issues });
+    if (result.success) validActions.add(def);
+    else failures.push({ id: actionId, issues: result.error.issues });
   }
   if (failures.length > 0) {
     throw new DefinitionValidationError(
@@ -49,12 +55,14 @@ export const validateActions = (actions: Record<string, ActionDefinition>): void
 export const validateFragments = (fragments: Record<string, ActionFragment>): void => {
   const failures: DefinitionValidationFailure[] = [];
   for (const [fragmentId, frag] of Object.entries(fragments)) {
+    if (validFragments.has(frag)) continue;
     if (exceedsDepth(frag)) {
       failures.push({ id: fragmentId, issues: [{ code: 'custom', path: [], message: depthRefusal(), input: undefined }] });
       continue;
     }
     const result = ActionFragmentSchema.safeParse(frag);
-    if (!result.success) failures.push({ id: fragmentId, issues: result.error.issues });
+    if (result.success) validFragments.add(frag);
+    else failures.push({ id: fragmentId, issues: result.error.issues });
   }
   if (failures.length > 0) {
     throw new DefinitionValidationError(

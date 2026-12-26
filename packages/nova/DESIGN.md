@@ -351,6 +351,26 @@ PublicActionRuntime = {
 }
 ```
 
+`render()` draws anew at every call, and so do `getCanvasRenderTree` and
+`flattenRenderTree`: what they answer is the caller's. A host that draws at every
+change and sends what differs asks `keptCanvasTreeOf(shell, canvasId)`, which
+answers the same object while nothing the canvas is drawn from changed
+(`shell/kept-canvases.ts`). What it goes by:
+
+- The data goes in as a digest of its JSON, not by identity: a list a function
+  answered is still in that function's hands, and it can add to it in place.
+  What JSON does not say (a getter of a class, a function, `NaN`) shows once the
+  data is set. The digest costs by the size of the data and not of what a card
+  shows of it, so data over 64 K characters is not digested, and its card is
+  drawn at every call.
+- A layout in the definition goes in by identity where it is frozen all the way
+  down, else as a digest. The layout store and the component registry count
+  their own changes. Where the store has a layout in it that is not frozen, or
+  nova made neither it nor the registry, or the phrasebook is not frozen, or
+  there is an `onPhraseMiss`, nova cannot tell: every canvas of the shell is
+  drawn at every call.
+- A tree with an error in it is drawn again, to report it again.
+
 The wider internal `ActionRuntime` adds `mount`, `unmount`, `suspend`,
 `resume`, `applyMutations`, `executeSteps`, `updateData`, `dispose`, and
 the underlying `dataStore`. **It is not re-exported from the package
@@ -470,6 +490,10 @@ fire-and-forget failures via a synchronous API without making
   `ActionDefinitionSchema.safeParse`, aggregating failures into a
   single `DefinitionValidationError`.
 - `LayoutStore.set` validates every layout the same way.
+- A document found valid once is not read by its schema again where it is
+  frozen all the way down: it cannot have changed. A server makes a shell for
+  each person from the same definitions, and reading them again was a quarter
+  of what opening cost. One that is not frozen is read every time.
 - `runtime.executeSteps` validates `Step[]` input via
   `StepSchema.safeParse` before running.
 

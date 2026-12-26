@@ -131,7 +131,7 @@ In nova itself every `initial` seed is pushed, and one naming an unknown action 
 
 ### `actions`
 
-Every action the shell can mount, keyed by id. Actions are validated at shell init via `ActionDefinitionSchema`. Any malformed definition throws `DefinitionValidationError` with a list of Zod issues. An action or fragment keyed by anything other than its id is reported to `onError` as a `DefinitionValidationError`, in strict mode too, and the shell still loads it under its key: `push` and `removeAction` then take the key, and the instance carries the id.
+Every action the shell can mount, keyed by id. Actions are validated at shell init via `ActionDefinitionSchema`. Any malformed definition throws `DefinitionValidationError` with a list of Zod issues. One that is frozen all the way down is read once, however many shells are made with it. An action or fragment keyed by anything other than its id is reported to `onError` as a `DefinitionValidationError`, in strict mode too, and the shell still loads it under its key: `push` and `removeAction` then take the key, and the instance carries the id.
 
 A `GET` endpoint with a `request` body (in an action or a fragment) is reported the same way, by `createShell` and by `registerAction`, and is loaded as given: fetch sends no body with a GET, so its every call fails.
 
@@ -445,6 +445,8 @@ shell.flattenRenderTree(tree);           // materialise a tree: CanvasSlot resol
 ```
 
 `flattenRenderTree` resolves `CanvasSlot` markers into their canvas trees, but the `ActionSlot` marker survives: a component node with `props: { instanceId, canvasId, definitionId }`, `key: instanceId`, and the instance's rendered tree as children. Served (remote) trees keep instance identity this way — a renderer keys by instance so a swap remounts, and a terminal-side slot wrapper has its seam.
+
+`keptCanvasTreeOf(shell, canvasId)` answers what `canvasTreeOf` does, and the same object as before while nothing the canvas is drawn from changed. It is for a host that draws at every change and sends what differs, and its tree is to read only: what is written into it is answered again. Freeze the layouts in the store and the phrasebook (`Object.freeze`, all the way down): with one that is not, nova cannot tell, and every canvas of the shell is drawn at every call. So is a card with more than 64 K characters of data.
 
 React consumers render trees through component boundaries instead — see `REACT_DOCS.md`.
 

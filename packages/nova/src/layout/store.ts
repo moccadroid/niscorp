@@ -6,15 +6,23 @@ import {
   isLayoutRefNode,
   isLoopNode,
 } from './guards';
+import { isFrozenThrough } from '../shared/frozen';
+import { createKnownValid } from '../shared/known-valid';
+import { bumpRevision } from '../shared/revision';
 import { LayoutNodeSchema, type LayoutNode } from './schemas';
 import type { LayoutStore } from './types';
 
+const validLayouts = createKnownValid();
+
 export const createLayoutStore = (): LayoutStore => {
   const layouts = new Map<string, LayoutNode>();
+  // Those that are not frozen: whoever has one can change it in place.
+  const changeable = new Set<string>();
 
   const get = (id: string): LayoutNode | undefined => layouts.get(id);
 
-  const set = (id: string, layout: LayoutNode): void => {
+  const refuseInvalid = (id: string, layout: LayoutNode): void => {
+    if (validLayouts.has(layout)) return;
     // Before the schema: a deep enough layout overflows it.
     if (exceedsDepth(layout)) {
       throw new DefinitionValidationError(`Invalid layout for id "${id}"`, { failures: [{ id, issues: [{ code: 'custom', path: [], message: depthRefusal(), input: undefined }] }] });
@@ -25,11 +33,21 @@ export const createLayoutStore = (): LayoutStore => {
         failures: [{ id, issues: result.error.issues }],
       });
     }
+    validLayouts.add(layout);
+  };
+
+  const set = (id: string, layout: LayoutNode): void => {
+    refuseInvalid(id, layout);
     layouts.set(id, layout);
+    if (isFrozenThrough(layout)) changeable.delete(id);
+    else changeable.add(id);
+    bumpRevision(store, changeable.size === 0);
   };
 
   const remove = (id: string): void => {
     layouts.delete(id);
+    changeable.delete(id);
+    bumpRevision(store, changeable.size === 0);
   };
 
   const list = (): string[] => Array.from(layouts.keys());
@@ -78,5 +96,7 @@ export const createLayoutStore = (): LayoutStore => {
 
   const resolveReferences = (layout: LayoutNode): LayoutNode => expand(layout, new Set());
 
-  return { get, set, delete: remove, list, resolveReferences };
+  const store: LayoutStore = { get, set, delete: remove, list, resolveReferences };
+  bumpRevision(store);
+  return store;
 };
