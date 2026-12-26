@@ -50,20 +50,20 @@ describe('what the boot says of a view', () => {
   });
 
   it('a role that reads a table under row rules and a view over it without any is said, by the role’s own policy', () => {
-    const studioOnly: ScopeBehaviors = { class_sessions: { read: [{ match: 'studio', to: 'studio' }] } };
+    const studioOnly: ScopeBehaviors = { teachers: { default: {} }, class_sessions: { read: [{ match: 'studio', to: 'studio' }] } };
     const staff = { actions: [], data: ['class_sessions.read', 'teachers.read', 'public_sessions.read'] };
     const widened = '[moss] staff reads public_sessions, a view over class_sessions, without the row rules it reads class_sessions under.';
     expect(saidAtBoot(site({ charter: { public: [], staff }, behaviors: studioOnly }))).toEqual([widened]);
     const viewRuled: ScopeBehaviors = { ...studioOnly, public_sessions: { read: [{ match: 'studio', to: 'studio' }] } };
     expect(saidAtBoot(site({ charter: { public: [], staff }, behaviors: viewRuled }))).toEqual([]);
-    const writesOnly: ScopeBehaviors = { class_sessions: { write: [{ match: 'studio', to: 'studio' }] } };
+    const writesOnly: ScopeBehaviors = { teachers: { default: {} }, class_sessions: { write: [{ match: 'studio', to: 'studio' }] } };
     expect(saidAtBoot(site({ charter: { public: [], staff }, behaviors: writesOnly }))).toEqual([]);
   });
 
   it('profiles are read as the role is scoped: a profile that reads every row says nothing, a view whose profile does says it', () => {
     const admin = { actions: [], data: ['class_sessions.read', 'teachers.read', 'public_sessions.read'], scoping: 'admin' };
     const staff = { actions: [], data: ['class_sessions.read', 'teachers.read', 'public_sessions.read'] };
-    const byProfile: ScopeBehaviors = { class_sessions: { default: { read: [{ match: 'studio', to: 'studio' }] }, admin: { read: [] } } };
+    const byProfile: ScopeBehaviors = { teachers: { default: {} }, class_sessions: { default: { read: [{ match: 'studio', to: 'studio' }] }, admin: { read: [] } } };
     expect(saidAtBoot(site({ charter: { public: [], admin, staff }, behaviors: byProfile }))).toEqual([
       '[moss] staff reads public_sessions, a view over class_sessions, without the row rules it reads class_sessions under.',
     ]);
@@ -71,7 +71,7 @@ describe('what the boot says of a view', () => {
     expect(saidAtBoot(site({ charter: { public: [], admin, staff }, behaviors: viewByProfile }))).toEqual([
       '[moss] staff reads public_sessions, a view over class_sessions, without the row rules it reads class_sessions under.',
     ]);
-    const onlyProfiled: ScopeBehaviors = { class_sessions: { admin: { read: [] } } };
+    const onlyProfiled: ScopeBehaviors = { teachers: { default: {} }, class_sessions: { admin: { read: [] } } };
     expect(saidAtBoot(site({ charter: { public: [], admin, staff }, behaviors: onlyProfiled }))).toEqual([
       '[moss] staff reads public_sessions, a view over class_sessions, which it is not granted.',
     ]);
