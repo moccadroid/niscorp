@@ -1809,14 +1809,20 @@ type `Refresh`).
 - **Once a minute** (`ttlMs`) who is following a read is asked again:
   `callerNow` answers the scope and policy of now, the read is built under that
   policy with those values, and its mapping reads them as `$.scope`. So a list
-  of today's lessons is tomorrow's after midnight, a minute late at most. The
+  of today's lessons is tomorrow's after midnight, a minute late at most (half a
+  minute more where very many follow). The
   database is asked only where that gives another statement or other values (a
   new day, other roles), or a write that can have changed the rows was made:
   a read nobody wrote to costs no query however long it stays open. What
   `callerNow` leaves out stays as the call was given it; without `callerNow` all
   of it does. Where it throws, or its policy refuses the read, `rows.error` says
   so and the follower keeps its last answer: nothing is delivered, not after a
-  write either, until a later minute answers.
+  write either, until a later minute answers. Where more than a hundred
+  followers are due at one time, of whichever reads, they are not asked in one
+  go: a part at a time, within half of `ttlMs`. So on a server with very many
+  followers, who lost a role is given what a followed read answers for up to one
+  and a half `ttlMs`, else for one. A host that has to end it at once aborts the
+  read's `signal`.
 - **Who says a table was written: the database.** Run
   `installChangeTriggers(pool, schema?)` after your migrations (moss does, in
   `nisc migrate`, and at boot under `migrations: 'apply'`; it is idempotent and

@@ -432,3 +432,122 @@ describe('live rows — following', () => {
     live.stop();
   });
 });
+
+describe('live rows — very many followers', () => {
+  it('asks each of them once per TTL, a part at a time, and is done before the next is due', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1000 });
+    const source = sourceOf(['t'], () => [{ id: 1 }]);
+    const controller = new AbortController();
+    const rows = await live.read('k', source);
+    const asked = new Map<number, number>();
+    let inOneGo = 0;
+    let most = 0;
+    for (let n = 0; n < 5000; n += 1) {
+      const deliver = (): void => {};
+      const again = async (): Promise<{ key: string; source: RowsSource; deliver: () => void }> => {
+        asked.set(n, (asked.get(n) ?? 0) + 1);
+        if (inOneGo === 0) setTimeout(() => (inOneGo = 0), 0);
+        inOneGo += 1;
+        most = Math.max(most, inOneGo);
+        return { key: 'k', source, deliver };
+      };
+      live.follow('k', source, rows, { fingerprint: 'k', deliver, again }, controller.signal);
+    }
+    for (const round of [1, 2, 3]) {
+      await flush(round === 1 ? 1600 : 1000);
+      expect(asked.size).toBe(5000);
+      expect(new Set(asked.values())).toEqual(new Set([round]));
+    }
+    expect(most).toBeLessThan(600);
+    controller.abort();
+    await live.stop();
+  });
+
+  it('asks nobody who left while they waited their turn', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 1000 });
+    const source = sourceOf(['t'], () => [{ id: 1 }]);
+    const rows = await live.read('k', source);
+    let asked = 0;
+    const leaving = Array.from({ length: 300 }, () => new AbortController());
+    for (const { signal } of leaving) {
+      const again = async () => ((asked += 1), { key: 'k', source, deliver: () => {} });
+      live.follow('k', source, rows, { deliver: () => {}, again }, signal);
+    }
+    await flush(1000);
+    expect(asked).toBe(100);
+    for (const controller of leaving) controller.abort();
+    await flush(5000);
+    expect(asked).toBe(100);
+    await live.stop();
+  });
+
+  it('reads the rows once for a write made while they are being asked', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 60_000 });
+    let rows: Row[] = [{ id: 1 }];
+    const source = sourceOf(['t'], () => rows);
+    const controller = new AbortController();
+    const first = await live.read('k', source);
+    const told: Row[][] = [];
+    for (let n = 0; n < 600; n += 1) {
+      const deliver = (next: Row[]): void => void told.push(next);
+      live.follow('k', source, first, { deliver, again: async () => ({ key: 'k', source, deliver }) }, controller.signal);
+    }
+    await flush(60_000);
+    rows = [{ id: 2 }];
+    live.invalidate(['t']);
+    await flush(30_000);
+    expect(live.stats().refreshes).toBe(1);
+    expect(told).toHaveLength(600);
+    expect(told.every((next) => next[0]?.['id'] === 2)).toBe(true);
+    controller.abort();
+    await live.stop();
+  });
+
+  it('gives who moves to another read its newest rows, not those from the start of the round', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 60_000 });
+    let day: Row[] = [{ id: 'before' }];
+    const today = sourceOf(['t'], () => [{ id: 'today' }]);
+    const tomorrow = sourceOf(['t'], () => day);
+    const controller = new AbortController();
+    const first = await live.read('today', today);
+    const told = Array.from({ length: 600 }, (): unknown[] => []);
+    for (const mine of told) {
+      const deliver = (next: Row[]): void => void mine.push(next[0]?.['id']);
+      live.follow('today', today, first, { deliver, again: async () => ({ key: 'tomorrow', source: tomorrow, deliver }) }, controller.signal);
+    }
+    await flush(60_000);
+    day = [{ id: 'after' }];
+    live.invalidate(['t']);
+    await flush(30_000);
+    expect(told[599]).toEqual(['after']);
+    expect(told.every((mine) => mine.at(-1) === 'after')).toBe(true);
+    controller.abort();
+    await live.stop();
+  });
+
+  it('gives who is asked late what was read since, where the read failed at the start of the round', async () => {
+    vi.useFakeTimers();
+    const live = createLiveRows({ ttlMs: 60_000 });
+    let isDown = true;
+    const today = sourceOf(['t'], () => [{ id: 'today' }]);
+    const tomorrow: RowsSource = { tables: ['t'], fetch: async () => (isDown ? Promise.reject(new Error('down')) : [{ id: 'tomorrow' }]) };
+    const controller = new AbortController();
+    const first = await live.read('today', today);
+    const told = Array.from({ length: 600 }, (): unknown[] => []);
+    for (const mine of told) {
+      const deliver = (next: Row[]): void => void mine.push(next[0]?.['id']);
+      live.follow('today', today, first, { deliver, again: async () => ({ key: 'tomorrow', source: tomorrow, deliver }) }, controller.signal);
+    }
+    await flush(60_000);
+    isDown = false;
+    live.invalidate(['t']);
+    await flush(30_000);
+    expect(told.every((mine) => mine.at(-1) === 'tomorrow')).toBe(true);
+    controller.abort();
+    await live.stop();
+  });
+});

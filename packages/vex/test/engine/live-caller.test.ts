@@ -377,3 +377,16 @@ describe('a write made by a caller who could follow', () => {
     expect(written).toBe(1);
   });
 });
+
+describe('many who follow one read', () => {
+  it('are asked a part at a time, and all of them within the TTL', async () => {
+    let asked = 0;
+    for (let n = 0; n < 200; n += 1) people[`p${n}`] = { scope: () => ((asked += 1), {}), policy: OPEN };
+    for (let n = 0; n < 200; n += 1) await ask(`p${n}`, 'lessons/all');
+    asked = 0;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(asked).toBe(100);
+    await vi.advanceTimersByTimeAsync(MINUTE / 2);
+    expect(asked).toBe(200);
+  });
+});

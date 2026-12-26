@@ -83,6 +83,9 @@ const DEFAULT_DEBOUNCE_MS = 10;
 const THRASH_WINDOW_MS = 60_000;
 const THRASH_FLOOR = 100;
 const MOST_DELAY_MS = 2_147_483_647;
+const ASKED_AT_ONCE = 100;
+const ASKED_NEXT = 20;
+const ASKED_EVERY_MS = 25;
 
 // `order` is when the fetch began, counted in fetches.
 type Fetched = { rows: Row[]; bytes: number; hash: string; tables: readonly string[]; seen: readonly number[]; order: number; at: number; until: number | undefined };
@@ -348,12 +351,27 @@ export const createLiveRows = (
     }
   };
 
+  // One queue for the followers of every read, worked off a part at a time within half a TTL. Reads that many follow come
+  // due together, and all of their followers asked in one go stop whatever else the process does.
+  const due: { follow: Follow; follower: Following; asked: Recheck }[] = [];
+  let pace = 0;
+  const askDue = (most: number): void => {
+    for (const { follow, follower, asked } of due.splice(0, most)) if (follow.followers.has(follower)) follower.recheck(asked);
+    if (due.length === 0) {
+      pace = 0;
+      return;
+    }
+    unref(setTimeout(() => askDue(pace), ASKED_EVERY_MS));
+  };
   // Once per TTL: who is following may read something else by now (a day
   // passed, a role was lost). The rows are read again only where that moved
   // the follower to another key, or a write moved their tables.
   const recheck = (follow: Follow): void => {
     const asked: Recheck = { since: fetches, refetched: new Map() };
-    for (const follower of follow.followers) follower.recheck(asked);
+    for (const follower of follow.followers) due.push({ follow, follower, asked });
+    const isAsking = pace > 0;
+    pace = Math.max(pace, ASKED_NEXT, Math.ceil((due.length * ASKED_EVERY_MS * 2) / ttlMs));
+    if (!isAsking) askDue(Math.max(pace, ASKED_AT_ONCE));
   };
 
   // The timer of a key runs in the async context of whoever followed it first.
@@ -399,7 +417,11 @@ export const createLiveRows = (
     if (kept !== undefined && !refetched.has(key)) counts.recheckedUnread += 1;
     const rows = refetched.get(key) ?? (kept !== undefined ? Promise.resolve(kept) : refetch(key, source, since));
     refetched.set(key, rows);
-    const fetched = await rows;
+    const first = await rows;
+    // A round takes a while: what it read at its start, or failed to, can have been read again since.
+    const latest = follows.get(key)?.latest;
+    const isNewer = latest !== undefined && (first === undefined ? current(latest) : latest.order > first.order);
+    const fetched = isNewer ? latest : first;
     if (fetched === undefined || follower.deliver === undefined || follower.key !== key) return;
     keepLatest(key, fetched);
     hand(follower, fetched);

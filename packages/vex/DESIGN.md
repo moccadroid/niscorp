@@ -702,6 +702,16 @@ were meanwhile:
   key that is still out is joined, so a slow database has one re-check of a key
   at a time.
 
+**The followers are asked a part at a time.** One timer has every follower of a
+read, and the reads everybody's screen has are first followed by whoever comes
+first, so they come due together: with 600 people on one process, the re-check
+of all of them in one go stopped it for half a second, each minute. The first
+hundred are asked at once, so a small app's screens move to the next day
+together as they always did. Beyond them, one queue for all reads is worked off
+at a pace that empties it within half a TTL. The price is that the longest a
+follower goes unasked is one and a half TTLs and not one, for a lost role as
+for a new day: with 2,000 people it is about 25 s more.
+
 The re-check used to read the rows again every time, bypassing what was
 stored, so a lost invalidation healed within one TTL. That was a query per
 followed key per minute, all day, for a screen nobody touched: on a one-process
