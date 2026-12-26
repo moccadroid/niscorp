@@ -933,6 +933,7 @@ type NiscRuntime = {
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
   vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `changes`, bounds); default vex's own
   vexMaxRequestBytes?: number;     // the largest body a request from outside may send to the vex routes; default 1 MiB, `Infinity` is no limit
+  vexOverNetwork?: boolean;        // `false`: the vex routes answer only what the server asks itself; default true
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -1000,6 +1001,23 @@ instead. What the server asks itself (a screen's endpoints, `session.wire`, a
 page as it is drawn) has no limit here. A request the app makes with
 `server.request` or `server.fetch` is one from outside. A body that middleware
 of a host's in front of the server has read already is the host's to limit.
+
+`vexOverNetwork: false` closes `/api/vex` and `/api/<resource>/vex` to every
+request from outside: each is answered `404`, a signed-in person's and the
+listing (`GET`) included (`401` where the token is nobody's, as on any path). Left open, whoever is signed in can replay by its
+name any entry whose tables their roles hold, also one no action of theirs
+calls. An app whose shells run on the server loses nothing: their endpoints,
+`session.wire`, a followed read, a page as it is drawn and an assistant's
+calls are asked by the server itself.
+
+- Not for an app something calls from outside: an integration's service with
+  its `ik_` key, a client of the app's own, a shell that runs in the browser.
+- The app's own code asks with `session.wire` or `server.executeAs`.
+  `server.request` and `server.fetch` make a request from outside, in a check
+  too.
+- It is no policy. What a person's own actions may ask, those they generated
+  included, is what their roles hold, under the row rules and an entry's
+  `reach`, as before.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the

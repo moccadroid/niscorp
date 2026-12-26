@@ -57,6 +57,7 @@ export type DataRoutesConfig<E extends Env> = {
   scope: (c: Context<E>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   caller: (c: Context<E>) => Caller;
   requestLimit?: RequestLimit<E>;
+  answers?: (c: Context<E>) => boolean;
 };
 
 export type Data = {
@@ -268,6 +269,7 @@ export const createDataWith = (
         scope: routing.scope,
         policy: (c) => policies.of(routing.caller(c)),
         policyAtReach: (c, reach) => policies.atReach(routing.caller(c), reach),
+        ...(routing.answers !== undefined ? { answers: routing.answers } : {}),
         ...(routing.requestLimit !== undefined ? { requestLimit: routing.requestLimit } : {}),
         ...(onExecute !== undefined ? { onExecute } : {}),
         writes,

@@ -88,7 +88,8 @@ export const serve = async (app: NiscApp, runtime: NiscRuntime & { port?: number
   const httpServer = listen({ fetch: server.fetch, port });
   const sockets = attachSocket(httpServer, server.socket);
   console.log(`moss serving http://localhost:${port}`);
-  console.log(`surfaces: GET /catalog · GET|POST /api/vex · GET|POST /api/<resource>/vex · ws://localhost:${port}/socket`);
+  const vexRoutes = runtime.vexOverNetwork === false ? '' : ' · GET|POST /api/vex · GET|POST /api/<resource>/vex';
+  console.log(`surfaces: GET /catalog${vexRoutes} · ws://localhost:${port}/socket`);
   const retire = server.close;
   return Object.assign(server, {
     close: async (): Promise<void> => {
