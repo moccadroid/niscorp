@@ -14,7 +14,7 @@ import type { CacheEntry } from './cache/cache.types.js';
 import type { QueryResponse } from './schemas/request.schema.js';
 import { isVexError } from './errors.js';
 import { depthRefusal, exceedsDepth } from '@niscorp/strata';
-import { canReadTable } from './scope/apply.js';
+import { canReadTable, readRulesOf } from './scope/apply.js';
 import { tablesChangedBy } from './engine/affects.js';
 import { discoverEntities } from './scope/discover.js';
 import { pruneOptional } from './engine/optional.js';
@@ -222,7 +222,8 @@ export const handleDiscovery = async (config: VexHandlerConfig): Promise<Discove
         type: r.type,
         via: r.localFields,
       })),
-      rowCount: e.rowCount,
+      // The count is of the whole table: whoever reads it under row rules is not told it.
+      ...(scopePolicy === undefined || readRulesOf(scopePolicy, e.name).length === 0 ? { rowCount: e.rowCount } : {}),
     })),
     query: {
       method: 'POST',

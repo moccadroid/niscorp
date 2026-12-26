@@ -5,6 +5,7 @@ import type { QueryEngine } from '../../src/types.js';
 import type { DatabaseAdapter, CompiledQuery, BoundParams, Row } from '../../src/adapters/adapter.types.js';
 import type { DatabaseSchema } from '../../src/schemas/database.schema.js';
 import type { ResolvedQuery } from '../../src/engine/engine.types.js';
+import type { ScopePolicy } from '../../src/scope/scope.types.js';
 
 const TEST_SCHEMA: DatabaseSchema = {
   entities: [
@@ -128,6 +129,18 @@ describe('handler', () => {
     it('includes row counts', async () => {
       const result = await handleDiscovery({ engine, entities: ['customers'] });
       expect(result.entities[0]!.rowCount).toBe(20);
+    });
+
+    it('leaves the row count of a table out where the caller reads it under row rules, and only there', async () => {
+      const scopePolicy: ScopePolicy = {
+        default: 'deny',
+        entities: { customers: { read: [{ match: 'id', to: 'userId' }] }, orders: { read: [] } },
+      };
+      const { entities } = await handleDiscovery({ engine, scopePolicy });
+      expect(entities.map((e) => [e.name, 'rowCount' in e, e.rowCount])).toEqual([
+        ['customers', false, undefined],
+        ['orders', true, 100],
+      ]);
     });
 
     it('includes query format documentation (fingerprint in the body)', async () => {
