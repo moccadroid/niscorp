@@ -28,6 +28,14 @@ export const createServerWith = async (app: NiscApp, runtime: NiscRuntime, dataO
     );
   }
 
+  const largest = runtime.vexMaxRequestBytes;
+  if (largest !== undefined && !(largest === Infinity || (Number.isSafeInteger(largest) && largest > 0))) {
+    throw new Error(
+      `moss: \`runtime.vexMaxRequestBytes\` is ${String(largest)}. It is the largest body a request to the vex routes may send: ` +
+        'a whole number of bytes above 0, `Infinity` for no limit, or left out for 1 MiB.',
+    );
+  }
+
   const session = sessionVerifierOf(runtime);
   const revokeSessions = sessionRevokerOf(runtime);
 
@@ -142,7 +150,15 @@ const assemble = async ({ app, runtime, session: given, revokeSessions, data }: 
   // Filled by the features as they start, after this: its members are read
   // when they are used, not when they are handed on.
   const registered = emptyRegister();
-  mountRoutes(server, { app, session: lookUp, credentials: registered.credentials, identity, running, data });
+  mountRoutes(server, {
+    app,
+    session: lookUp,
+    credentials: registered.credentials,
+    identity,
+    running,
+    data,
+    ...(runtime.vexMaxRequestBytes !== undefined ? { vexMaxRequestBytes: runtime.vexMaxRequestBytes } : {}),
+  });
 
   const wire = createInternalWire(server);
   const hosts = buildShellHosts({

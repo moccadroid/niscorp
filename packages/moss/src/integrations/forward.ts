@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { HonoRequest } from 'hono';
 import { z } from 'zod';
 import type { FetchFn } from '@niscorp/nova';
 import type { FeatureEnv, FeatureSeams, PrincipalIdentity } from '../feature';
@@ -17,6 +18,8 @@ export type ForwardDeps = {
   fetch?: typeof fetch;
 };
 
+type Outgoing = RequestInit | 'oversized';
+
 type Outbound = {
   integration: string;
   path: string;
@@ -26,20 +29,20 @@ type ForSomebody = Outbound & {
   principal: string;
   scope?: Record<string, unknown>;
   admits?: (found: FoundIntegration, caller: PrincipalIdentity) => boolean;
-  request: (assertion: string) => RequestInit | Promise<RequestInit>;
+  request: (assertion: string) => Outgoing | Promise<Outgoing>;
 };
 
 type ForNobody = Outbound & {
   principal?: undefined;
   admits?: (found: FoundIntegration) => boolean;
-  request: () => RequestInit | Promise<RequestInit>;
+  request: () => Outgoing | Promise<Outgoing>;
 };
 
 export type Forward = ForSomebody | ForNobody;
 
 export type Forwarded =
   | { kind: 'answered'; response: Response }
-  | { kind: 'refused'; why: 'unknown' | 'uninstalled' | 'inadmissible' }
+  | { kind: 'refused'; why: 'unknown' | 'uninstalled' | 'inadmissible' | 'oversized' }
   | { kind: 'refused'; why: 'unapproved'; status: string }
   | { kind: 'unreachable'; error: unknown };
 
@@ -47,9 +50,10 @@ export type Forwarder = (call: Forward) => Promise<Forwarded>;
 
 export const createForwarder = (deps: ForwardDeps): Forwarder => {
   const send = deps.fetch ?? fetch;
-  const sent = async (url: string, request: () => RequestInit | Promise<RequestInit>): Promise<Forwarded> => {
+  const sent = async (url: string, request: () => Outgoing | Promise<Outgoing>): Promise<Forwarded> => {
     try {
       const init = await request();
+      if (init === 'oversized') return { kind: 'refused', why: 'oversized' };
       return { kind: 'answered', response: await send(url, { ...init, signal: AbortSignal.timeout(deps.timeoutMs) }) };
     } catch (error) {
       return { kind: 'unreachable', error };
@@ -108,7 +112,30 @@ const createHookLimit = (): ((id: string, now: number) => boolean) => {
 export type ProxyDeps = {
   grantedActionIds: FeatureSeams['grantedActionIds'];
   forward: Forwarder;
+  maxRequestBytes: number;
 };
+
+// Read here and not by a limit in front of the route: only a call that is let through has its body read.
+const bodyUpTo = async (request: HonoRequest, maxBytes: number): Promise<ArrayBuffer | 'oversized'> => {
+  const { raw } = request;
+  const said = raw.headers.has('transfer-encoding') ? null : raw.headers.get('content-length');
+  if (said !== null && Number(said) > maxBytes) return 'oversized';
+  if (said !== null || raw.body === null || raw.bodyUsed) return request.arrayBuffer();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  const reader = raw.body.getReader();
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return 'oversized';
+    }
+    chunks.push(read.value);
+  }
+  return new Blob(chunks).arrayBuffer();
+};
+
+const TOO_LARGE = { message: 'The body is too large.' };
 
 const webhook = (deps: ProxyDeps, routes: Hono<FeatureEnv>): void => {
   const hookAllows = createHookLimit();
@@ -129,9 +156,13 @@ const webhook = (deps: ProxyDeps, routes: Hono<FeatureEnv>): void => {
       admits: () => hookAllows(id, Date.now()),
       path: `${here.pathname.split('/').slice(3).join('/')}${here.search}`,
       // The body goes on as the bytes that arrived: the vendor's signature is over exactly those.
-      request: async () => ({ method: 'POST', headers, body: await c.req.arrayBuffer() }),
+      request: async () => {
+        const body = await bodyUpTo(c.req, deps.maxRequestBytes);
+        return body === 'oversized' ? body : { method: 'POST', headers, body };
+      },
     });
     if (ended.kind === 'refused') {
+      if (ended.why === 'oversized') return c.json(TOO_LARGE, 413);
       // The same 404 for unknown and unapproved: a stranger probing learns nothing of either.
       return ended.why === 'inadmissible' ? c.json({ message: 'Too many.' }, 429) : c.json({ message: 'Not found.' }, 404);
     }
@@ -151,12 +182,17 @@ const proxy = (deps: ProxyDeps, routes: Hono<FeatureEnv>): void => {
       principal,
       admits: (found, caller) => reachAdmits(found.reach, c.req.path, new Set(deps.grantedActionIds(caller.roles, caller.installed))),
       path: `${here.pathname.split('/').slice(3).join('/')}${here.search}`,
-      request: async (assertion) => ({
-        method: c.req.method,
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${assertion}` },
-        ...(c.req.method === 'GET' || c.req.method === 'HEAD' ? {} : { body: await c.req.text() }),
-      }),
+      request: async (assertion) => {
+        const body = c.req.method === 'GET' || c.req.method === 'HEAD' ? undefined : await bodyUpTo(c.req, deps.maxRequestBytes);
+        if (body === 'oversized') return body;
+        return {
+          method: c.req.method,
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${assertion}` },
+          ...(body === undefined ? {} : { body: new TextDecoder().decode(body) }),
+        };
+      },
     });
+    if (ended.kind === 'refused' && ended.why === 'oversized') return c.json(TOO_LARGE, 413);
     if (ended.kind === 'refused') return c.json({ message: ended.why === 'uninstalled' ? 'Not installed here.' : 'No such integration.' }, 404);
     if (ended.kind === 'unreachable') return c.json({ message: 'The integration is unreachable.' }, 502);
     return relayed(ended.response, 'application/json');

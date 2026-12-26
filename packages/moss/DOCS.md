@@ -932,6 +932,7 @@ type NiscRuntime = {
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
   vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `changes`, bounds); default vex's own
+  vexMaxRequestBytes?: number;     // the largest body a request from outside may send to the vex routes; default 1 MiB, `Infinity` is no limit
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -990,6 +991,15 @@ followed, and so is every table while the database cannot be heard (a pooler in
 transaction mode does not pass notifications on): a change then shows within
 about a minute. `close()` ends the connection the engine listens on, and the
 promise it answers settles once that connection is closed.
+
+`vexMaxRequestBytes` is over `/api/vex` and `/api/<resource>/vex`, and over no
+other route: one of the app's own under `/api` keeps the limit the app gives
+it. A larger body is answered `413` (`request_too_large`) before it is read as
+JSON; a client still sending a much larger one may find the connection closed
+instead. What the server asks itself (a screen's endpoints, `session.wire`, a
+page as it is drawn) has no limit here. A request the app makes with
+`server.request` or `server.fetch` is one from outside. A body that middleware
+of a host's in front of the server has read already is the host's to limit.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -3340,6 +3350,11 @@ vocabulary, and the app that has it defines it.
   `timeoutMs` ends a call, so an integration whose endpoint is slow by nature
   needs this raised as well; an answer that streams for longer than this is
   cut.
+- `maxRequestBytes: number` — the largest body a webhook, or a call through the
+  proxy, may send on to an integration. Default 50 MiB; `Infinity` is no
+  limit. A larger one is answered `413` and is not forwarded. Anything but a
+  whole number above 0, or `Infinity`, throws where `createIntegrations` is
+  called.
 
 An integration's id is lower-case letters, digits and hyphens, starting with a
 letter: it is a segment of every path the integration is served under and a

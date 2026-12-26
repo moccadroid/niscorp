@@ -20,7 +20,7 @@ import { createExecuteAs, createExecuteAsOrThrow, createPolicies, resolvePolicyF
 import { ARTIFACT_TABLES } from './tables';
 import type { ExecuteAs, ExecuteAsDeps } from './policy';
 import { createIntentAnswers, createVexRoutes } from './routes';
-import type { AnswerIntent, ExistingQuery, Intent, QueryWriters } from './routes';
+import type { AnswerIntent, ExistingQuery, Intent, QueryWriters, RequestLimit } from './routes';
 import { createWriteNotifier } from './writes';
 import type { WriteListener } from './writes';
 
@@ -56,6 +56,7 @@ export type DataRoutesConfig<E extends Env> = {
   resources?: Readonly<Record<string, readonly string[] | { entities: readonly string[] }>>;
   scope: (c: Context<E>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   caller: (c: Context<E>) => Caller;
+  requestLimit?: RequestLimit<E>;
 };
 
 export type Data = {
@@ -267,6 +268,7 @@ export const createDataWith = (
         scope: routing.scope,
         policy: (c) => policies.of(routing.caller(c)),
         policyAtReach: (c, reach) => policies.atReach(routing.caller(c), reach),
+        ...(routing.requestLimit !== undefined ? { requestLimit: routing.requestLimit } : {}),
         ...(onExecute !== undefined ? { onExecute } : {}),
         writes,
         ...(config.answerReadableRows === true ? { answerReadableRows: true } : {}),
