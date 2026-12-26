@@ -5,6 +5,7 @@ import { browserEnv } from './env';
 import type { WireEnv, WireTokenStore } from './env';
 import { createKeptEvents } from './kept';
 import type { KeptEvents } from './kept';
+import { createRetry } from './retry';
 import { createScreen } from './screen';
 import type { Screen, WireSnapshot } from './screen';
 
@@ -153,23 +154,6 @@ const hear = (to: Hearing, text: string): void => {
   }
 };
 
-const RECONNECT_CAP_MS = 30_000;
-const createRetry = (connect: () => void): { schedule: () => void; forget: () => void } => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let attempts = 0;
-  return {
-    schedule: () => {
-      const ceiling = Math.min(RECONNECT_CAP_MS, 1000 * 2 ** attempts);
-      attempts += 1;
-      timer = setTimeout(connect, ceiling / 2 + Math.random() * (ceiling / 2));
-    },
-    forget: () => {
-      clearTimeout(timer);
-      attempts = 0;
-    },
-  };
-};
-
 const letGoOf = (socket: WebSocket | null): void => {
   if (socket === null) return;
   socket.onopen = null;
@@ -203,6 +187,7 @@ const CHECK_MS = 2000;
 const QUIET_MS = 25_000;
 // Nothing waits on a ping's answer, so it is given long enough to spare a socket that works on a slow link.
 const PING_ANSWER_MS = 10_000;
+const SHOWN_SOON_MS = 250;
 
 const createConnection = ({ config, env, credential, screen, delta, initial, notify }: ConnectionDeps): Connection => {
   // The page's own shell, named until a connection is served: after that, and for another principal, there is another.
@@ -287,7 +272,8 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     };
     ws.onclose = (e) => closed(e.code);
   };
-  const retry = createRetry(connect);
+  const hidden = (): boolean => env.visible?.() === false;
+  const retry = createRetry({ connect, nobodyWaits: () => hidden() && !kept.any() });
   const replace = (): void => {
     retry.forget();
     connect();
@@ -319,13 +305,23 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
     clearTimeout(quiet);
     quiet = setTimeout(() => {
       if (!live()) return;
-      if (env.visible?.() === false) heard();
+      if (hidden()) heard();
       else ping();
     }, QUIET_MS);
   };
 
+  // The network comes back to a hidden page too, at each waking of its device. A host may also say that the page is back
+  // just before it says that it is visible.
+  let shownSoon: ReturnType<typeof setTimeout> | undefined;
   const resumed = (): void => {
     if (disposed) return;
+    clearTimeout(shownSoon);
+    if (hidden()) {
+      shownSoon = setTimeout(() => {
+        if (!hidden()) resumed();
+      }, SHOWN_SOON_MS);
+      return;
+    }
     if (status === 'closed' || waitsForPress()) {
       replace();
       return;
@@ -380,6 +376,7 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
       if (disposed || status === 'static' || status === 'incompatible') return;
       if (!live()) {
         kept.keep(canvas, event);
+        retry.hurry();
         return;
       }
       // Pressed on the screen the person sees now: what was kept from before it is out of date.
@@ -401,6 +398,7 @@ const createConnection = ({ config, env, credential, screen, delta, initial, not
       status = 'closed';
       retry.forget();
       stopTimers();
+      clearTimeout(shownSoon);
       kept.dispose();
       stopResuming?.();
       letGoOf(socket);

@@ -431,6 +431,191 @@ describe('the wire — reconnect backoff', () => {
   });
 });
 
+describe('the wire — a page that is hidden', () => {
+  const MINUTE = 60_000;
+  const press = { type: 'ui:click', ref: 'save' } as never;
+  const home = [{ type: 'text' as const, value: 'home' }];
+  const servedThenHidden = (host: WireEnv = env()): ReturnType<typeof createWire> => {
+    const wire = createWire({ url: URL, env: host });
+    FakeSocket.last().serve();
+    FakeSocket.last().emit({ type: 'render', canvas: 'main', tree: home });
+    pageVisible = false;
+    return wire;
+  };
+  const connects = (): number => FakeSocket.instances.length;
+
+  it('whose connection drops waits between five and ten minutes', () => {
+    for (const [drawn, waitsMs] of [
+      [0, 5 * MINUTE],
+      [1, 10 * MINUTE],
+    ] as const) {
+      FakeSocket.instances = [];
+      pageVisible = true;
+      vi.spyOn(Math, 'random').mockReturnValue(drawn);
+      servedThenHidden();
+      FakeSocket.last().serverClose(1006);
+      vi.advanceTimersByTime(waitsMs - 1);
+      expect(connects()).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(connects()).toBe(2);
+    }
+  });
+
+  it('is connected at once when it is looked at, once, and the wait it was in is over', () => {
+    servedThenHidden();
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(2 * MINUTE);
+    pageVisible = true;
+    pageComesBack();
+    expect(connects()).toBe(2);
+    FakeSocket.last().serve();
+    vi.advanceTimersByTime(20_000);
+    expect(connects()).toBe(2);
+  });
+
+  it('on a host that never says the page is shown again is connected within half a minute of being shown', () => {
+    const { onResume: _, ...silent } = env();
+    servedThenHidden(silent);
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(connects()).toBe(1);
+    pageVisible = true;
+    vi.advanceTimersByTime(30_000);
+    expect(connects()).toBe(2);
+  });
+
+  it('is left alone when the network comes back, whether its connection is closed or reads open still', () => {
+    servedThenHidden();
+    pageComesBack();
+    expect(FakeSocket.last().sent).toEqual([]);
+    FakeSocket.last().serverClose(1006);
+    pageComesBack();
+    expect(connects()).toBe(1);
+  });
+
+  it('that was closed before it was hidden makes the one try it was waiting for, and waits long after that', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    createWire({ url: URL, env: env() });
+    FakeSocket.last().serverClose(1006);
+    pageVisible = false;
+    vi.advanceTimersByTime(1000);
+    expect(connects()).toBe(2);
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(9 * MINUTE);
+    expect(connects()).toBe(2);
+  });
+
+  it('with a press waiting is connected in time for it, whether pressed before the connection dropped or after', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const served = (): void => {
+      FakeSocket.last().serve();
+      FakeSocket.last().emit({ type: 'render', canvas: 'main', tree: home });
+    };
+    const pressed = [{ type: 'event', canvas: 'main', event: press }];
+
+    const wire = servedThenHidden();
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(3 * MINUTE);
+    wire.dispatch('main', press);
+    vi.advanceTimersByTime(1000);
+    expect(connects()).toBe(2);
+    served();
+    expect(FakeSocket.last().envelopes()).toEqual(pressed);
+
+    pageVisible = true;
+    FakeSocket.last().serverClose(1006);
+    pageComesBack();
+    wire.dispatch('main', press);
+    pageVisible = false;
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(1000);
+    expect(connects()).toBe(4);
+    served();
+    expect(FakeSocket.last().envelopes()).toEqual(pressed);
+    expect(wire.droppedEvents()).toBe(0);
+  });
+
+  it('that is pressed on by its own code all the time while the server is away is retried as slowly as a page on screen', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const wire = servedThenHidden();
+    FakeSocket.last().serverClose(1006);
+    for (let second = 0; second < 300; second += 1) {
+      wire.dispatch('main', press);
+      const { length } = FakeSocket.instances;
+      vi.advanceTimersByTime(1000);
+      if (FakeSocket.instances.length > length) FakeSocket.last().serverClose(1006);
+    }
+    expect(connects()).toBeLessThan(16);
+  });
+
+  it('on a device that sleeps does not take the time it slept for time it waited', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    servedThenHidden();
+    FakeSocket.last().serverClose(1006);
+    for (let waking = 0; waking < 4; waking += 1) {
+      vi.setSystemTime(Date.now() + 60 * MINUTE);
+      vi.advanceTimersToNextTimer();
+    }
+    expect(connects()).toBe(1);
+    vi.advanceTimersByTime(MINUTE);
+    expect(connects()).toBe(2);
+  });
+
+  it('that is said to be back just before it is visible is checked as soon as it is', () => {
+    servedThenHidden();
+    pageComesBack();
+    pageVisible = true;
+    vi.advanceTimersByTime(250);
+    expect(FakeSocket.last().envelopes()).toEqual([{ type: 'resync' }]);
+
+    pageVisible = false;
+    FakeSocket.last().serverClose(1006);
+    FakeSocket.last().serve();
+    FakeSocket.last().serverClose(1006);
+    const before = connects();
+    pageComesBack();
+    pageVisible = true;
+    vi.advanceTimersByTime(250);
+    expect(connects()).toBe(before + 1);
+  });
+
+  it('is connected at once by a reset while it waits, and never once it is disposed', () => {
+    const wire = servedThenHidden();
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(MINUTE);
+    wire.reset();
+    expect(connects()).toBe(2);
+    FakeSocket.last().serverClose(1006);
+    pageComesBack();
+    wire.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('that somebody is signed out of connects again as nobody at once', () => {
+    storage.setItem('nisc.token', 'tok');
+    servedThenHidden();
+    FakeSocket.last().serverClose(CLOSE_SIGNED_OUT);
+    expect(connects()).toBe(2);
+    expect(upgrade(FakeSocket.last()).token).toBeNull();
+  });
+
+  it('is what the host says it is: one that says nothing is on screen, as is a browser’s page that is shown and has no focus', () => {
+    const { visible: _, ...silent } = env();
+    servedThenHidden(silent);
+    FakeSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(1000);
+    expect(connects()).toBe(2);
+
+    const globals = globalThis as unknown as { document?: unknown };
+    globals.document = { visibilityState: 'visible', hasFocus: () => false };
+    try {
+      expect(browserEnv().visible?.()).toBe(true);
+    } finally {
+      delete globals.document;
+    }
+  });
+});
+
 describe('the wire — inbound diagnostics', () => {
   it('surfaces server error frames instead of swallowing them', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

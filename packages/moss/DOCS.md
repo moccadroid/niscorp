@@ -380,8 +380,8 @@ is true now, and the press counts as dropped, as after any reconnect.
 
 - What is on the page does not change by itself until it connects: at the first
   press, or when it comes back, shown again after it was hidden or online again
-  (`onResume`), as what it shows may be old by then. A page that has to change
-  while somebody only looks at it leaves `connect` out.
+  while it is shown (`onResume`), as what it shows may be old by then. A page that
+  has to change while somebody only looks at it leaves `connect` out.
 - `publish`, `back` and `popTo` before the first press do nothing.
 - Its shell is whole before its first screen is sent (or two seconds old), so an
   action that signs somebody in or out as it mounts does not belong on such a page.
@@ -2908,7 +2908,7 @@ server.nudge('usr_ada', 'notes-changed');
     `runtime.anonymousShellMax` allows, and built no shell for this one. An
     `at_capacity` error frame, then the close. Not a recovery: the terminal
     keeps what it has and reconnects with its usual backoff, which grows
-    for as long as it is refused.
+    for as long as it is refused (a hidden page: every 5 to 10 minutes).
   - `4426`: the two ends speak protocols the other cannot (below).
 - `error` codes: `invalid_token`, `session_failed`, `at_capacity`,
   `client_too_old`, `server_too_old`, `no_shell` (the app serves no shell: it
@@ -3888,8 +3888,11 @@ goes around moss: see [`FunctionSession`](#functionsession).
   calls `resumed` when the page is shown again or the network comes back and
   returns the unsubscribe; `browserEnv` listens for `visibilitychange`, a
   `pageshow` from the back-forward cache and `online`. `visible()` says
-  whether the page is on screen (`browserEnv`: not `document.hidden`); absent,
-  it always is. `nodeEnv` has neither. The socket API is WHATWG-standard
+  whether the page is on screen (`browserEnv`: not `document.hidden`, so a
+  page that is shown and has no focus, on a second screen or a kiosk, is on
+  screen); absent, it always is. A page that has to stay connected while its
+  browser calls it hidden says so itself:
+  `env: { ...browserEnv(), visible: () => true }`. `nodeEnv` has neither. The socket API is WHATWG-standard
   in every host (browser, Node ≥22, Bun); an env only constructs it —
   `new WebSocket(url, offered)`. What is offered is who the terminal is, so an
   env that drops it connects as nobody. `held()` is for a host whose browser
@@ -3939,8 +3942,8 @@ goes around moss: see [`FunctionSession`](#functionsession).
   check, need not count. Hand it to a renderer.
 
 Reconnect is exponential backoff with jitter, capped at 30s (or at once when
-the page comes back, below), reset when a
-connection is served its first frame and on any principal change (a session
+the page comes back, and after minutes while it is hidden, both below), reset
+when a connection is served its first frame and on any principal change (a session
 grant or a close-code recovery starts the backoff clean). Not when the socket
 opens: a server opens a connection before it refuses it (`4503`, `4500`), so
 a terminal that is refused each time waits longer each time. Two close codes are recoveries, not retries: `4403`
@@ -3970,14 +3973,40 @@ heard, and its closing schedules nothing.
 
 **When the page comes back, the wire checks its socket.** A phone that puts a
 page away may kill its socket without the page hearing of it until later. On
-`onResume`, a closed connection is made again at once instead of after the
-backoff, and one that still reads open is sent `{ type: 'resync' }`. Until
+`onResume`, while `visible()` is not `false`, a closed connection is made again
+at once instead of after the backoff, and one that still reads open is sent `{ type: 'resync' }`. Until
 anything is heard on it, events are kept (below) and `publish`, `back` and
 `popTo` are dropped; one that answers nothing within 2 seconds is replaced, and
 one that closes meanwhile is made again at once. `status()` stays `'open'`
 through it: on a live socket it is over in a round trip, and saying otherwise
 would flicker every target on every return to the page. `reset()` is still sent
 on that socket. A connection still being made is left to finish.
+
+**A hidden page whose connection drops waits 5 to 10 minutes before it connects
+again**, and connects at once when it is looked at. A device that sleeps closes
+its sockets and wakes for moments: each time, every tab left open would connect,
+have its shell read its screens, and be cut off again, for nobody.
+
+- What the page does without being looked at (its title, a sound) is as old as
+  the drop for that long, after a deploy too. While its connection stands it is
+  as current as ever: hiding a page closes nothing.
+- An event kept or dispatched while it waits (a press made just before the page
+  was hidden) has it retry as a page on screen does, in time for the event.
+- A retry it was already waiting for when it was hidden is still made. The
+  network coming back is no reason to connect while it is hidden.
+- It looks at `visible()` every half minute as it waits, so a host that never
+  calls `resumed` is connected within that. The time a device sleeps does not
+  count as waited; a browser that slows a hidden page's timers makes the wait
+  longer.
+- Somebody signed out elsewhere while the connection was down is signed out on
+  this page when it connects: looked at before that, it shows the old screen
+  until it has.
+- A shell with nothing attached for `runtime.shellIdleMs` (30 minutes unless
+  set) is let go, and what was opened and typed in it with it. A page that waits
+  keeps its shell while its device is awake. One whose device sleeps for longer
+  than that finds a new shell when it is looked at, also where the device woke
+  now and then, which used to keep it. So does one on a server that sets
+  `shellIdleMs` under some ten minutes.
 
 **A socket that has gone quiet is pinged.** A socket can also die while its
 page is on screen — a network that switches, a router that drops a connection
