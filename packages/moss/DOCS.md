@@ -2531,15 +2531,28 @@ app that resolves people through `identity`.
   `reads` vex's `view.reads`, is what the boot's lines on views read (with
   `behaviors`, for the row rules; moss's own rules on what was saved are
   added by a boot, not here); without it nothing is said of views. The
-  report is `{ errors, said, charter }`: `errors` is `{ check, detail }[]`,
+  report is `{ errors, said, charter, rowRules }`: `errors` is `{ check, detail }[]`,
   `check` one of `'actions'` (a definition nova's schema does not read),
   `'charter'`, `'functions'` (an action calls a function the app does not
   have, or its holders' charter does not grant), `'identity'` (an entry writes
   a column from a `$scope` value naming a key the behaviors bind, or
   `userId`), `'reach'` and `'variants'`; `said` is what a boot only says (a
-  chain of steps that never ends, a role that allows every function, and the
-  charter's `shape` warnings), and `charter` is the charter engine's whole
-  report. A boot refuses on `errors`. A running server answers for what is in
+  chain of steps that never ends, a role that allows every function, what
+  `rowRules` holds, and the charter's `shape` warnings), and `charter` is the
+  charter engine's whole report. `rowRules` is, for an app with `behaviors`,
+  what they leave open. `open` is each table people hold that no behavior
+  names, so that they read, update or delete any row their grant is for
+  (`{ table, roles }[]`). `clashes` is each two roles one person can wear whose
+  rules on a table differ, neither having all of the other's, so that whoever
+  has both is under those of one (`{ table, phase, roles }[]`, `phase` one of
+  `'read'`, `'update'` and `'delete'`). Counted are the roles `wearable` or
+  `assignments` name, and `public`; where they name none, every role for
+  `open`, and no `clashes`: who wears two roles is not known. A table that is
+  open on purpose is named so, `behaviors: { hours: { default: {} } }`; an
+  empty `{}` closes it. A view handed in `views` is not among them, since it
+  has lines of its own; without `views` it is taken for a table. A check of
+  the app's that fails on `rowRules.open` keeps a new table from going out
+  without a decision. A boot refuses on `errors`. A running server answers for what is in
   force with `server.charterReport()`. It verifies and does nothing else: what
   it is handed is not read by the manifest's schema and is not frozen.
 
