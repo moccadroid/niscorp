@@ -32,7 +32,10 @@ export type VexRoutesDeps<E extends Env> = {
   answerReadableRows?: boolean;
   checkMovedRows?: boolean;
   requestLimit?: RequestLimit<E>;
+  answers?: (c: Context<E>) => boolean;
 };
+
+const NOT_SERVED = { error: 'not_found', message: 'Not found.' };
 
 export type RequestLimit<E extends Env> = { maxBytes: number; appliesTo: (c: Context<E>) => boolean };
 
@@ -45,6 +48,13 @@ const limiting = <E extends Env>({ maxBytes, appliesTo }: RequestLimit<E>): Midd
   return (c, next) => (appliesTo(c) && !c.req.raw.bodyUsed ? limited(c, next) : next());
 };
 
+const answeringOnly =
+  <E extends Env>(answers: (c: Context<E>) => boolean): MiddlewareHandler<E> =>
+  async (c, next) => {
+    if (!answers(c)) return c.json(NOT_SERVED, 404);
+    await next();
+  };
+
 export const createVexRoutes = <E extends Env>(deps: VexRoutesDeps<E>): Hono<E> => {
   const routes = new Hono<E>();
 
@@ -56,6 +66,7 @@ export const createVexRoutes = <E extends Env>(deps: VexRoutesDeps<E>): Hono<E> 
   );
 
   const mount = (path: string, entities?: readonly string[]): void => {
+    if (deps.answers !== undefined) routes.use(path, answeringOnly(deps.answers));
     if (deps.requestLimit !== undefined) routes.use(path, limiting(deps.requestLimit));
     routes.route(
       path,

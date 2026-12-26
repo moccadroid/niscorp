@@ -18,11 +18,12 @@ export type RouteDeps = {
   running: Pick<RunningManifest, 'catalogFor'>;
   data: Pick<Data, 'routes'>;
   vexMaxRequestBytes?: number;
+  vexOverNetwork?: boolean;
 };
 
 const DEFAULT_VEX_MAX_REQUEST_BYTES = 1024 * 1024;
 
-export const mountRoutes = (server: Hono<Env>, { app, session, credentials, identity, running, data, vexMaxRequestBytes }: RouteDeps): void => {
+export const mountRoutes = (server: Hono<Env>, { app, session, credentials, identity, running, data, vexMaxRequestBytes, vexOverNetwork }: RouteDeps): void => {
   server.use('*', authentication({ session, credentials, resolve: identity.resolve }));
 
   server.get('/catalog', (c) => {
@@ -45,6 +46,7 @@ export const mountRoutes = (server: Hono<Env>, { app, session, credentials, iden
         return callerScope(identity.composeScope(principal, resolved));
       },
       caller: (c) => c.get('resolved'),
+      ...(vexOverNetwork === false ? { answers: (c) => isOwnRequest(c.env) } : {}),
       requestLimit: { maxBytes: vexMaxRequestBytes ?? DEFAULT_VEX_MAX_REQUEST_BYTES, appliesTo: (c) => !isOwnRequest(c.env) },
     }),
   );
