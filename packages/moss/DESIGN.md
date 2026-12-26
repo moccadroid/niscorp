@@ -501,6 +501,13 @@ Two reductions are available, and they are deliberately separate things:
   is obviously right at hundreds of connections and obviously wrong at a
   hundred thousand, which is the only reason it is a knob rather than a
   constant.
+  It is also a queue. `ws` compresses 10 messages at one time for the whole
+  process unless told otherwise, and learns that one is done only at the next
+  turn of the event loop. With turns of 40 ms, 300 connections sent 20 messages
+  each had the last of them after 48 s; the transport's ping waited in the same
+  queue, so connections were closed for not answering one that had never left.
+  Hence 100 at one time, nothing below 1024 characters, and a ping that counts
+  from when it left.
 - **Frame deltas** (`shellFrameDelta`, **off** by default) describe a changed
   canvas against the frame the connection already has, as copy runs plus
   literal inserts (`src/protocol/delta.ts` — an encoder and a decoder, both readable in
@@ -618,8 +625,17 @@ a reset is not a repair that preserves what someone was doing.
 
 **One canvas cannot take the session down.** Rendering is guarded per canvas.
 A tree that throws keeps its last good frame and its neighbours keep rendering,
-rather than killing the flush pass, escaping a microtask uncaught, and wedging
+rather than killing the flush pass, escaping it uncaught, and wedging
 the shell for the life of the process.
+
+**What did not change is not drawn again.** Opening an app answers a dozen reads,
+each of which changes the data of one card. The flush pass runs once at the end
+of a turn of the event loop, however many answers came in it, and again a tick
+later for what settles after the last notification. It asks nova for each
+canvas's kept tree (`keptCanvasTreeOf`): the object it had before, where nothing
+the canvas is drawn from changed, and then it is not written out again either.
+Whoever else asks, a snapshot, an agent or app code, is answered a tree drawn
+for them.
 
 The shell is built from the manifest: canvases and fragments are data; a canvas's
 `initial` may be a candidate list, and the first action the principal is granted

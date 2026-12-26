@@ -19,7 +19,7 @@ export type {
   Visitor,
   WrittenFunctions,
 } from './app';
-export { entryMisfits, freezeDeep, receiveManifest } from './schema';
+export { entryMisfits, freezeDeep, frozenCopy, receiveManifest } from './schema';
 export {
   candidateOf,
   charterOverFunctions,

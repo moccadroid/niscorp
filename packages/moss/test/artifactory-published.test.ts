@@ -49,6 +49,20 @@ const world = async (shipped: ShippedManifest = app, rows: RowsDouble = rowsDoub
 const calling = (fn: string): { layout: LayoutNode; endpoints: ActionDefinition['endpoints'] } => ({ layout: saying('the promo'), endpoints: { run: { fn } } });
 
 describe('what is published for everybody: every kind a person saves', () => {
+  it('is frozen in the shell it is laid into, so that its canvases are kept while nothing on them changed', async () => {
+    const { running, rows, publishedBy, shellFor } = await world();
+    await publishedBy(['publisher']).save([{ kind: 'action', id: 'promo', body: { layout: { component: 'Text', props: { deep: { er: [1] } }, children: 'the promo' } } }]);
+    await publishedBy(['publisher']).save([{ kind: 'layout', body: { ref: 'action/home', layout: saying('home, laid out anew'), use: true } }]);
+    await running.readPublished();
+    const { layoutStore } = await shellFor(['member']);
+    const isFrozen = (value: unknown): boolean => typeof value !== 'object' || value === null || (Object.isFrozen(value) && Object.values(value).every(isFrozen));
+    expect(layoutStore['action/home']).toEqual(saying('home, laid out anew'));
+    expect(layoutStore['action/promo']).toMatchObject({ props: { deep: { er: [1] } } });
+    expect(Object.entries(layoutStore).filter(([, layout]) => !isFrozen(layout)).map(([ref]) => ref)).toEqual(Object.keys(SHELL.layoutStore ?? {}));
+    const kept = await rows.as('*').inForce();
+    expect(kept.some((version) => Object.isFrozen(version.body))).toBe(false);
+  });
+
   it('a published action is given its id by whoever publishes it, is everybody’s, and wins over the build’s copy and a set handed over under that id until it is reset', async () => {
     const { running, publishedBy, shellFor } = await world();
     running.replace('bundles', { promo: { id: 'promo', layout: saying('the promo, from a set') } });

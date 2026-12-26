@@ -1,4 +1,4 @@
-import type { ActionDefinition, ActionFragment, FunctionHandler, LayoutNode, Shell } from '@niscorp/nova';
+import type { ActionDefinition, ActionFragment, FunctionHandler, LayoutNode, RenderNode, Shell } from '@niscorp/nova';
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import type { LiveRead } from '../data';
 import type { Emit } from '../runtime';
@@ -50,6 +50,8 @@ export type Live = {
   draft: DraftState;
   connections: Set<ShellConnection>;
   sentByCanvas: Map<string, string>;
+  // What was last written out of each canvas, and the tree it was written from.
+  written: Map<string, { tree: readonly RenderNode[]; message: string }>;
   sentFrame?: string;
   deltaReady: Set<ShellConnection>;
   flushing: boolean;

@@ -410,6 +410,117 @@ describe('the ws transport — a connection that stops answering', () => {
   });
 });
 
+describe('the ws transport — many sent much at once', () => {
+  it('nobody whose ping has not left yet is closed, and everybody gets every frame', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const sends: (() => void)[] = [];
+      const httpServer = createHttp((_req, res) => res.end('ok'));
+      const accept: SocketAccept = Object.assign(
+        async (_url: string, connection: Parameters<SocketAccept>[1]): Promise<void> => {
+          connection.send('first');
+          sends.push(() => {
+            for (let n = 0; n < 20; n += 1) connection.send(JSON.stringify({ n, text: 'what is on the screen '.repeat(400) }));
+          });
+        },
+        { stop: (): void => {} },
+      );
+      attachSocket(httpServer, accept);
+      await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+      const address = httpServer.address();
+      if (address === null || typeof address === 'string') throw new Error('no port');
+      let received = 0;
+      let closed = 0;
+      const clients = await Promise.all(
+        Array.from({ length: 40 }, () =>
+          new Promise<WebSocket>((resolve, reject) => {
+            const client = new WebSocket(`ws://127.0.0.1:${address.port}/socket`);
+            client.on('close', () => (closed += 1));
+            client.once('error', reject);
+            client.on('message', () => {
+              received += 1;
+              resolve(client);
+            });
+          }),
+        ),
+      );
+      for (const send of sends) send();
+      // Two sweeps before anything could leave.
+      vi.advanceTimersByTime(60_000);
+      await vi.waitFor(() => expect(received).toBe(40 * 21), { timeout: 10_000 });
+      expect(closed).toBe(0);
+      for (const client of clients) client.close();
+      httpServer.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the ws transport — what is compressed, and what cannot be sent', () => {
+  const sending = async (settings: { compression?: boolean | Record<string, unknown> }) => {
+    const connections: Parameters<SocketAccept>[1][] = [];
+    const httpServer = createHttp((_req, res) => res.end('ok'));
+    const accept: SocketAccept = Object.assign(async (_url: string, connection: Parameters<SocketAccept>[1]): Promise<void> => {
+      connection.send('first');
+      connections.push(connection);
+    }, { stop: (): void => {}, transport: settings });
+    attachSocket(httpServer, accept);
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const address = httpServer.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    const client = new WebSocket(`ws://127.0.0.1:${address.port}/socket`);
+    await new Promise<void>((resolve, reject) => {
+      client.once('message', () => resolve());
+      client.once('error', reject);
+    });
+    const [connection] = connections;
+    if (connection === undefined) throw new Error('nobody connected');
+    const socket = Reflect.get(client, '_socket') as { bytesRead: number; pause: () => void };
+    const bytesOf = async (text: string): Promise<number> => {
+      const before = socket.bytesRead;
+      const arrived = new Promise<void>((resolve) => client.once('message', () => resolve()));
+      connection.send(text);
+      await arrived;
+      return socket.bytesRead - before;
+    };
+    return { client, socket, connection, bytesOf, close: () => { client.terminate(); httpServer.close(); } };
+  };
+
+  it('compresses from 1024 characters, or from the `threshold` an app gives', async () => {
+    const usual = await sending({});
+    expect(await usual.bytesOf('a'.repeat(1023))).toBeGreaterThan(1023);
+    expect(await usual.bytesOf('a'.repeat(1024))).toBeLessThan(100);
+    usual.close();
+    const every = await sending({ compression: { threshold: 0 } });
+    expect(await every.bytesOf('a'.repeat(500))).toBeLessThan(100);
+    every.close();
+  });
+
+  it('closes a connection nothing can be sent on, but not at the first sweep after', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { client, socket, connection, close } = await sending({ compression: false });
+      let isClosed = false;
+      client.on('close', () => (isClosed = true));
+      socket.pause();
+      connection.send('x'.repeat(30_000_000));
+      let isGone = false;
+      connection.onClose(() => (isGone = true));
+      const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+      vi.advanceTimersByTime(120_000);
+      await settled();
+      expect(isGone).toBe(false);
+      vi.advanceTimersByTime(120_000);
+      await vi.waitFor(() => expect(isGone).toBe(true));
+      expect(isClosed).toBe(false);
+      close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('the ws transport — the upgrade says where it came from', () => {
   it('hands moss the address at the other end of the socket and the request’s headers, by lowercase name', async () => {
     const handed: { peer?: string | null; headers?: Readonly<Record<string, unknown>> }[] = [];

@@ -54,7 +54,8 @@ export const actionsWithStoredLayouts = (definitions: Readonly<Record<string, Ac
     }
     const ref = actionLayoutRef(id);
     layouts[ref] = layout;
-    actions[id] = { ...definition, layout: { ref } };
+    // Frozen, as the definition is: nova reads a frozen document by its schema once.
+    actions[id] = Object.freeze({ ...definition, layout: Object.freeze({ ref }) });
   }
   return { actions: Object.freeze(actions), layouts: Object.freeze(layouts) };
 };

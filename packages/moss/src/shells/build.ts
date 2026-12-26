@@ -259,6 +259,7 @@ export const buildShell = async (host: HostState, asked: BuildRequest): Promise<
     draft: noDraft(),
     connections: new Set(),
     sentByCanvas: new Map(),
+    written: new Map(),
     deltaReady: new Set(),
     flushing: false,
     ended: false,

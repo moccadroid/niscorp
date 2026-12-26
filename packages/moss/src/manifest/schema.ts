@@ -174,6 +174,13 @@ export const freezeDeep = (data: unknown): void => {
   }
 };
 
+// Of a document read from rows, whose own objects may be somebody else's too.
+export const frozenCopy = <Document>(document: Document): Document => {
+  const copy = structuredClone(document);
+  freezeDeep(copy);
+  return copy;
+};
+
 export const receiveManifest = (app: NiscApp): void => {
   // The `satisfies` fails the build where the schema reads a field more
   // narrowly than `NiscApp` declares it, which would otherwise refuse a boot.

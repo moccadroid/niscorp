@@ -1,4 +1,4 @@
-import { canvasTreeOf } from '@niscorp/nova';
+import { canvasTreeOf, keptCanvasTreeOf } from '@niscorp/nova';
 import type { RenderNode } from '@niscorp/nova';
 import { encodeDelta, frameHash } from '../protocol';
 import type { ServerMessage } from '../protocol';
@@ -8,14 +8,17 @@ import type { ShellConnection } from './types';
 
 export const treeOf = (live: Live, canvasId: string): RenderNode[] => canvasTreeOf(live.shell, canvasId);
 
-const canvasMessage = (live: Live, canvasId: string): string => {
-  const message: ServerMessage = { type: 'render', canvas: canvasId, tree: treeOf(live, canvasId) };
-  return JSON.stringify(message);
-};
+const canvasMessage = (canvasId: string, tree: RenderNode[]): string => JSON.stringify({ type: 'render', canvas: canvasId, tree } satisfies ServerMessage);
 
+// Nova answers the tree it answered before while nothing on the canvas changed: it is not written out again.
 export const canvasMessageOf = (live: Live, canvasId: string): string | null => {
   try {
-    return canvasMessage(live, canvasId);
+    const tree = keptCanvasTreeOf(live.shell, canvasId);
+    const last = live.written.get(canvasId);
+    if (last !== undefined && last.tree === tree) return last.message;
+    const message = canvasMessage(canvasId, tree);
+    live.written.set(canvasId, { tree, message });
+    return message;
   } catch (error) {
     console.error(`[moss/shells] canvas "${canvasId}" failed to render — holding its last tree:`, error);
     return null;
@@ -48,6 +51,7 @@ const pass = (live: Live, delta: boolean): void => {
   const canvases = canvasesOf(live);
   for (const gone of [...live.sentByCanvas.keys()].filter((canvasId) => !canvases.includes(canvasId))) {
     live.sentByCanvas.delete(gone);
+    live.written.delete(gone);
     const empty = JSON.stringify({ type: 'render', canvas: gone, tree: [] } satisfies ServerMessage);
     for (const connection of live.connections) connection.send(empty);
   }
@@ -81,7 +85,8 @@ export const follow = (live: Live, delta: boolean): void => {
   const flush = (): void => {
     if (live.flushing) return;
     live.flushing = true;
-    queueMicrotask(() => {
+    // At the end of this turn of the event loop and not of this task: several reads answered in one turn are one frame.
+    setImmediate(() => {
       live.flushing = false;
       pass(live, delta);
       setTimeout(() => pass(live, delta), 0);

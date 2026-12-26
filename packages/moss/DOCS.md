@@ -96,7 +96,9 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   asked for again once a minute, with the scope and the roles of that moment: a
   screen left open follows the clock a minute late at most, and what a role no
   longer grants is delivered no more, at most that minute after the identity is
-  resolved again. Synchronous. `identity` is the record
+  resolved again. Where more than a hundred open reads are due at one moment they
+  are asked over up to half a minute, so with many people on it can be a minute
+  and a half. Synchronous. `identity` is the record
   `identity.resolve` answered: absent for nobody signed in, and in an app with
   no `identity` seam. What `scope` answers is merged over that record's
   `scope`, the values that are kept for the session.
@@ -411,6 +413,9 @@ phraseKeys?: PhraseKeys;                                         // which keys c
 - Returning `undefined` or `{}` is the **source language** and costs nothing: the
   pass returns the same tree object and the frame serializes to the bytes it
   always did.
+- **Freeze the book** (`Object.freeze(book)`). A canvas nothing changed on is not
+  drawn again, and a book that is not frozen could have changed: with one, every
+  canvas is drawn at every change of any.
 - `phraseKeys` is how an app names its own prose-bearing keys — nova's defaults
   plus, typically, a display-field suffix (`{ suffixes: ['_display'] }`) so the
   closed-set words a query manufactures are translatable without listing them.
@@ -947,7 +952,7 @@ type NiscRuntime = {
   identityIdleMs?: number;         // drop an unread identity record; default 30 min, `0` disables
   identityRevalidateMs?: number;   // resolve a kept identity record again once it is this old; default `sessionRevalidateMs`, or 60s; `0`: never by time
   shellFrameDelta?: boolean;       // send changed canvases as deltas; default off
-  socketCompression?: boolean | Record<string, unknown>;  // permessage-deflate; default on
+  socketCompression?: boolean | Record<string, unknown>;  // permessage-deflate; default on, 100 messages at one time, from 1024 characters
   socketMaxMessageBytes?: number;  // the largest message a connection may send; default 256 KiB
   operatorKey?: string;            // enables `/operator/*`; absent, every route there is 404
   operatorGate?: (c: Context, next: Next) => Response | void | Promise<Response | void>;
@@ -1164,9 +1169,13 @@ it does nothing else:
   `at_capacity` until one of those closes. People who are signed in go on
   being served.
 - A connection whose other end went away without closing — a phone killed, out
-  of battery, out of signal — keeps its place for at most a minute. The Node
+  of battery, out of signal — keeps its place for at most a minute, or some
+  three where screens were still on their way to it. The Node
   transport sends every connection the WebSocket protocol's own ping every 30
-  seconds, and closes one that has not answered the last one. A browser that is
+  seconds, and closes one that has not answered the last one. A ping waits
+  behind what is still to be sent on its connection, so the time counts from
+  when it left; one that cannot leave for three minutes counts as unanswered.
+  A browser that is
   awake answers it by itself, whatever its moss; one that is asleep (a phone
   that has put the page away) does not, and its connection is closed too. That
   close is like any other: the place is given back, a shell for nobody is
@@ -2707,7 +2716,7 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
   A shell logs a line once, however often it draws. After 100 different lines
   a shell logs no more. A reset builds another shell, which starts again.
 - **An open read that cannot be kept up to date is logged.** A
-  `refresh: 'reactive'` read is asked for again once a minute for each screen
+  `refresh: 'reactive'` read is asked for again about once a minute for each screen
   that has it open, and after a write that can have changed it (none of this
   while the shell sleeps). When that fails, the
   screen keeps what it shows, the read is tried again a minute later, and the
@@ -3025,7 +3034,15 @@ Roughly 3–4× on render trees. The cost is memory: about **260 KB resident per
 connection** at the `ws` defaults, against about 43 KB for the shell being
 served. Turn it off — or tune `zlibDeflateOptions.memLevel` / `windowBits`
 through the object form — when connection count matters more than bandwidth.
-An object is handed to `ws` verbatim; see its `perMessageDeflate` options.
+An object is handed to `ws`; see its `perMessageDeflate` options. Two of them
+moss fills in where the object does not:
+
+- **`concurrencyLimit`, 100.** `ws` compresses only so many messages at one time
+  for the whole process, 10 by its own default, and each takes a turn of the
+  event loop: when many people arrive at once, their messages wait for one
+  another and not for the processor. The first server or client of the process
+  that compresses sets the limit for all of them.
+- **`threshold`, 1024.** A message of fewer characters is sent as it is.
 
 The setting is the Node transport's, and the server's socket carries it there
 from the runtime: it applies under `serve`, `nisc start`, the dev plugin, and a

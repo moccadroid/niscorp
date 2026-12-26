@@ -5,7 +5,7 @@ import { isRecord } from '@niscorp/nova/reflect';
 import { depthRefusal, exceedsDepth } from '@niscorp/strata';
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import type { z } from 'zod';
-import { GENERATED_ID_PREFIX, layoutMisfits, layoutNameRefusal } from '../manifest';
+import { GENERATED_ID_PREFIX, frozenCopy, layoutMisfits, layoutNameRefusal } from '../manifest';
 import type { KitComponents } from '../manifest';
 import type { SavedVersion } from './saves';
 
@@ -100,7 +100,7 @@ export const generatedInForce = async (inForce: readonly SavedVersion[], checks:
     const kept: Record<string, Body> = {};
     for (const version of generatedIn(inForce, kind)) {
       const answered = version.unread !== undefined ? { refusal: version.unread } : await read(version.body, version.id, checks);
-      if ('body' in answered) kept[version.id] = answered.body;
+      if ('body' in answered) kept[version.id] = frozenCopy(answered.body);
       else if (whose !== undefined) console.error(`[moss] the ${kind} "${version.id}" ${whose} is left out: ${answered.refusal}`);
     }
     return kept;

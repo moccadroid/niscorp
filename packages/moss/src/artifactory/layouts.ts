@@ -4,7 +4,7 @@ import { isRecord } from '@niscorp/nova/reflect';
 import { depthRefusal, exceedsDepth } from '@niscorp/strata';
 import type { Upgrader } from '@niscorp/strata';
 import { z } from 'zod';
-import { actionOfLayoutRef, layoutMisfits, layoutNameRefusal } from '../manifest';
+import { actionOfLayoutRef, frozenCopy, layoutMisfits, layoutNameRefusal } from '../manifest';
 import type { KitComponents } from '../manifest';
 import type { SavedVersion } from './saves';
 
@@ -112,7 +112,7 @@ export const layoutsInUse = (inForce: readonly SavedVersion[], drawnFor: InUseFo
   const layouts: Record<string, LayoutNode> = {};
   for (const version of marked.values()) {
     const read = loaded(version, drawnFor);
-    if (read !== undefined) layouts[read.ref] = read.layout;
+    if (read !== undefined) layouts[read.ref] = frozenCopy(read.layout);
   }
   return layouts;
 };
