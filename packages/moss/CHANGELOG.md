@@ -1,5 +1,31 @@
 # @niscorp/moss
 
+## 0.11.6
+
+### Patch Changes
+
+- a90416c: The boot says which tables have no row rule, and which two roles of one person reach different rows.
+  - New, at most two lines in the log of a boot, in an app that has `behaviors`. One names the tables people hold that no behavior names, so that every row of them is theirs. The other names each two roles one person can wear whose row rules on a table differ: whoever has both is under the rules of one. Nothing is refused, and no row is read differently.
+  - A table that is open on purpose is said to be: `behaviors: { hours: { default: {} } }`. An empty `{}` closes the table.
+  - `verifyApp` answers the same as data, `rowRules: { open, clashes }`, so an app's own check can fail on a new one.
+  - Which setup sees a difference: an app whose check compares what a boot logs, or `verifyApp`'s `said`, with a fixed list.
+
+- bc39934: A request to the vex routes is read up to a size, and so is one to an integration.
+  - Before: `/api/vex` and `/api/<resource>/vex` read a body of any size, whoever sent it. One request of some 40 MB, made of very many small values, could end a server with 1 GB of memory, from somebody not signed in. A webhook (`/integrations/:id/hook/*`), which asks for no session either, was read into memory at any size.
+  - Now: a body over 1 MiB on the vex routes is answered `413`. `runtime.vexMaxRequestBytes` sets another number, and `Infinity` no limit. What the server asks itself is not limited, and neither is a route of the app's own.
+  - A webhook and a call through the integrations' proxy may send 50 MiB. `maxRequestBytes` of `createIntegrations` sets another number, or `Infinity`. That bounds one call and not how many come at once: 240 a minute for each integration, as before.
+  - Which setup needs a change: an app with a client that posts more than 1 MiB to a vex route over HTTP (a write of many rows, a file as text), or that does so itself with `server.request` or `server.fetch`. It sets `runtime.vexMaxRequestBytes`. An app whose integrations take more than 50 MiB in one call sets `maxRequestBytes`.
+
+- 1f8d2f8: Somebody with several roles reads under the same row rules whoever asked before them.
+  - Before: where two roles hold a table under different row rules and as many of them, the role listed first decides (vex DESIGN.md). Moss kept the compiled policy by the set of roles, whatever their order, so for `['member', 'teacher']` and `['teacher', 'member']` the first to ask after a start, a publish or a refresh decided for both.
+  - Now: it is kept by the roles in their order, and each has the rules of its own first role.
+  - Which setup sees a difference: an app where people hold the same two roles in different orders, and those roles have different rules, as many of them, over one table. Some of those people read other rows than they happened to. An app that reads a person's roles from its database gives that read an order (`sort`, `ORDER BY`): without one the roles can come back in another order when they are read again, and that person's rows then change with it, on an open screen too.
+
+- 1395fe0: New: `runtime.vexOverNetwork: false` closes the vex routes to requests from outside.
+  - `/api/vex` and `/api/<resource>/vex` are then answered `404` to everybody but the server itself (`401` where the token is nobody's). Screens, `session.wire`, followed reads, drawn pages and connected assistants work as before: the server asks for them.
+  - For an app whose shells run on the server and that nothing calls over HTTP. Left out, nothing changes: whoever is signed in can replay by name every entry whose tables their roles hold.
+  - Not for an app whose integrations call back with an `ik_` key, or that has a client of its own. Code of the app's that asks `/api/vex` with `server.request` or `server.fetch` uses `session.wire` or `server.executeAs`.
+
 ## 0.11.5
 
 ### Patch Changes

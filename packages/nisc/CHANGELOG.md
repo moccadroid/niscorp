@@ -1,5 +1,19 @@
 # @niscorp/nisc
 
+## 0.12.6
+
+### Patch Changes
+
+- Updated dependencies [a90416c]
+- Updated dependencies [5e34ff0]
+- Updated dependencies [a11973e]
+- Updated dependencies [bc39934]
+- Updated dependencies [1f8d2f8]
+- Updated dependencies [1395fe0]
+  - @niscorp/moss@0.11.6
+  - @niscorp/vex@0.7.3
+  - @niscorp/haptic@0.3.2
+
 ## 0.12.5
 
 ### Patch Changes
