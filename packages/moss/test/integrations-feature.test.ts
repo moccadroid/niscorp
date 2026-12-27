@@ -200,6 +200,13 @@ describe('createIntegrations — started with the seams', () => {
     expect(() => createIntegrations()).not.toThrow();
   });
 
+  it('a largest body that is not a number of bytes is refused where the feature is created', () => {
+    for (const maxRequestBytes of [Number.NaN, 1.5, 0, -1]) {
+      expect(() => createIntegrations({ maxRequestBytes })).toThrow(/`maxRequestBytes` of `createIntegrations`/);
+    }
+    expect(() => createIntegrations({ maxRequestBytes: Infinity })).not.toThrow();
+  });
+
   it('a signing seed that cannot be a key refuses the start, and so the boot', async () => {
     const { seams, said } = await world();
     await expect(createIntegrations({ signingSeed: 'consent-check-seed' }).start(seams)).rejects.toThrow(/signing seed.*decodes to 13 bytes.*`signingSeed` of `createIntegrations`/);

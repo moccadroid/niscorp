@@ -2136,16 +2136,17 @@ policy. Any method other than `GET`/`POST`/`PATCH`/`DELETE` answers 405.
 ### The endpoints
 
 - **`GET`** → discovery JSON: `vex` protocol version, description, the filtered
-  entities (fields, relations, row counts), the request body contract (the
-  three fingerprint postures), the protection summary (`protection:
-  "all"|"some"|"none"`, `locked`), the fingerprint overview (`[{ fingerprint,
-  kind, protected, schemaFresh, intent, createdAt, lastUsedAt, context,
-  shape|effect }]` — `context` is the derived, typed input signature; `effect`
-  summarizes a write), and the full DSL JSON Schema. A client or agent can read
-  this to learn how to call the resource — and exactly what each fingerprint
-  takes. Each is listed only where the policy it runs under lets it run.
-  Entities and read entries go by the policy a query there runs under: the
-  per-request policy when there is one, otherwise the engine's
+  entities (fields, relations, row counts — the database's estimate of the
+  whole table, left out where the policy reads the table under row rules), the
+  request body contract (the three fingerprint postures), the protection
+  summary (`protection: "all"|"some"|"none"`, `locked`), the fingerprint
+  overview (`[{ fingerprint, kind, protected, schemaFresh, intent, createdAt,
+  lastUsedAt, context, shape|effect }]` — `context` is the derived, typed input
+  signature; `effect` summarizes a write), and the full DSL JSON Schema. A
+  client or agent can read this to learn how to call the resource — and exactly
+  what each fingerprint takes. Each is listed only where the policy it runs
+  under lets it run. Entities and read entries go by the policy a query there
+  runs under: the per-request policy when there is one, otherwise the engine's
   (`createQueryEngine({ scope })`). A write entry goes by the policy its write
   runs under, `mutations.policy` (the per-request policy on an adapter with
   `getPolicy`).

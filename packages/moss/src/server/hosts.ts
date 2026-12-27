@@ -13,7 +13,7 @@ import type { NiscRuntime } from '../runtime';
 import { createShellHost } from '../shells';
 import type { OwnedShellHost, ShellHost, ShellHostConfig } from '../shells';
 import type { Env, MossServer } from './moss-server';
-import { sharedLookups } from './routes';
+import { ownRequestEnv, sharedLookups } from './routes';
 import type { SharedLookup } from './routes';
 
 export type ShellHostsDeps = {
@@ -166,9 +166,9 @@ export const createInternalWire =
       // Whichever spelling of the name the endpoint declared, the session's token replaces it.
       if (token !== null) headers.set('authorization', `Bearer ${token}`);
       const request = (live?: VexLive) => {
-        const env = live === undefined ? undefined : { [VEX_LIVE_ENV]: live };
+        const env = ownRequestEnv(live === undefined ? {} : { [VEX_LIVE_ENV]: live });
         // Without a token of the shell's own, each request may name another.
-        if (env !== undefined && token !== null) sharedLookups.set(env, lookup);
+        if (live !== undefined && token !== null) sharedLookups.set(env, lookup);
         return server.request(
           url,
           {

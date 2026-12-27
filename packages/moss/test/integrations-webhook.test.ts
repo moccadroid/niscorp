@@ -9,6 +9,7 @@ const door = (answer: () => Response = () => new Response('{"received":true}', {
   const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => answer());
   const mint = vi.fn(() => 'an-assertion');
   const routes = proxyRoutes({
+    maxRequestBytes: 1024,
     grantedActionIds: () => [],
     forward: createForwarder({
       find: async (id) => (id === 'pay' ? approved : undefined),
@@ -92,5 +93,38 @@ describe('the webhook door — what it keeps back, and how it serves the answer'
     for (const allowance of ['sandbox', 'allow-scripts', 'allow-forms', 'allow-popups', 'allow-top-navigation']) expect(policy.split(/\s+/)).toContain(allowance);
     expect(policy).not.toContain('allow-same-origin');
     expect(answered.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
+const chunked = (bytes: number): RequestInit => {
+  const init: RequestInit & { duplex: 'half' } = {
+    method: 'POST',
+    duplex: 'half',
+    body: new ReadableStream({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode('x'.repeat(bytes)));
+        controller.close();
+      },
+    }),
+  };
+  return init;
+};
+
+describe('the webhook door — a body over the limit', () => {
+  const said = (bytes: number): RequestInit => ({ method: 'POST', headers: { 'content-length': String(bytes) }, body: 'x'.repeat(bytes) });
+
+  it.each([['that says its length', said], ['that does not', chunked]])('%s is 413 and is not forwarded; one at the limit is', async (_how, body) => {
+    const { routes, sent } = door();
+    expect((await routes.request('/integrations/pay/hook/events', body(1025))).status).toBe(413);
+    expect(sent()).toHaveLength(0);
+    expect((await routes.request('/integrations/pay/hook/events', body(1024))).status).toBe(200);
+    expect(sent()[0]?.body).toBe('x'.repeat(1024));
+  });
+
+  it('for an integration nobody approved is the 404 it always was, and is not read', async () => {
+    const { routes } = door();
+    const request = new Request('http://app.example/integrations/other/hook/events', chunked(1025));
+    expect((await routes.request(request)).status).toBe(404);
+    expect(request.bodyUsed).toBe(false);
   });
 });

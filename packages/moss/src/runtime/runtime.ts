@@ -11,6 +11,8 @@ export type NiscRuntime = {
   cache?: CacheBackend;
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'> | undefined;
   vexRows?: LiveRowsConfig;
+  vexMaxRequestBytes?: number;
+  vexOverNetwork?: boolean;
   embed?: QueryEngineConfig['embed'];
   answerReadableRows?: boolean;
   checkMovedRows?: boolean;

@@ -26,7 +26,7 @@ export const resolvePolicyAtReachForRoles = (
 ): ScopePolicy => createScopePolicy(resolvePrincipal(app.charter, grants, roles, 'data'), app.behaviors ?? {}, reach);
 
 export type Policies = {
-  of: (who: Pick<ResolvedIdentity, 'memoKey' | 'roles'>) => ScopePolicy;
+  of: (who: Pick<ResolvedIdentity, 'roles'>) => ScopePolicy;
   atReach: (who: Pick<ResolvedIdentity, 'memoKey' | 'roles'>, reach: string) => ScopePolicy;
   drop: () => void;
 };
@@ -44,10 +44,12 @@ export const createPolicies = (config: {
 
   return {
     of: (who) => {
-      const hit = policies.get(who.memoKey);
+      // Not by `memoKey`, which sorts the roles: on a tie the merge keeps the rules of the role listed first.
+      const key = who.roles.join('\0');
+      const hit = policies.get(key);
       if (hit !== undefined) return hit;
       const compiled = resolvePolicyForRoles(governed, grants, who.roles);
-      policies.set(who.memoKey, compiled);
+      policies.set(key, compiled);
       return compiled;
     },
     atReach: (who, reach) => {

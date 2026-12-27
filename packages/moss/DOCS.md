@@ -932,6 +932,8 @@ type NiscRuntime = {
   cache?: CacheBackend;            // defaults to vex's postgres cache on `pool`
   vexConfig?: Omit<NonNullable<QueryEngineConfig['config']>, 'views' | 'viewExtensions'>;  // the query engine's settings (limits, read timeout); default vex's own
   vexRows?: LiveRowsConfig;        // the query engine's rows cache and followed reads (`ttlMs`, `changes`, bounds); default vex's own
+  vexMaxRequestBytes?: number;     // the largest body a request from outside may send to the vex routes; default 1 MiB, `Infinity` is no limit
+  vexOverNetwork?: boolean;        // `false`: the vex routes answer only what the server asks itself; default true
   embed?: (text: string, dimensions?: number) => Promise<number[]>;  // a text as a vector, for `semantic` filters; default none
   answerReadableRows?: boolean;    // a write on the vex surfaces answers only the rows the caller may read; default false
   checkMovedRows?: boolean;        // refuse a write that moves a row out of the caller's update rule; default true
@@ -990,6 +992,32 @@ followed, and so is every table while the database cannot be heard (a pooler in
 transaction mode does not pass notifications on): a change then shows within
 about a minute. `close()` ends the connection the engine listens on, and the
 promise it answers settles once that connection is closed.
+
+`vexMaxRequestBytes` is over `/api/vex` and `/api/<resource>/vex`, and over no
+other route: one of the app's own under `/api` keeps the limit the app gives
+it. A larger body is answered `413` (`request_too_large`) before it is read as
+JSON; a client still sending a much larger one may find the connection closed
+instead. What the server asks itself (a screen's endpoints, `session.wire`, a
+page as it is drawn) has no limit here. A request the app makes with
+`server.request` or `server.fetch` is one from outside. A body that middleware
+of a host's in front of the server has read already is the host's to limit.
+
+`vexOverNetwork: false` closes `/api/vex` and `/api/<resource>/vex` to every
+request from outside: each is answered `404`, a signed-in person's and the
+listing (`GET`) included (`401` where the token is nobody's, as on any path). Left open, whoever is signed in can replay by its
+name any entry whose tables their roles hold, also one no action of theirs
+calls. An app whose shells run on the server loses nothing: their endpoints,
+`session.wire`, a followed read, a page as it is drawn and an assistant's
+calls are asked by the server itself.
+
+- Not for an app something calls from outside: an integration's service with
+  its `ik_` key, a client of the app's own, a shell that runs in the browser.
+- The app's own code asks with `session.wire` or `server.executeAs`.
+  `server.request` and `server.fetch` make a request from outside, in a check
+  too.
+- It is no policy. What a person's own actions may ask, those they generated
+  included, is what their roles hold, under the row rules and an entry's
+  `reach`, as before.
 
 `embed` is vex's option of that name (vex DOCS, "Semantic search"): the app's
 function that turns a text into an embedding. A `semantic` filter sends the
@@ -2531,15 +2559,28 @@ app that resolves people through `identity`.
   `reads` vex's `view.reads`, is what the boot's lines on views read (with
   `behaviors`, for the row rules; moss's own rules on what was saved are
   added by a boot, not here); without it nothing is said of views. The
-  report is `{ errors, said, charter }`: `errors` is `{ check, detail }[]`,
+  report is `{ errors, said, charter, rowRules }`: `errors` is `{ check, detail }[]`,
   `check` one of `'actions'` (a definition nova's schema does not read),
   `'charter'`, `'functions'` (an action calls a function the app does not
   have, or its holders' charter does not grant), `'identity'` (an entry writes
   a column from a `$scope` value naming a key the behaviors bind, or
   `userId`), `'reach'` and `'variants'`; `said` is what a boot only says (a
-  chain of steps that never ends, a role that allows every function, and the
-  charter's `shape` warnings), and `charter` is the charter engine's whole
-  report. A boot refuses on `errors`. A running server answers for what is in
+  chain of steps that never ends, a role that allows every function, what
+  `rowRules` holds, and the charter's `shape` warnings), and `charter` is the
+  charter engine's whole report. `rowRules` is, for an app with `behaviors`,
+  what they leave open. `open` is each table people hold that no behavior
+  names, so that they read, update or delete any row their grant is for
+  (`{ table, roles }[]`). `clashes` is each two roles one person can wear whose
+  rules on a table differ, neither having all of the other's, so that whoever
+  has both is under those of one (`{ table, phase, roles }[]`, `phase` one of
+  `'read'`, `'update'` and `'delete'`). Counted are the roles `wearable` or
+  `assignments` name, and `public`; where they name none, every role for
+  `open`, and no `clashes`: who wears two roles is not known. A table that is
+  open on purpose is named so, `behaviors: { hours: { default: {} } }`; an
+  empty `{}` closes it. A view handed in `views` is not among them, since it
+  has lines of its own; without `views` it is taken for a table. A check of
+  the app's that fails on `rowRules.open` keeps a new table from going out
+  without a decision. A boot refuses on `errors`. A running server answers for what is in
   force with `server.charterReport()`. It verifies and does nothing else: what
   it is handed is not read by the manifest's schema and is not frozen.
 
@@ -3340,6 +3381,11 @@ vocabulary, and the app that has it defines it.
   `timeoutMs` ends a call, so an integration whose endpoint is slow by nature
   needs this raised as well; an answer that streams for longer than this is
   cut.
+- `maxRequestBytes: number` — the largest body a webhook, or a call through the
+  proxy, may send on to an integration. Default 50 MiB; `Infinity` is no
+  limit. A larger one is answered `413` and is not forwarded. Anything but a
+  whole number above 0, or `Infinity`, throws where `createIntegrations` is
+  called.
 
 An integration's id is lower-case letters, digits and hyphens, starting with a
 letter: it is a segment of every path the integration is served under and a

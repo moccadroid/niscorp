@@ -17,9 +17,13 @@ export type RouteDeps = {
   identity: Pick<Identity, 'resolve' | 'composeScope'>;
   running: Pick<RunningManifest, 'catalogFor'>;
   data: Pick<Data, 'routes'>;
+  vexMaxRequestBytes?: number;
+  vexOverNetwork?: boolean;
 };
 
-export const mountRoutes = (server: Hono<Env>, { app, session, credentials, identity, running, data }: RouteDeps): void => {
+const DEFAULT_VEX_MAX_REQUEST_BYTES = 1024 * 1024;
+
+export const mountRoutes = (server: Hono<Env>, { app, session, credentials, identity, running, data, vexMaxRequestBytes, vexOverNetwork }: RouteDeps): void => {
   server.use('*', authentication({ session, credentials, resolve: identity.resolve }));
 
   server.get('/catalog', (c) => {
@@ -42,6 +46,8 @@ export const mountRoutes = (server: Hono<Env>, { app, session, credentials, iden
         return callerScope(identity.composeScope(principal, resolved));
       },
       caller: (c) => c.get('resolved'),
+      ...(vexOverNetwork === false ? { answers: (c) => isOwnRequest(c.env) } : {}),
+      requestLimit: { maxBytes: vexMaxRequestBytes ?? DEFAULT_VEX_MAX_REQUEST_BYTES, appliesTo: (c) => !isOwnRequest(c.env) },
     }),
   );
 };
@@ -53,6 +59,18 @@ export type AuthenticationDeps = {
   credentials: readonly FeatureCredential[];
   resolve: Identity['resolve'];
 };
+
+// The envs of the requests the server makes to itself. One that is not here came
+// from outside, whatever host serves the app.
+const ownRequests = new WeakSet<object>();
+
+export const ownRequestEnv = (members: Record<string, unknown> = {}): Record<string, unknown> => {
+  const env = { ...members };
+  ownRequests.add(env);
+  return env;
+};
+
+export const isOwnRequest = (env: unknown): boolean => env instanceof Object && ownRequests.has(env);
 
 // What one shell's reads of one moment share: a screen that opens asks a dozen
 // things at once, all as the same person. It is found by the env of the

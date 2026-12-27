@@ -28,6 +28,18 @@ export const createServerWith = async (app: NiscApp, runtime: NiscRuntime, dataO
     );
   }
 
+  const largest = runtime.vexMaxRequestBytes;
+  if (largest !== undefined && !(largest === Infinity || (Number.isSafeInteger(largest) && largest > 0))) {
+    throw new Error(
+      `moss: \`runtime.vexMaxRequestBytes\` is ${String(largest)}. It is the largest body a request to the vex routes may send: ` +
+        'a whole number of bytes above 0, `Infinity` for no limit, or left out for 1 MiB.',
+    );
+  }
+
+  if (runtime.vexOverNetwork !== undefined && typeof runtime.vexOverNetwork !== 'boolean') {
+    throw new Error('moss: `runtime.vexOverNetwork` is `false`, and the vex routes answer only what the server asks itself, or `true` or left out, and they answer everybody.');
+  }
+
   const session = sessionVerifierOf(runtime);
   const revokeSessions = sessionRevokerOf(runtime);
 
@@ -142,7 +154,16 @@ const assemble = async ({ app, runtime, session: given, revokeSessions, data }: 
   // Filled by the features as they start, after this: its members are read
   // when they are used, not when they are handed on.
   const registered = emptyRegister();
-  mountRoutes(server, { app, session: lookUp, credentials: registered.credentials, identity, running, data });
+  mountRoutes(server, {
+    app,
+    session: lookUp,
+    credentials: registered.credentials,
+    identity,
+    running,
+    data,
+    ...(runtime.vexMaxRequestBytes !== undefined ? { vexMaxRequestBytes: runtime.vexMaxRequestBytes } : {}),
+    ...(runtime.vexOverNetwork !== undefined ? { vexOverNetwork: runtime.vexOverNetwork } : {}),
+  });
 
   const wire = createInternalWire(server);
   const hosts = buildShellHosts({

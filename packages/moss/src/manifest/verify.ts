@@ -10,6 +10,8 @@ import { z } from 'zod';
 import { isBinding } from '@niscorp/nova/i18n';
 import { GENERATED_ID_PREFIX, entriesOf, keptLayoutNameRefusal, wearableOf } from './app';
 import type { LayoutVariant, NiscApp } from './app';
+import { rowRulesOf, sayRowRules } from './row-rules';
+import type { RowRules } from './row-rules';
 
 export type ViewReads = { name: string; reads: readonly string[] };
 
@@ -28,6 +30,7 @@ export type ManifestCandidate = {
   profiles: ReadonlySet<string>;
   views?: readonly ViewReads[];
   behaviors?: ScopeBehaviors;
+  hasRowRules?: boolean;
 };
 
 export type ShippedManifest = Pick<NiscApp, 'charter' | 'actions' | 'layouts' | 'wearable' | 'assignments' | 'entries' | 'behaviors' | 'shell' | 'pages'>;
@@ -51,6 +54,7 @@ export const candidateOf = (
   entries: inForce.entries,
   profiles: scopeProfiles(shipped.behaviors ?? {}),
   behaviors: { ...shipped.behaviors, ...rowRules },
+  hasRowRules: Object.keys(shipped.behaviors ?? {}).length > 0,
   ...(views.length > 0 ? { views } : {}),
 });
 
@@ -253,8 +257,23 @@ export const verifyManifest = (candidate: ManifestCandidate): ManifestReport => 
   };
 };
 
-export const verifiedAtBoot = (candidate: ManifestCandidate): ManifestReport => {
+// An app that writes no row rules at all has every table open by design.
+const rowRulesIn = ({ charter, wearable, grants, behaviors, views, hasRowRules }: ManifestCandidate): RowRules =>
+  hasRowRules === true && behaviors !== undefined
+    ? rowRulesOf({ charter, wearable, grants, behaviors, viewNames: new Set((views ?? []).map((view) => view.name)) })
+    : { open: [], clashes: [] };
+
+export type AppReport = ManifestReport & { rowRules: RowRules };
+
+// Not part of `verifyManifest`, which every publish runs: no publish changes the charter or the behaviors.
+const verifyWithRowRules = (candidate: ManifestCandidate): AppReport => {
   const report = verifyManifest(candidate);
+  const rowRules = rowRulesIn(candidate);
+  return { ...report, said: [...report.said, ...sayRowRules(rowRules)], rowRules };
+};
+
+export const verifiedAtBoot = (candidate: ManifestCandidate): ManifestReport => {
+  const report = verifyWithRowRules(candidate);
   for (const line of report.said) console.error(`[moss] ${line}`);
   const refused = refusalOf(report, 'boot');
   if (refused !== undefined) throw new Error(refused);
@@ -276,8 +295,8 @@ export const charterOverFunctions = (
   };
 };
 
-export const verifyApp = (app: ShippedManifest, grants: readonly string[], views: readonly ViewReads[] = []): ManifestReport =>
-  verifyManifest(candidateOf(app, { actions: app.actions, entries: entriesOf(app) }, grants, views));
+export const verifyApp = (app: ShippedManifest, grants: readonly string[], views: readonly ViewReads[] = []): AppReport =>
+  verifyWithRowRules(candidateOf(app, { actions: app.actions, entries: entriesOf(app) }, grants, views));
 
 const HEADLINES = {
   boot: {
