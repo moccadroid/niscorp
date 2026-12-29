@@ -3883,12 +3883,12 @@ const photo: UploadKind = {
     const type = ['image/jpeg', 'image/png'].find((one) => one === file.type);
     if (type === undefined) throw new Error('It is no JPEG or PNG.');
     if (file.size > 15 * 1024 * 1024) throw new Error('It is larger than 15 MB.');
-    const { id, url } = await incoming.open({ ...file, type }, by.person);
+    const { id, url } = await incoming.open('photo', { ...file, type }, by.person);
     return { id, url, headers: { 'Content-Type': type }, until: inAnHour() };
   },
   finish: async (id, by) => {
     if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
-    const { photoId, name } = await incoming.take(id, by.person);
+    const { photoId, name } = await incoming.take('photo', id, by.person);
     return { thing: name, answer: `It is in the library as ${photoId}.` };
   },
 };
@@ -3900,9 +3900,10 @@ createAgents({ name, roles, uploads: { photo } });
   command for each, and `file_sent`, once it has sent them.
 - `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. `id` is a
   new one for each file. `url` is a whole address that does not end in a slash: https, or http on this machine (localhost, or a name
-  that ends in `.localhost` or `.test`). What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
+  that ends in `.localhost` or `.test`). What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed; its
+  `name` is no path.
 - `finish(id, by)` answers `{ thing, answer }`: the name of what it became, and what the agent is told, with the id its editors
-  take. It checks that the upload is this person's, and the file itself: its size, and its type by what is in it. An
+  take. It checks that the upload is this person's and was begun as this kind, and the file itself: its size, and its type by what is in it. An
   agent that heard no answer asks again: answer the same, and take it once. It is one change however often it is asked.
 - `by` is `{ person, agent, roles }`, `roles` being the agent's own, read again for each file. A connection that ended in the middle
   of a call has nothing more begun or finished. Every agent is told every kind: **the app refuses in `begin`
@@ -3911,6 +3912,7 @@ createAgents({ name, roles, uploads: { photo } });
   a short time. It can be a storage's signed address or a route of the app's own.
 - What was sent and never finished is the app's to delete. An upload is in the list of changes, its `editor` being `upload:` and the kind, and is not
   undone from there.
+- A call begins nothing more after 30 seconds, or once its answer is long; the agent is told how many are left.
 - Which assistants can send: ones that run commands on a machine that may reach the address. One that only chats cannot.
 
 ### What it changed, and undoing it

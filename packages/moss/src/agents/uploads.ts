@@ -24,13 +24,16 @@ export type UploadsDeps = {
 const MOST_FILES = 60;
 // Of a call's answer. An address can be thousands of characters long, and one that is cut off is lost with its place.
 const LONGEST_ANSWER = 40_000;
+// A client gives up on a call after a while, and then nothing of its answer is heard. What is begun is finished.
+const LONGEST_WAIT_MS = 30_000;
 // Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
+const isName = (text: string): boolean => !/[\\/]/.test(text) && text !== '.' && text !== '..';
 const isOneLine = (text: string): boolean => !/[\p{Cc}\u2028\u2029]/u.test(text);
 
 const TargetSchema = z.object({
   id: z.string().min(1),
   url: z.string().refine((url) => {
-    if (!URL.canParse(url)) return false;
+    if (/\s/.test(url) || !URL.canParse(url)) return false;
     const { protocol, hostname, pathname } = new URL(url);
     // curl puts the file's own name after an address that ends in a slash.
     return (protocol === 'https:' || (protocol === 'http:' && ON_THIS_MACHINE.test(hostname))) && !pathname.endsWith('/');
@@ -39,6 +42,7 @@ const TargetSchema = z.object({
   headers: z.record(z.string().regex(/^[\w-]+$/), z.string().regex(/^[^\r\n]*$/)).default({}),
   until: z.date(),
 });
+const UploadedSchema = z.object({ thing: z.string(), answer: z.string() });
 
 const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
@@ -47,7 +51,7 @@ const commandOf = ({ url, method, headers }: z.infer<typeof TargetSchema>): stri
     'curl --fail-with-body --globoff',
     `--request ${method}`,
     ...Object.entries(headers).map(([name, value]) => `--header ${quoted(`${name}: ${value}`)}`),
-    '--upload-file THE_FILE',
+    "--upload-file 'THE_FILE'",
     quoted(url),
   ].join(' ');
 
@@ -61,7 +65,7 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       files: z
         .array(
           z.object({
-            name: z.string().min(1).max(255).refine(isOneLine, 'is one line').describe('The name of the file, without its folder.'),
+            name: z.string().min(1).max(255).refine(isOneLine, 'is one line').refine(isName, 'is a name without its folder').describe('The name of the file, without its folder.'),
             type: z.string().min(1).max(255).refine(isOneLine, 'is one line').describe('Its media type, such as image/jpeg or application/pdf.'),
             size: z.number().int().positive().describe('Its exact size in bytes, as it is on the disk.'),
           }).strict(),
@@ -83,10 +87,11 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
   const each = async <One>(agent: Agent, all: readonly One[], work: (one: One, by: UploadBy) => Promise<string>): Promise<Content[]> => {
     const lines: string[] = [];
     let length = 0;
+    const began = Date.now();
     for (const [nth, one] of all.entries()) {
       const left = `The last ${String(all.length - nth)}: nothing was done.`;
-      if (length > LONGEST_ANSWER) {
-        lines.push(`${left} This answer is long enough: ask again for them.`);
+      if (length > LONGEST_ANSWER || Date.now() - began > LONGEST_WAIT_MS) {
+        lines.push(`${left} That is enough for one call: ask again for them.`);
         break;
       }
       const now = await resolveIdentity(agent.principal).catch((error: unknown) => {
@@ -120,6 +125,7 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       title: 'Send files',
       description:
         'Asks where to send files of the person’s: answers an address for each, or why it is not taken. Then send each file there yourself, with the command it gives or one like it, ' +
+        'its path quoted for the shell, ' +
         'and say so with file_sent: until then nothing is kept. It takes no contents of a file, only its name, type and size. Send only files the person means for this app. ' +
         'An address takes one file and is a secret: whoever has it can use it.',
       readOnly: false,
@@ -159,7 +165,12 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
           } catch (error) {
             return `${upload}: not kept. ${wordsOf(error)}`;
           }
-          return `${upload}: ${done.answer}${await record(agent, kind, upload, title, done.thing)}`;
+          const read = UploadedSchema.safeParse(done);
+          if (!read.success) {
+            console.error(`[moss:agents] uploads.${kind}.finish answered nothing that can be told:`, z.prettifyError(read.error));
+            return `${upload}: the app did not say what became of it. That is a fault of the app.`;
+          }
+          return `${upload}: ${read.data.answer}${await record(agent, kind, upload, title, read.data.thing)}`;
         });
       },
     },
