@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Replay } from '../feature';
-import { RegistrationSchema, allowsRedirect, isAppAddress, isLoopback, registeredId } from './clients';
+import { ON_THIS_MACHINE, RegistrationSchema, allowsRedirect, isAppAddress, isLoopback, registeredId } from './clients';
 import type { Clients, KnownClient } from './clients';
 import { ACCESS_MS, KEY_PREFIX, REFRESH_PREFIX, hashOf, rowsOf, secretOf } from './connections';
 import type { Connections, Tokens } from './connections';
@@ -88,7 +88,7 @@ export type OAuthDeps = {
 
 const originOf = (url: string): string => {
   const parsed = URL.canParse(url) ? new URL(url) : undefined;
-  if (parsed === undefined || (parsed.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|.+\.(localhost|test))$/.test(parsed.hostname))) {
+  if (parsed === undefined || (parsed.protocol !== 'https:' && !ON_THIS_MACHINE.test(parsed.hostname))) {
     throw new Error(
       `moss: the \`url\` of \`connect\` in \`createAgents\` is ${JSON.stringify(url)}. ` +
         `It is the address people open the app at, and is https anywhere but on this machine (localhost, or a name that ends in .localhost or .test).`,

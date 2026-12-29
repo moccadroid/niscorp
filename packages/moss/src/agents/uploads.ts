@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Changes } from './changes';
+import { ON_THIS_MACHINE } from './clients';
 import type { Agent } from './connections';
 import type { Content, Tool } from './tools';
 
@@ -25,7 +26,6 @@ const MOST_FILES = 60;
 const LONGEST_ANSWER = 40_000;
 // Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
 const ONE_LINE = /^[^\p{Cc}\u2028\u2029]+$/u;
-const ON_THIS_MACHINE = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/;
 
 const TargetSchema = z.object({
   id: z.string().min(1),

@@ -110,7 +110,7 @@ describe('files an agent sends', () => {
 
   it('are given no address that is none, and no header that is two, and the others keep theirs', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    for (const target of [{ url: 'javascript:alert(1)' }, { url: 'http://files.test/1' }, { url: 'https://files.test/1', headers: { 'x-a': 'b\r\nx-c: d' } }]) {
+    for (const target of [{ url: 'javascript:alert(1)' }, { url: 'http://files.example.com/1' }, { url: 'https://files.test/1', headers: { 'x-a': 'b\r\nx-c: d' } }]) {
       const good = papers().uploads.paper;
       const { uploads } = papers({ begin: async (file, by) => (file.name === 'bad.pdf' ? { id: 'up1', until: new Date(), ...target } : (good ?? never()).begin(file, by)) });
       const { server, agents } = await world({ uploads });

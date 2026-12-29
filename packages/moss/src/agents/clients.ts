@@ -91,6 +91,8 @@ export const fetchDocument: FetchDocument = (url) =>
     request.on('error', reject);
   });
 
+// Names nobody else can answer, so what is sent there needs no https.
+export const ON_THIS_MACHINE = /^(localhost|127\.0\.0\.1|.+\.(localhost|test))$/;
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 export const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
 
