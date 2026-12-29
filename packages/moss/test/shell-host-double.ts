@@ -1,5 +1,5 @@
 import type { ActionDefinition, FetchFn, LayoutNode } from '@niscorp/nova';
-import { shellComponents, shellWithStoredLayouts } from '../src/artifactory/artifacts';
+import { componentsNamedIn, shellComponents, shellWithStoredLayouts } from '../src/artifactory/artifacts';
 import { actionsWithStoredLayouts, definitionsFor } from '../src/artifactory/roles';
 import type { NiscApp, ShellManifest } from '../src/manifest';
 import { createShellHost } from '../src/shells';
@@ -38,7 +38,7 @@ export const hostConfig = (setup: HostSetup): ShellHostConfig => {
         roles: who.roles,
         scope: who.scope,
         actions: stored.actions,
-        components: shellComponents({ actions: actions(), layouts: app.layouts }, shell),
+        components: shellComponents(componentsNamedIn({ actions: actions(), layouts: app.layouts }), shell),
         ...named,
         // Its catalog is handed over, not read off the charter: so are the functions it may call, all of them.
         grantedFunctions: (names) => new Set(names),

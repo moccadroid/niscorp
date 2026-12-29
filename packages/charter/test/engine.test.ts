@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveRole, resolvePrincipal, resolveScoping, verifyCharter, CharterError, matchGlob } from '../src/index';
+import { resolveRole, resolvePrincipal, resolveScoping, verifyCharter, CharterError, matchAll, matchGlob } from '../src/index';
 import type { Charter } from '../src/index';
 
 const gids = ['a.one', 'a.two', 'b.one'];
@@ -317,5 +317,34 @@ describe('a role named only because every object answers to the name', () => {
 
   it('a scoping is read off a role the charter defines', () => {
     expect(resolveScoping({ r: { allow: ['*'], scoping: 'own' } }, 'toString')).toBeUndefined();
+  });
+});
+
+describe('a long list of ids is read once, and found the same', () => {
+  let seed = 3;
+  const under = (limit: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * limit);
+  };
+  const word = (): string => Array.from({ length: 1 + under(4) }, () => ['a', 'b', '.', '..'][under(4)] ?? 'a').join('');
+
+  it('the namespaces that are ids themselves: each with the first id below it, in the order of the ids', () => {
+    for (let round = 0; round < 2000; round += 1) {
+      const ids = Array.from({ length: 1 + under(8) }, word);
+      const expected = ids.flatMap((id) => {
+        const below = ids.find((other) => other.startsWith(`${id}.`));
+        return below === undefined ? [] : [`id "${id}" is a namespace of "${below}" — namespaces are never actions`];
+      });
+      const { errors } = verifyCharter({ all: ['*'] }, { actions: ids, data: [] });
+      expect(errors.map((error) => error.detail)).toEqual(expected);
+    }
+  });
+
+  it('what several patterns match is what each matches, in the order of the patterns', () => {
+    for (let round = 0; round < 2000; round += 1) {
+      const ids = Array.from({ length: under(8) }, word);
+      const patterns = Array.from({ length: under(4) }, () => (under(2) === 0 ? word() : `${word()}*${under(2) === 0 ? word() : ''}`));
+      expect([...matchAll(patterns, ids)]).toEqual([...new Set(patterns.flatMap((pattern) => ids.filter((id) => matchGlob(pattern, id))))]);
+    }
   });
 });

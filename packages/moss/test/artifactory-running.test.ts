@@ -4,7 +4,9 @@ import type { ActionDefinition } from '@niscorp/nova';
 import { createRunningManifest } from '../src/artifactory';
 import type { RunningManifest } from '../src/artifactory';
 import type { Pointer } from '../src/artifactory/generation';
+import { receiveManifest } from '../src/manifest';
 import type { ShellManifest } from '../src/manifest';
+import type { SavedVersion } from '../src/artifactory/saves';
 import type { RunningManifestConfig } from '../src/artifactory/running';
 import type { ShippedManifest } from '../src/manifest/verify';
 import { nobody } from './saved-double';
@@ -338,6 +340,61 @@ describe('what a set of roles has', () => {
 
     manifest.replace('bundles', { [desk.id]: { id: desk.id, layout: { component: 'Ledger' } } });
     expect(Object.keys(await componentsOf())).toContain('Ledger');
+  });
+
+  it('the actions are walked as often for sixty shells as for one, with what is published read and without', async () => {
+    const published: SavedVersion[] = [{ kind: 'fragment', id: 'sheet', save: 's1', createdAt: '2026-12-29T00:00:00Z', copiedFrom: null, body: { kind: 'fragment', id: 'sheet', layout: { component: 'Sheet' } } }];
+    const walksFor = async (count: number, versions: readonly SavedVersion[]): Promise<number> => {
+      let walks = 0;
+      const node = { component: 'Heading', children: 'Home' };
+      const layout = new Proxy(node, { ownKeys: (target) => ((walks += 1), Reflect.ownKeys(target)) });
+      const shells: ShellManifest[] = Array.from({ length: count }, (_, at) => ({ canvases: [{ id: `main${at}`, initial: 'home' }] }));
+      const shipped = { ...shippedApp(), actions: { home: { id: 'home', layout }, panel } };
+      receiveManifest(shipped);
+      const manifest = running(shipped, { shells, published: async () => versions });
+      await manifest.readPublished();
+      for (const shell of shells) await manifest.artifactsFor(shell, nobody(['public']));
+      return walks;
+    };
+    expect(await walksFor(60, [])).toBe(await walksFor(1, []));
+    expect(await walksFor(60, published)).toBe(await walksFor(1, published));
+  });
+});
+
+describe('an action that arrives under another of its id', () => {
+  const unread = { id: desk.id, triggers: 'none' } as unknown as ActionDefinition;
+
+  it.each([
+    ['one nova does not read', unread],
+    ['no object at all', null as unknown as ActionDefinition],
+  ])('%s: is refused once the set that covered it goes', (_, unread) => {
+    const manifest = running(shippedApp());
+    manifest.replace('b', { [grades.id]: grades });
+    manifest.replace('c', { [desk.id]: desk });
+    manifest.replace('b', { [desk.id]: unread });
+    expect(() => manifest.replace('c', {})).toThrow(/^Refresh refused — actions nova does not read:/);
+    expect(manifest.actions()[desk.id]).toBe(desk);
+  });
+
+  it('is said, and refuses a refresh, once what was published over it is withdrawn', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const version = { save: 's1', createdAt: '2026-12-29T00:00:00Z', copiedFrom: null };
+      let published: SavedVersion[] = [{ ...version, kind: 'action', id: desk.id, body: desk }];
+      const manifest = running(shippedApp(), { published: async () => published });
+      await manifest.readPublished();
+      expect(desk.id in manifest.actions()).toBe(true);
+      manifest.replace('b', { [desk.id]: unread });
+      published = [];
+      await manifest.readPublished();
+      expect(said.mock.calls.flat().join('\n')).toContain(`"${desk.id}" is not an action nova reads`);
+      const once = said.mock.calls.length;
+      await manifest.readPublished();
+      expect(said.mock.calls.length).toBeGreaterThan(once);
+      expect(() => manifest.refresh()).toThrow(/actions nova does not read/);
+    } finally {
+      said.mockRestore();
+    }
   });
 });
 

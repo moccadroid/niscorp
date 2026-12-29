@@ -8,7 +8,7 @@ import type { LyceumRuntime } from './runtime';
 const STATEMENT_TIMEOUT_MS = 5_000;
 
 export const postgresRuntime = async (databaseUrl: string): Promise<LyceumRuntime> => {
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 10, statement_timeout: STATEMENT_TIMEOUT_MS });
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 10, statement_timeout: STATEMENT_TIMEOUT_MS, options: '-c jit=off' });
   const app = createPgPool(pool, RAW_DATE_PARSERS);
   return {
     pool: app,

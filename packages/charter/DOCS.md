@@ -194,8 +194,9 @@ Given a role's resolved action ids (and, when the app governs layouts, its
 granted variant ids), return the cross-action wiring problems inside that
 closure. Supplied by the consumer that owns actions. Moss supplies its own
 whenever it verifies an app, at boot and in `verifyApp(app, grants)`: built on
-Nova's `auditAction`, it substitutes granted variants so the audit sees each
-role's effective definitions. Absent, every role's `issues` is empty.
+Nova's `auditAction`, it finds the steps that open an action the role is not
+granted. A layout opens none, so it reads neither the layouts nor the variants.
+With no auditor, every role's `issues` is empty.
 
 ### `VerifyReport`
 

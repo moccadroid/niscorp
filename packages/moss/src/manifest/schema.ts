@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ActionDefinitionSchema, ActionFragmentSchema, LayoutNodeSchema } from '@niscorp/nova';
+import type { ActionDefinition } from '@niscorp/nova';
 import { ConfigSchema } from '@niscorp/prism';
 import { SequenceSchema, depthRefusal, exceedsDepth } from '@niscorp/strata';
 import { MutationDefinitionSchema, QuerySchema, REFRESH_MODES, UpgradedColumnsSchema } from '@niscorp/vex';
@@ -172,6 +173,48 @@ export const freezeDeep = (data: unknown): void => {
     Object.freeze(value);
     for (const inner of Object.values(value)) pending.push(inner);
   }
+};
+
+// Hidden in every JSON schema that zod makes, as an action's `input` is. No check of an action reads it.
+const SCHEMA_MAKER = '~standard';
+
+const unchanging = new WeakSet<ActionDefinition>();
+
+// Whether nothing in it can ever read differently. `freezeDeep` leaves such
+// things behind: a class instance, a getter, what a hidden property holds.
+const isUnchanging = (definition: ActionDefinition): boolean => {
+  if (unchanging.has(definition)) return true;
+  const seen = new Set<object>();
+  const pending: unknown[] = [definition];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'function') return false;
+    if (typeof value !== 'object' || value === null || seen.has(value)) continue;
+    if (!Object.isFrozen(value) || !isData(value) || (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype)) return false;
+    seen.add(value);
+    for (const key of Reflect.ownKeys(value)) {
+      const property = Object.getOwnPropertyDescriptor(value, key);
+      if (property === undefined || !('value' in property)) return false;
+      if (key === SCHEMA_MAKER && !property.enumerable) continue;
+      pending.push(property.value);
+    }
+  }
+  unchanging.add(definition);
+  return true;
+};
+
+// Kept only where `find` was asked of the definition itself: that it cannot change does not say that any check has passed it.
+export const keptOfFrozen = <Found>(find: (definition: ActionDefinition) => Found): ((definition: ActionDefinition) => Found) => {
+  const kept = new WeakMap<ActionDefinition, { found: Found }>();
+  return (definition) => {
+    const known = kept.get(definition);
+    if (known !== undefined) return known.found;
+    const found = find(definition);
+    // The types rule out a definition that is no object; a set read from rows can still hold one.
+    if (typeof definition !== 'object' || definition === null) return found;
+    if (isUnchanging(definition)) kept.set(definition, { found });
+    return found;
+  };
 };
 
 // Of a document read from rows, whose own objects may be somebody else's too.

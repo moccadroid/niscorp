@@ -42,10 +42,9 @@ describe('an app’s views, in the manifest and the charter', () => {
 });
 
 describe('what the boot says of a view', () => {
-  it('a role granted a view and not a table under it is said, once for each table', () => {
+  it('a role granted a view and not a table under it is said, once for each view', () => {
     expect(saidAtBoot(site())).toEqual([
-      '[moss] public reads public_sessions, a view over class_sessions, which it is not granted.',
-      '[moss] public reads public_sessions, a view over teachers, which it is not granted.',
+      '[moss] public reads public_sessions, a view over class_sessions, teachers, which it is not granted.',
     ]);
   });
 

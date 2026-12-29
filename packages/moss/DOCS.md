@@ -245,6 +245,7 @@ reaction's `run` — and `features`. Absent `shell`, the app serves data only
   - **The boot says** where a role is granted a view and is not granted a table
     under it, so a review sees the new way to that table's rows: `[moss] public
     reads public_sessions, a view over class_sessions, which it is not granted.`
+    It is one line for a role and a view, and names every such table.
     It says too where a role reads both, the table under row rules and the
     view under none, in the role's own policy as the boot compiles it (its
     `scoping` profile, the app's `behaviors` and moss's own rules on what was
@@ -1105,7 +1106,11 @@ from a stub that trusts whatever it is shown, so the choice is in the log.
 `endpointTimeoutMs` is how long an endpoint call of a server shell waits for
 its reply before it fails to the action's `onError`. An endpoint that names a
 `timeoutMs` of its own waits that long instead. The build of a shell is
-bounded by this number alone.
+bounded by this number alone. A build waits for the app's code and for the
+database. While the process itself computes, one stretch counts as a second at
+most, however long it lasts, so one long computation does not by itself use up a
+limit of more than a second. In a process that is kept busy, a build that hangs
+is therefore given up later.
 
 `sessionRevalidateMs` is how often a live socket's token is asked about again:
 every minute when it is left out. With `session: 'sessions'` that pass runs
@@ -2648,7 +2653,7 @@ for (const error of report.errors) console.error(`${error.check}: ${error.detail
     Two first arrivals for one principal in the same moment are handed one
     shell: one is built.
     A build is bounded by `runtime.endpointTimeoutMs` (30 seconds when
-    unset). It runs the app's code (`identity`, `inputs`, `phrases`), and
+    unset; [`NiscRuntime`](#niscruntime) says what counts). It runs the app's code (`identity`, `inputs`, `phrases`), and
     code that hangs for one call costs that call: a build that has not
     landed by then fails, `session` and `snapshot` reject for whoever waited
     on it, and the next arrival builds afresh. What the app's code answers

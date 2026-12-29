@@ -1777,10 +1777,17 @@ own timestamp columns as `Date`s:
 import pg from 'pg';
 import { createPgPool, RAW_DATE_PARSERS } from '@niscorp/vex/pg';
 
-const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c jit=off' });
 const adapter = createPostgresAdapter({ pool: createPgPool(db, RAW_DATE_PARSERS) });
 const cache = createPostgresCache({ pool: createPgPool(db) });
 ```
+
+`options: '-c jit=off'` is worth having where the server's Postgres compiles
+queries (`SHOW jit` says `on`). Postgres compiles a query it guesses to be
+expensive each time it runs, and a read over a view with many joins or unions
+is guessed so on tables that are nearly empty: one was measured at 1.7 seconds
+of compiling for 10 milliseconds of reading. A pooler between the app and
+Postgres may refuse `options`; there, `ALTER ROLE <role> SET jit = off` does the same.
 
 `@niscorp/vex` and `@niscorp/vex/pglite` import no Node built-in, so a bundler
 builds them for a page with no alias and no polyfill. Vex's hashes are the same

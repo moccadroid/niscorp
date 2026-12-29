@@ -18,7 +18,7 @@ import {
 } from '../manifest';
 import type { DraftArtifact, KitComponents, ManifestCandidate, ManifestReport, SessionArtifacts, ShellManifest, ShippedManifest, ViewReads, WrittenFunctions } from '../manifest';
 import type { ShellArtifacts } from './artifacts';
-import { createComponentNames, shellComponents, shellWithStoredLayouts, slottedCanvases } from './artifacts';
+import { createComponentNames, shellWithStoredLayouts, slottedCanvases } from './artifacts';
 import { draftSaving, laidOver } from './draft';
 import { answeredRead, compiledRead, readsInForce, seedOf } from './reads';
 import type { ReadChecks, ReadSources, SavedRead } from './reads';
@@ -152,7 +152,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
 
   let report = verifiedAtBoot(candidate(inForce));
 
-  const components = createComponentNames((shell) => shellComponents({ actions: inForce, layouts: shipped.layouts }, shell));
+  const components = createComponentNames(() => ({ actions: inForce, layouts: shipped.layouts }));
 
   // Of two shells that list one component, what one of them says of its props is kept.
   const componentsOf = (shells: readonly ShellManifest[]): KitComponents => {

@@ -285,10 +285,10 @@ the engine exactly as it does for a viewer.
 `(grantedIds, layoutIds?) => string[]`. The verifier resolves each role's
 granted action set (and, when the app governs layouts, its granted variant ids)
 and hands them to the auditor; the consumer that *owns* actions supplies the
-check. Moss builds it from Nova's action audit and substitutes granted variants
-first, so the closure sees each role's *effective* definitions — a role that can
-reach a screen but not the screen it pushes to is a broken closure, and a
-variant's push targets are audited for exactly the roles that hold it. Charter
+check. Moss builds it from Nova's action audit, over the steps of the actions a
+role is granted: a role that can reach a screen but not the screen it pushes to
+is a broken closure. It takes no notice of the variant ids, because a variant is
+another layout, and a layout opens nothing. Charter
 never imports the auditor — the dependency points inward, so the package stays
 universe-blind even about *what a coherent closure means*.
 

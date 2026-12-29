@@ -655,6 +655,21 @@ describe('shells — a build is bounded by the endpoint timeout', () => {
       host.stop();
     }));
 
+  it('a build that the process itself computes for longer than the timeout is slow, and is served', async () => {
+    const { resolve } = ctx;
+    const busy = async (principal: string | null): ReturnType<typeof resolve> => {
+      await new Promise((next) => setTimeout(next, 5));
+      const until = Date.now() + 2_300;
+      while (Date.now() < until);
+      await new Promise((next) => setTimeout(next, 5));
+      return resolve(principal);
+    };
+    const host = standHost(hostConfig({ ...ctx, endpointTimeoutMs: 2_000, resolve: busy }));
+    const session = await host.session('t', 'usr_1');
+    expect(session.shell.getState().canvases['main']?.active).toBeDefined();
+    host.stop();
+  });
+
   it('a reset whose build never lands delays no later reset of that shell beyond the timeout, and nobody else’s at all', () =>
     clocked(async (pass) => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

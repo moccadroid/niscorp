@@ -1,6 +1,6 @@
-import { normalizeRole, resolvePrincipal, resolveScoping, verifyCharter } from '@niscorp/charter';
-import type { Charter, ClosureAuditor, VerifyReport } from '@niscorp/charter';
-import { ActionDefinitionSchema, auditAction, collectChannels } from '@niscorp/nova';
+import { normalizeRole, resolvePrincipal, resolveRole, resolveScoping, verifyCharter } from '@niscorp/charter';
+import type { Charter, ClosureAuditor, Section, VerifyReport } from '@niscorp/charter';
+import { ActionDefinitionSchema, auditAction } from '@niscorp/nova';
 import type { ActionDefinition, ActionFragment, LayoutNode } from '@niscorp/nova';
 import { chainCycles, isRecord, walkNodes } from '@niscorp/nova/reflect';
 import { depthRefusal, exceedsDepth } from '@niscorp/strata';
@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { isBinding } from '@niscorp/nova/i18n';
 import { GENERATED_ID_PREFIX, entriesOf, keptLayoutNameRefusal, wearableOf } from './app';
 import type { LayoutVariant, NiscApp } from './app';
+import { keptOfFrozen } from './schema';
 import { rowRulesOf, sayRowRules } from './row-rules';
 import type { RowRules } from './row-rules';
 
@@ -73,13 +74,18 @@ export type ManifestReport = {
   charter: VerifyReport;
 };
 
+const whyUnread = keptOfFrozen((definition) => {
+  if (exceedsDepth(definition)) return depthRefusal();
+  const parsed = ActionDefinitionSchema.safeParse(definition);
+  if (parsed.success) return undefined;
+  const first = parsed.error.issues[0];
+  return first === undefined ? 'no reason given' : `${first.path.join('.') || '(root)'}: ${first.message}`;
+});
+
 const unreadActions = (actions: ManifestCandidate['actions']): { id: string; why: string }[] =>
   Object.entries(actions).flatMap(([id, definition]) => {
-    if (exceedsDepth(definition)) return [{ id, why: depthRefusal() }];
-    const parsed = ActionDefinitionSchema.safeParse(definition);
-    if (parsed.success) return [];
-    const first = parsed.error.issues[0];
-    return [{ id, why: first === undefined ? 'no reason given' : `${first.path.join('.') || '(root)'}: ${first.message}` }];
+    const why = whyUnread(definition);
+    return why === undefined ? [] : [{ id, why }];
   });
 
 // A node that is `{ ref }` and nothing else names a layout. What a component keeps in its props is its own, a `ref` there too.
@@ -100,9 +106,11 @@ export const layoutNameRefusal = (layout: unknown): string | undefined => {
   return named === undefined ? undefined : `names the layout "${named}": ${keptLayoutNameRefusal(named)}`;
 };
 
+const refusedLayoutNameOf = keptOfFrozen((definition) => layoutNameRefusal(definition.layout));
+
 const layoutNameErrors = (actions: ManifestCandidate['actions']): string[] =>
   Object.entries(actions).flatMap(([id, definition]) => {
-    const refusal = layoutNameRefusal(definition.layout);
+    const refusal = refusedLayoutNameOf(definition);
     return refusal === undefined ? [] : [`"${id}" ${refusal}`];
   });
 
@@ -146,22 +154,28 @@ const combinationsOf = (candidate: Pick<ManifestCandidate, 'charter' | 'wearable
   return [...combinations.values()];
 };
 
+const heldOf = (charter: Charter, universe: readonly string[], section: Section): ((roles: readonly string[]) => ReadonlySet<string>) => {
+  const resolved = new Map<string, ReadonlySet<string>>();
+  return (roles) => new Set(roles.flatMap((role) => [...resolveRole(charter, universe, role, section, resolved)]));
+};
+
 // A function an action calls is one its wearer's roles grant, or the call fails when it is made.
 const functionGrantErrors = (candidate: Pick<ManifestCandidate, 'charter' | 'actions' | 'fragmentCalls' | 'wearable'>): string[] => {
   const errors = new Set<string>();
+  const calledBy = new Map(Object.entries(candidate.actions).map(([id, definition]) => [id, functionsCalledBy(definition).map((fn) => ({ by: `"${id}"`, fn }))]));
+  const calledByFragments = candidate.fragmentCalls.flatMap(({ id, calls }) => calls.map((fn) => ({ by: `the fragment "${id}", which any of them may wear`, fn })));
+  const actionsOf = heldOf(candidate.charter, [...calledBy.keys()], 'actions');
+  const functionsOf = heldOf(candidate.charter, [...new Set([...[...calledBy.values()].flat(), ...calledByFragments].map((call) => call.fn))], 'functions');
   for (const roles of combinationsOf(candidate)) {
     let actions: ReadonlySet<string>;
     try {
-      actions = resolvePrincipal(candidate.charter, Object.keys(candidate.actions), roles, 'actions');
+      actions = actionsOf(roles);
     } catch {
       continue;
     }
     if (actions.size === 0) continue;
-    const calls = [
-      ...[...actions].flatMap((id) => functionsCalledBy(candidate.actions[id] ?? {}).map((fn) => ({ by: `"${id}"`, fn }))),
-      ...candidate.fragmentCalls.flatMap(({ id, calls: fns }) => fns.map((fn) => ({ by: `the fragment "${id}", which any of them may wear`, fn }))),
-    ];
-    const granted = resolvePrincipal(candidate.charter, calls.map((call) => call.fn), roles, 'functions');
+    const calls = [...[...actions].flatMap((id) => calledBy.get(id) ?? []), ...calledByFragments];
+    const granted = functionsOf(roles);
     const who = roles.map((role) => `"${role}"`).join(', ');
     for (const call of calls) {
       if (!granted.has(call.fn)) errors.add(`${who} hold ${call.by}, which calls "${call.fn}": their functions do not grant it`);
@@ -207,11 +221,12 @@ const readsWidenedByViews = (candidate: Pick<ManifestCandidate, 'charter' | 'gra
     return views.flatMap((view) => {
       const throughView = readRulesOf(policy, view.name);
       if (throughView === undefined) return [];
-      return view.reads.flatMap((table) => {
-        const ofTable = readRulesOf(policy, table);
-        if (ofTable === undefined) return [`${role} reads ${view.name}, a view over ${table}, which it is not granted.`];
-        return ofTable.length > 0 && throughView.length === 0 ? [`${role} reads ${view.name}, a view over ${table}, without the row rules it reads ${table} under.`] : [];
-      });
+      const ungranted = view.reads.filter((table) => readRulesOf(policy, table) === undefined);
+      const unruled = throughView.length > 0 ? [] : view.reads.filter((table) => (readRulesOf(policy, table) ?? []).length > 0);
+      return [
+        ...(ungranted.length === 0 ? [] : [`${role} reads ${view.name}, a view over ${ungranted.join(', ')}, which it is not granted.`]),
+        ...(unruled.length === 0 ? [] : [`${role} reads ${view.name}, a view over ${unruled.join(', ')}, without the row rules it reads ${unruled.join(', ')} under.`]),
+      ];
     });
   });
 };
@@ -232,7 +247,7 @@ export const verifyManifest = (candidate: ManifestCandidate): ManifestReport => 
     read.charter,
     { actions: Object.keys(read.actions), data: read.grants, layouts: Object.keys(read.layouts) },
     read.wearable,
-    auditClosure(read.actions, read.layouts),
+    auditClosure(read.actions),
   );
   const found = (check: ManifestCheck, details: readonly string[]): ManifestReport['errors'] => details.map((detail) => ({ check, detail }));
   return {
@@ -391,31 +406,29 @@ export const withVariants = (
     return [[id, layout === undefined ? definition : { ...definition, layout }]];
   });
 
-export const auditClosure = (definitions: Record<string, ActionDefinition>, variants: Record<string, LayoutVariant> = {}): ClosureAuditor => {
-  return (grantedIds, layoutIds = []) => {
-    const granted = withVariants(definitions, grantedIds, variantLayouts(variants, layoutIds)).map(([, definition]) => definition);
-    const catalog = granted.map((definition) => ({ id: definition.id, input: definition.input ?? {} }));
-    const channels = [
-      ...new Set(
-        granted.flatMap((definition) => {
-          const found = collectChannels(definition);
-          return [...found.emits, ...found.listens];
-        }),
-      ),
-    ];
-    const issues: string[] = [];
-    for (const definition of granted) {
-      const audit = auditAction(definition, { catalog, channels });
-      if (audit.ok) continue;
-      for (const issue of audit.issues) {
-        // Only a push target outside the granted set is a closure break, and
-        // a template target is resolved at run time, so it is not one.
-        if (issue.includes('which is not in the catalog') && !issue.includes('{{')) issues.push(`${definition.id}: ${issue}`);
-      }
-    }
-    return issues;
+// What an action opens is in its steps, which no variant of its layout changes: without the layout, nova's audit reads those alone.
+const wiringOf = ({ id, triggers, lifecycle }: ActionDefinition): ActionDefinition => ({
+  id,
+  ...(triggers === undefined ? {} : { triggers }),
+  ...(lifecycle === undefined ? {} : { lifecycle }),
+});
+
+export const auditClosure =
+  (definitions: Readonly<Record<string, ActionDefinition>>): ClosureAuditor =>
+  (grantedIds) => {
+    const granted = grantedIds.flatMap((id) => {
+      const definition = definitions[id];
+      return definition === undefined ? [] : [wiringOf(definition)];
+    });
+    const catalog = granted.map(({ id }) => ({ id }));
+    // Only a push target outside the granted set is a closure break, and
+    // a template target is resolved at run time, so it is not one.
+    return granted.flatMap((wiring) =>
+      auditAction(wiring, { catalog })
+        .issues.filter((issue) => issue.includes('which is not in the catalog') && !issue.includes('{{'))
+        .map((issue) => `${wiring.id}: ${issue}`),
+    );
   };
-};
 
 export type KitComponents = ReadonlyMap<string, { propsSchema?: unknown }>;
 
