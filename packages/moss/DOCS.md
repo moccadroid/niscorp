@@ -3886,7 +3886,7 @@ const photo: UploadKind = {
   },
   finish: async (id, by) => {
     const { photoId, name } = await incoming.take(id, by.person);
-    return { thing: name, said: `It is in the library as ${photoId}.` };
+    return { thing: name, answer: `It is in the library as ${photoId}.` };
   },
 };
 
@@ -3897,7 +3897,7 @@ createAgents({ name, roles, uploads: { photo } });
   command for each, and `file_sent`, once it has sent them.
 - `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. What it throws is
   told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
-- `finish(id, by)` answers `{ thing, said, again? }`: the name of what it became, and what the agent is told, with the id its editors
+- `finish(id, by)` answers `{ thing, answer, again? }`: the name of what it became, and what the agent is told, with the id its editors
   take. It checks that the upload is this person's, and the file itself: its size, and its type by what is in it. An
   agent that heard no answer asks again: answer the same, with `again: true`, and it is one change.
 - `by` is `{ person, agent, roles }`, `roles` being the agent's own. Every agent is told every kind: **the app refuses in `begin`

@@ -7,7 +7,7 @@ export type UploadFile = { name: string; type: string; size: number };
 // `roles`: the agent's own, not the person's.
 export type UploadBy = { person: string; agent: string; roles: readonly string[] };
 export type UploadTarget = { id: string; url: string; method?: 'PUT' | 'POST'; headers?: Readonly<Record<string, string>>; until: Date };
-export type Uploaded = { thing: string; said: string; again?: boolean };
+export type Uploaded = { thing: string; answer: string; again?: boolean };
 export type UploadKind = {
   title: string;
   description: string;
@@ -123,7 +123,7 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
             return `${upload}: not kept. ${wordsOf(error)}`;
           }
           const note = done.again === true ? '' : await record(agent, kind, title, done.thing);
-          return `${upload}: ${done.said}${note}`;
+          return `${upload}: ${done.answer}${note}`;
         });
       },
     },

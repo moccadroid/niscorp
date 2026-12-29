@@ -27,7 +27,7 @@ const papers = (over: Partial<UploadKind> = {}): { kept: Kept; uploads: Record<s
           if (id !== 'up1') throw new Error('Nothing arrived for it.');
           const again = kept.finished.includes(id);
           kept.finished.push(id);
-          return { thing: 'Prices', said: 'kept as paper 7.', again };
+          return { thing: 'Prices', answer: 'kept as paper 7.', again };
         },
         ...over,
       },
