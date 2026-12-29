@@ -7,7 +7,7 @@ export type UploadFile = { name: string; type: string; size: number };
 // `roles`: the agent's own, not the person's.
 export type UploadBy = { person: string; agent: string; roles: readonly string[] };
 export type UploadTarget = { id: string; url: string; method?: 'PUT' | 'POST'; headers?: Readonly<Record<string, string>>; until: Date };
-export type Uploaded = { thing: string; answer: string; again?: boolean };
+export type Uploaded = { thing: string; answer: string };
 export type UploadKind = {
   title: string;
   description: string;
@@ -16,15 +16,23 @@ export type UploadKind = {
 };
 
 export type UploadsDeps = {
-  changes: Pick<Changes, 'record'>;
-  resolveIdentity: (principal: string) => Promise<{ roles: readonly string[] }>;
+  changes: Pick<Changes, 'recordOnce'>;
+  resolveIdentity: (principal: string) => Promise<{ roles: readonly string[]; actsFor?: string }>;
 };
 
 const MOST_FILES = 60;
+// Of a call's answer. An address can be thousands of characters long, and one that is cut off is lost with its place.
+const LONGEST_ANSWER = 40_000;
+// Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
+const ONE_LINE = /^[^\p{Cc}\u2028\u2029]+$/u;
+const ON_THIS_MACHINE = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/;
 
 const TargetSchema = z.object({
   id: z.string().min(1),
-  url: z.url({ protocol: /^https?$/ }),
+  url: z.url({ protocol: /^https?$/ }).refine((url) => {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'https:' || ON_THIS_MACHINE.test(hostname);
+  }, 'is https anywhere but on this machine'),
   method: z.enum(['PUT', 'POST']).default('PUT'),
   headers: z.record(z.string().regex(/^[\w-]+$/), z.string().regex(/^[^\r\n]*$/)).default({}),
   until: z.date(),
@@ -33,7 +41,13 @@ const TargetSchema = z.object({
 const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const commandOf = ({ url, method, headers }: z.infer<typeof TargetSchema>): string =>
-  ['curl --fail-with-body', `--request ${method}`, ...Object.entries(headers).map(([name, value]) => `--header ${quoted(`${name}: ${value}`)}`), '--upload-file THE_FILE', quoted(url)].join(' ');
+  [
+    'curl --fail-with-body --globoff',
+    `--request ${method}`,
+    ...Object.entries(headers).map(([name, value]) => `--header ${quoted(`${name}: ${value}`)}`),
+    '--upload-file THE_FILE',
+    quoted(url),
+  ].join(' ');
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -45,8 +59,8 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       files: z
         .array(
           z.object({
-            name: z.string().min(1).max(255).describe('The name of the file, without its folder.'),
-            type: z.string().min(1).max(255).describe('Its media type, such as image/jpeg or application/pdf.'),
+            name: z.string().max(255).regex(ONE_LINE).describe('The name of the file, without its folder.'),
+            type: z.string().max(255).regex(ONE_LINE).describe('Its media type, such as image/jpeg or application/pdf.'),
             size: z.number().int().positive().describe('Its exact size in bytes, as it is on the disk.'),
           }),
         )
@@ -61,17 +75,33 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
     if (kind === undefined) throw new Error(`Nothing takes "${id}" here.`);
     return kind;
   };
-  const byOf = async (agent: Agent): Promise<UploadBy> => ({ person: agent.person, agent: agent.principal, roles: (await resolveIdentity(agent.principal)).roles });
 
-  // One after another: an app counts what is sent against a limit, and one refused does not stop the others.
-  const each = async <One>(all: readonly One[], work: (one: One) => Promise<string>): Promise<Content[]> => {
+  // One after another: an app counts what is sent against a limit, and one refused does not stop the others. The roles are
+  // asked for each: between two of them a person can have ended the connection, or taken back what it was let.
+  const each = async <One>(agent: Agent, all: readonly One[], work: (one: One, by: UploadBy) => Promise<string>): Promise<Content[]> => {
     const lines: string[] = [];
-    for (const one of all) lines.push(await work(one));
+    let length = 0;
+    for (const [nth, one] of all.entries()) {
+      const left = `The last ${String(all.length - nth)}: nothing was done.`;
+      if (length > LONGEST_ANSWER) {
+        lines.push(`${left} This answer is long enough: ask again for them.`);
+        break;
+      }
+      const now = await resolveIdentity(agent.principal).catch(() => undefined);
+      if (now?.actsFor === undefined) {
+        lines.push(`${left} ${now === undefined ? 'The app did not answer: ask again for them.' : 'What you may do here was ended.'}`);
+        break;
+      }
+      const line = await work(one, { person: agent.person, agent: agent.principal, roles: now.roles });
+      lines.push(line);
+      length += line.length;
+    }
     return [{ type: 'text', text: lines.join('\n\n') }];
   };
 
-  const record = (agent: Agent, id: string, title: string, thing: string): Promise<string> =>
-    changes.record(agent, { editor: `upload:${id}`, title, thing, pressed: 'Upload', pressed_on: null, input: null, fields: [], is_new: true, made: null }).then(
+  // Each time it is asked: where the first answer was lost, or could not be kept as a change, the next one makes up for it.
+  const record = (agent: Agent, kind: string, upload: string, title: string, thing: string): Promise<string> =>
+    changes.recordOnce(agent, { editor: `upload:${kind}`, title, thing, pressed: 'Upload', pressed_on: null, input: null, fields: [], is_new: true, made: null }, upload).then(
       () => '',
       (error: unknown) => {
         console.error('[moss:agents] an upload of an agent could not be kept in its changes:', error);
@@ -92,16 +122,19 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       run: async (agent, input) => {
         const { kind, files } = Send.parse(input);
         const { begin } = kindOf(kind);
-        const by = await byOf(agent);
-        return each(files, async (file) => {
+        return each(agent, files, async (file, by) => {
           let given: UploadTarget;
           try {
             given = await begin(file, by);
           } catch (error) {
             return `${file.name}: not taken. ${wordsOf(error)}`;
           }
-          const target = TargetSchema.parse(given);
-          return `${file.name}: upload ${target.id}, until ${target.until.toISOString()}\n${commandOf(target)}`;
+          const target = TargetSchema.safeParse(given);
+          if (!target.success) {
+            console.error(`[moss:agents] uploads.${kind}.begin answered an address no file can be sent to:`, z.prettifyError(target.error));
+            return `${file.name}: not taken. The app has no address for it: that is a fault of the app, not of the file.`;
+          }
+          return `${file.name}: upload ${target.data.id}, until ${target.data.until.toISOString()}\n${commandOf(target.data)}`;
         });
       },
     },
@@ -114,16 +147,14 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       run: async (agent, input) => {
         const { kind, uploads } = Sent.parse(input);
         const { finish, title } = kindOf(kind);
-        const by = await byOf(agent);
-        return each(uploads, async (upload) => {
+        return each(agent, uploads, async (upload, by) => {
           let done: Uploaded;
           try {
             done = await finish(upload, by);
           } catch (error) {
             return `${upload}: not kept. ${wordsOf(error)}`;
           }
-          const note = done.again === true ? '' : await record(agent, kind, title, done.thing);
-          return `${upload}: ${done.answer}${note}`;
+          return `${upload}: ${done.answer}${await record(agent, kind, upload, title, done.thing)}`;
         });
       },
     },

@@ -3821,7 +3821,7 @@ agent. They act for the person signed in and refuse an agent of theirs.
 | `agents.undo` | `{ change }` | the change, undone |
 
 An `AgentChange` is `{ id, agent, editor, title, thing, pressed, isNew, fields, at, undoes, undone, stays }`: the agent's
-name (empty where the person undid something themselves), the editor's id and title, the first line of text in it (as a
+name (empty where the person undid something themselves), the editor's id and title (of a file it sent: `upload:<kind>`), the first line of text in it (as a
 rule, the thing's name), the button (empty for a choice that took effect at once), whether it was something new, `fields`
 as `{ label, before, after }` (a choice by its words), the change it undoes, whether it was undone, and `stays`: why it cannot be undone, in words,
 or null.
@@ -3880,11 +3880,14 @@ const photo: UploadKind = {
   description: 'A photo for the library, JPEG or PNG, up to 15 MB.', // told to the agent
   begin: async (file, by) => {
     if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
+    const type = ['image/jpeg', 'image/png'].find((one) => one === file.type);
+    if (type === undefined) throw new Error('It is no JPEG or PNG.');
     if (file.size > 15 * 1024 * 1024) throw new Error('It is larger than 15 MB.');
-    const { id, url } = await incoming.open(file, by.person);
-    return { id, url, headers: { 'Content-Type': file.type }, until: inAnHour() };
+    const { id, url } = await incoming.open({ ...file, type }, by.person);
+    return { id, url, headers: { 'Content-Type': type }, until: inAnHour() };
   },
   finish: async (id, by) => {
+    if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
     const { photoId, name } = await incoming.take(id, by.person);
     return { thing: name, answer: `It is in the library as ${photoId}.` };
   },
@@ -3895,16 +3898,18 @@ createAgents({ name, roles, uploads: { photo } });
 
 - With it the agent has two more tools: `send_file` (a kind, and the name, type and size of up to 60 files), which answers a
   command for each, and `file_sent`, once it has sent them.
-- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. What it throws is
-  told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
-- `finish(id, by)` answers `{ thing, answer, again? }`: the name of what it became, and what the agent is told, with the id its editors
+- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. `url` is https, or http on this
+  machine. What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
+- `finish(id, by)` answers `{ thing, answer }`: the name of what it became, and what the agent is told, with the id its editors
   take. It checks that the upload is this person's, and the file itself: its size, and its type by what is in it. An
-  agent that heard no answer asks again: answer the same, with `again: true`, and it is one change.
-- `by` is `{ person, agent, roles }`, `roles` being the agent's own. Every agent is told every kind: **the app refuses in `begin`
+  agent that heard no answer asks again: answer the same, and take it once. It is one change however often it is asked.
+- `by` is `{ person, agent, roles }`, `roles` being the agent's own, read again for each file. A connection that ended in the middle
+  of a call has nothing more begun or finished. Every agent is told every kind: **the app refuses in `begin`
   and in `finish` who may not**.
 - The address carries its own right to send, as the agent sends no key there. Make it good for one file, of that size, and for
   a short time. It can be a storage's signed address or a route of the app's own.
-- What was sent and never finished is the app's to delete. An upload is in the list of changes and is not undone from there.
+- What was sent and never finished is the app's to delete. An upload is in the list of changes, its `editor` being `upload:` and the kind, and is not
+  undone from there.
 - Which assistants can send: ones that run commands on a machine that may reach the address. One that only chats cannot.
 
 ### What it changed, and undoing it

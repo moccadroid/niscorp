@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Replay } from '../feature';
 import { keptSince, rowsOf } from './connections';
@@ -46,7 +46,9 @@ export type AgentChange = {
 };
 
 export type Changes = {
-  record: (agent: Agent, made: Made, undoes?: { change: string; id: string }) => Promise<void>;
+  record: (agent: Agent, made: Made, as?: { change: string | null; id: string }) => Promise<void>;
+  // One change for each `key` of its editor, however often it is asked for.
+  recordOnce: (agent: Agent, made: Made, key: string) => Promise<void>;
   // The newest 100 of a person's agents, or of one of them.
   list: (person: string, connection?: string) => Promise<AgentChange[]>;
   undo: (agent: Agent, id: string) => Promise<AgentChange>;
@@ -56,6 +58,12 @@ export type ChangesDeps = {
   replay: Replay;
   undo: Readonly<Record<string, UndoWays>> | undefined;
   putBack: (agent: Agent, change: Made) => Promise<PutBack>;
+};
+
+// The same id for the same words, in the form of a uuid.
+const idOf = (...words: readonly string[]): string => {
+  const hex = createHash('sha256').update(JSON.stringify(words)).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
 
 export const createChanges = ({ replay, undo: ways, putBack }: ChangesDeps): Changes => {
@@ -90,18 +98,18 @@ export const createChanges = ({ replay, undo: ways, putBack }: ChangesDeps): Cha
     return row === undefined || (agent.id !== null && row.connection !== agent.id) ? undefined : row;
   };
 
-  const record: Changes['record'] = async (agent, made, undoes) => {
+  const record: Changes['record'] = async (agent, made, as) => {
     const row = {
       ...made,
       pressed_on: storable(made.pressed_on),
       input: storable(made.input),
       fields: storable(made.fields),
       thing: storable(made.thing),
-      id: undoes?.id ?? randomUUID(),
+      id: as?.id ?? randomUUID(),
       connection: agent.id,
       person: agent.person,
       agent: agent.name,
-      undoes: undoes?.change ?? null,
+      undoes: as?.change ?? null,
       at: new Date().toISOString(),
     };
     // That something was changed is kept, whatever is wrong with what it was: nobody keeps a change out of the list.
@@ -111,8 +119,18 @@ export const createChanges = ({ replay, undo: ways, putBack }: ChangesDeps): Cha
     });
   };
 
+  const recordOnce: Changes['recordOnce'] = async (agent, made, key) => {
+    const id = idOf(agent.person, made.editor, key);
+    const isKept = async (): Promise<boolean> => rowsOf(await replay('agents/change', { id, person: agent.person })).length > 0;
+    if (await isKept()) return;
+    await record(agent, made, { change: null, id }).catch(async (error: unknown) => {
+      if (!(await isKept())) throw error;
+    });
+  };
+
   return {
     record,
+    recordOnce,
     list: async (person, connection) =>
       z
         .array(ChangeRow)
