@@ -4,7 +4,9 @@ import type { ActionDefinition } from '@niscorp/nova';
 import { createRunningManifest } from '../src/artifactory';
 import type { RunningManifest } from '../src/artifactory';
 import type { Pointer } from '../src/artifactory/generation';
+import { receiveManifest } from '../src/manifest';
 import type { ShellManifest } from '../src/manifest';
+import type { SavedVersion } from '../src/artifactory/saves';
 import type { RunningManifestConfig } from '../src/artifactory/running';
 import type { ShippedManifest } from '../src/manifest/verify';
 import { nobody } from './saved-double';
@@ -338,6 +340,24 @@ describe('what a set of roles has', () => {
 
     manifest.replace('bundles', { [desk.id]: { id: desk.id, layout: { component: 'Ledger' } } });
     expect(Object.keys(await componentsOf())).toContain('Ledger');
+  });
+
+  it('the actions are walked as often for sixty shells as for one, with what is published read and without', async () => {
+    const published: SavedVersion[] = [{ kind: 'fragment', id: 'sheet', save: 's1', createdAt: '2026-12-29T00:00:00Z', copiedFrom: null, body: { kind: 'fragment', id: 'sheet', layout: { component: 'Sheet' } } }];
+    const walksFor = async (count: number, versions: readonly SavedVersion[]): Promise<number> => {
+      let walks = 0;
+      const node = { component: 'Heading', children: 'Home' };
+      const layout = new Proxy(node, { ownKeys: (target) => ((walks += 1), Reflect.ownKeys(target)) });
+      const shells: ShellManifest[] = Array.from({ length: count }, (_, at) => ({ canvases: [{ id: `main${at}`, initial: 'home' }] }));
+      const shipped = { ...shippedApp(), actions: { home: { id: 'home', layout }, panel } };
+      receiveManifest(shipped);
+      const manifest = running(shipped, { shells, published: async () => versions });
+      await manifest.readPublished();
+      for (const shell of shells) await manifest.artifactsFor(shell, nobody(['public']));
+      return walks;
+    };
+    expect(await walksFor(60, [])).toBe(await walksFor(1, []));
+    expect(await walksFor(60, published)).toBe(await walksFor(1, published));
   });
 });
 

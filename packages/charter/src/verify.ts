@@ -53,13 +53,16 @@ export const verifyCharter = (
   }
 
   const leavesOnly = (universe: readonly string[], kind: string): void => {
-    for (const a of universe) {
-      for (const b of universe) {
-        if (b.startsWith(`${a}.`)) {
-          errors.push({ level: 'error', rule: 'leaves-only', detail: `id "${a}" is a namespace of "${b}" — namespaces are never ${kind}` });
-          break;
-        }
+    const firstUnder = new Map<string, string>();
+    for (const id of universe) {
+      for (let dot = id.indexOf('.'); dot >= 0; dot = id.indexOf('.', dot + 1)) {
+        const namespace = id.slice(0, dot);
+        if (!firstUnder.has(namespace)) firstUnder.set(namespace, id);
       }
+    }
+    for (const id of universe) {
+      const under = firstUnder.get(id);
+      if (under !== undefined) errors.push({ level: 'error', rule: 'leaves-only', detail: `id "${id}" is a namespace of "${under}" — namespaces are never ${kind}` });
     }
   };
   leavesOnly(actionUniverse, 'actions');

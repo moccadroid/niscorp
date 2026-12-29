@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { resolvePrincipal } from '@niscorp/charter';
+import type { Charter } from '@niscorp/charter';
 import { scopeGrants } from '@niscorp/vex';
 import type { ActionDefinition, LayoutNode } from '@niscorp/nova';
 import { candidateOf, refusalOf, verifyApp, verifyManifest } from '../src/manifest/verify';
 import type { ManifestCandidate, ShippedManifest } from '../src/manifest/verify';
+import { receiveManifest } from '../src/manifest';
 
 const home: ActionDefinition = {
   id: 'home',
@@ -299,5 +302,97 @@ describe('refusalOf — the sentence a refusal is thrown with', () => {
     const variants = verifyManifest({ ...coherent, layouts: broken.layouts });
     expect(refusalOf(variants, 'boot')).toBe('Layout variants are incoherent — refusing to serve:\n  layout variant "ghost.dense" reshapes unknown action "ghost"');
     expect(refusalOf(variants, 'refresh')).toBe('Refresh refused — layout variants incoherent:\n  layout variant "ghost.dense" reshapes unknown action "ghost"');
+  });
+});
+
+describe('verifyManifest — a function’s grants are read for each combination of roles as if it were the only one', () => {
+  let seed = 11;
+  const under = (limit: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * limit);
+  };
+  const some = (from: readonly string[]): string[] => from.filter(() => under(3) === 0);
+  const ROLES = ['public', 'member', 'teacher', 'owner', 'agent'];
+  const IDS = ['a.one', 'a.two', 'b.one', 'b.two', 'c'];
+  const FNS = ['pay.now', 'pay.later', 'mail', 'export'];
+  const section = (from: readonly string[], globs: readonly string[]): { allow: string[]; deny: string[] } => ({ allow: some([...from, ...globs, '*']), deny: some(from) });
+  const roleOf = (role: string): Charter[string] => {
+    // `ghost` is no role, and a role may be reached from itself: both are refused where they are resolved.
+    const composed = { extends: some([...ROLES, 'ghost']).filter((other) => other !== role && under(2) === 0), without: some(ROLES).filter((other) => other !== role && under(3) === 0) };
+    return { ...composed, actions: section(IDS, ['a.*', '*.one']), functions: section(FNS, ['pay.*']) };
+  };
+  const byCombination = ({ charter, actions, fragmentCalls, wearable }: ManifestCandidate): string[] => {
+    const errors = new Set<string>();
+    const combinations = new Map([...Object.keys(charter).map((role) => [role]), ...wearable, ['public']].map((roles) => [[...roles].sort().join('\0'), roles]));
+    for (const roles of combinations.values()) {
+      const held = ((): ReadonlySet<string> => {
+        try {
+          return resolvePrincipal(charter, Object.keys(actions), roles, 'actions');
+        } catch {
+          return new Set();
+        }
+      })();
+      if (held.size === 0) continue;
+      const calls = [
+        ...[...held].flatMap((id) => Object.values(actions[id]?.endpoints ?? {}).flatMap((endpoint) => ('fn' in endpoint ? [{ by: `"${id}"`, fn: endpoint.fn }] : []))),
+        ...fragmentCalls.flatMap(({ id, calls: fns }) => fns.map((fn) => ({ by: `the fragment "${id}", which any of them may wear`, fn }))),
+      ];
+      const granted = resolvePrincipal(charter, calls.map((call) => call.fn), roles, 'functions');
+      for (const { by, fn } of calls) {
+        if (!granted.has(fn)) errors.add(`${roles.map((role) => `"${role}"`).join(', ')} hold ${by}, which calls "${fn}": their functions do not grant it`);
+      }
+    }
+    return [...errors];
+  };
+
+  it('a thousand charters are refused for the same calls, in the same words and order', () => {
+    let found = 0;
+    for (let round = 0; round < 1000; round += 1) {
+      const candidate: ManifestCandidate = {
+        ...coherent,
+        charter: Object.fromEntries(ROLES.map((role) => [role, roleOf(role)])),
+        actions: Object.fromEntries(IDS.map((id) => [id, { id, endpoints: Object.fromEntries(some(FNS).map((fn) => [fn, { fn }])) }])),
+        fragmentCalls: [{ id: 'sheet', calls: some(FNS) }],
+        wearable: [some(ROLES), some(ROLES), ROLES].filter((roles) => roles.length > 0),
+      };
+      const errors = verifyManifest(candidate).errors.filter((error) => error.check === 'functions').map((error) => error.detail);
+      expect(errors).toEqual(byCombination(candidate));
+      found += errors.length;
+    }
+    expect(found).toBeGreaterThan(1000);
+  });
+});
+
+describe('verifyManifest — an action that was taken is not read again, and is found the same', () => {
+  const shipped = (): ShippedManifest => ({
+    charter: { public: { actions: ['home', 'loop'] }, admin: { actions: ['*'], functions: ['deals.export'] } },
+    actions: {
+      home: { ...home, layout: { component: 'Text', children: 'home' } },
+      'admin.panel': { ...panel, endpoints: { pay: { fn: 'pay.now' } } },
+      loop: { id: 'loop', triggers: [{ message: 'x', do: [{ emit: { channel: 'x' } }] }] },
+      kept: naming('action/home'),
+    },
+  });
+
+  it('the report of what was received is the report of the same app before', () => {
+    const app = shipped();
+    const before = verifyApp(app, []);
+    expect(before.errors.map((error) => error.check)).toEqual(['actions', 'functions']);
+    receiveManifest(app);
+    expect(verifyApp(app, [])).toEqual(before);
+    expect(verifyApp(app, [])).toEqual(before);
+  });
+
+  it('only that very object is known: a changed copy of it, and one that was not taken, are read each time', () => {
+    const app = shipped();
+    receiveManifest(app);
+    const { home: received } = app.actions;
+    const copy = { ...received, layout: { ref: 'frame' } } as ActionDefinition;
+    const errorsOf = (definition: ActionDefinition): string[] => verifyApp({ charter: { public: ['panel'] }, actions: { panel: definition } }, []).errors.map((error) => error.check);
+    expect(errorsOf({ ...copy, id: 'panel' })).toEqual(['actions']);
+    const changing: ActionDefinition = { id: 'panel' };
+    expect(errorsOf(changing)).toEqual([]);
+    Object.assign(changing, { triggers: 'none' });
+    expect(errorsOf(changing)).toEqual(['actions']);
   });
 });

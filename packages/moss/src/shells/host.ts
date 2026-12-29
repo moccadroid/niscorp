@@ -176,6 +176,26 @@ const adoptFor = (host: HostState, principal: string): void => {
 
 type Built = { live: Live; changes: number };
 
+const COUNTED_AT_ONCE_MS = 1000;
+
+// The time the process itself computes counts as one step at most, however long it lasts: a start on
+// a busy machine, or beside other shells' builds, is slow, and what hangs leaves the process idle.
+const afterWaiting = (limitMs: number, past: () => void): (() => void) => {
+  let left = limitMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = (): void => {
+    const step = Math.min(left, COUNTED_AT_ONCE_MS);
+    timer = setTimeout(() => {
+      left -= step;
+      if (left > 0) wait();
+      else past();
+    }, step);
+    timer.unref?.();
+  };
+  wait();
+  return () => clearTimeout(timer);
+};
+
 const buildLimitOf = (host: HostState): number => host.config.limits?.endpointTimeoutMs ?? DEFAULT_BUILD_TIMEOUT_MS;
 
 // Bounded, because a build runs app code, which can hang: past the limit
@@ -187,14 +207,13 @@ const build = (host: HostState, asked: Omit<BuildRequest, 'wanted'>, wanted: () 
   const limit = buildLimitOf(host);
   return new Promise((resolve, reject) => {
     let inTime = true;
-    const timer = setTimeout(() => {
+    const stop = afterWaiting(limit, () => {
       inTime = false;
       reject(new Error(`moss: the shell of ${asked.principal ?? 'nobody'} was not built within ${limit}ms.`));
-    }, limit);
-    timer.unref?.();
+    });
     buildShell(host, { ...asked, wanted: () => inTime && wanted() })
       .then((live) => resolve(live === undefined ? undefined : { live, changes }), reject)
-      .finally(() => clearTimeout(timer));
+      .finally(stop);
   });
 };
 

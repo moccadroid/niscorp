@@ -3,7 +3,7 @@ import type { ActionDefinition, ActionFragment, LayoutNode } from '@niscorp/nova
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import { isBinding } from '@niscorp/nova/i18n';
 import { componentsOf, isRecord, walkNodes } from '@niscorp/nova/reflect';
-import { FRAME_LAYOUT_REF, canvasLayoutRef } from '../manifest';
+import { FRAME_LAYOUT_REF, canvasLayoutRef, keptOfTaken } from '../manifest';
 import type { NiscApp, ShellCanvas, ShellManifest } from '../manifest';
 
 export type ShellArtifacts = {
@@ -68,10 +68,15 @@ export const slottedCanvases = (declared: readonly ShellCanvas[], layouts: reado
 
 type Contract = NonNullable<ShellManifest['components']>[string];
 
-export const shellComponents = (manifest: Pick<NiscApp, 'actions' | 'layouts'>, shell: ShellManifest): Readonly<Record<string, Contract>> => {
+const componentsOfAction = keptOfTaken((definition) => componentsOf(definition));
+
+export const componentsNamedIn = (manifest: Pick<NiscApp, 'actions' | 'layouts'>): ReadonlySet<string> =>
+  new Set([...Object.values(manifest.actions).flatMap((definition) => [...componentsOfAction(definition)]), ...componentsOf(manifest.layouts ?? {})]);
+
+export const shellComponents = (named: Iterable<string>, shell: ShellManifest): Readonly<Record<string, Contract>> => {
   // Nova's slot markers come from its default layouts, which the walk below never sees.
-  const names = new Set<string>([CANVAS_SLOT_NAME, ACTION_SLOT_NAME]);
-  for (const source of [manifest.actions, manifest.layouts ?? {}, shell.canvases, shell.layout ?? {}, shell.layoutStore ?? {}, shell.fragments ?? {}]) {
+  const names = new Set<string>([CANVAS_SLOT_NAME, ACTION_SLOT_NAME, ...named]);
+  for (const source of [shell.canvases, shell.layout ?? {}, shell.layoutStore ?? {}, shell.fragments ?? {}]) {
     for (const name of componentsOf(source)) names.add(name);
   }
   const contracts = shell.components ?? {};
@@ -80,18 +85,20 @@ export const shellComponents = (manifest: Pick<NiscApp, 'actions' | 'layouts'>, 
 };
 
 type ComponentNames = ReturnType<typeof shellComponents>;
-export const createComponentNames = (read: (shell: ShellManifest) => ComponentNames): { of: (shell: ShellManifest) => ComponentNames; drop: () => void } => {
+export const createComponentNames = (manifest: () => Pick<NiscApp, 'actions' | 'layouts'>): { of: (shell: ShellManifest) => ComponentNames; drop: () => void } => {
   let components = new WeakMap<ShellManifest, ComponentNames>();
+  let named: ReadonlySet<string> | undefined;
   return {
     of: (shell) => {
       const kept = components.get(shell);
       if (kept !== undefined) return kept;
-      const names = read(shell);
+      const names = shellComponents((named ??= componentsNamedIn(manifest())), shell);
       components.set(shell, names);
       return names;
     },
     drop: () => {
       components = new WeakMap();
+      named = undefined;
     },
   };
 };

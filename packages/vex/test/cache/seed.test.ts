@@ -134,3 +134,21 @@ describe('seedCache', () => {
     expect(writes()).toBe(2);
   });
 });
+
+describe('seedCache — entries that share a mapping', () => {
+  it('share what it compiles to; one with a mapping of its own, and one with none, have theirs', async () => {
+    const mapping = { $map: { over: { $ref: '$.result' }, as: 'row', body: { $var: 'row.name' } } };
+    const cache = createMemoryCache();
+    await seedCache(cache, [
+      { ...read, fingerprint: 'one', mapping },
+      { ...read, fingerprint: 'other', mapping },
+      { ...read, fingerprint: 'copy', mapping: structuredClone(mapping) },
+      { ...read, fingerprint: 'none' },
+    ]);
+    const irOf = async (key: string): Promise<OkCacheEntry['prismIr']> => ((await cache.get(key)) as OkCacheEntry).prismIr;
+    expect(await irOf('other')).toBe(await irOf('one'));
+    expect(await irOf('copy')).not.toBe(await irOf('one'));
+    expect((await irOf('copy'))?.meta.fingerprint).toBe((await irOf('one'))?.meta.fingerprint);
+    expect((await irOf('none'))?.core).toEqual({ $ref: '$.result' });
+  });
+});

@@ -12,20 +12,20 @@ import {
   functionsIn,
   functionsWarning,
   refusalOf,
+  takeActions,
   verifiedAtBoot,
   verifyManifest,
   withFragments,
 } from '../manifest';
 import type { DraftArtifact, KitComponents, ManifestCandidate, ManifestReport, SessionArtifacts, ShellManifest, ShippedManifest, ViewReads, WrittenFunctions } from '../manifest';
 import type { ShellArtifacts } from './artifacts';
-import { createComponentNames, shellComponents, shellWithStoredLayouts, slottedCanvases } from './artifacts';
+import { createComponentNames, shellWithStoredLayouts, slottedCanvases } from './artifacts';
 import { draftSaving, laidOver } from './draft';
 import { answeredRead, compiledRead, readsInForce, seedOf } from './reads';
 import type { ReadChecks, ReadSources, SavedRead } from './reads';
 import { compileEntries, createEntriesInForce } from './entries';
 import type { CompileRead } from './entries';
-import { createGeneration } from './generation';
-import type { Generation, Pointer } from './generation';
+import { createGeneration, type Generation, type Pointer } from './generation';
 import { catalogOfGenerated, generatedInForce } from './generated';
 import type { GeneratedChecks } from './generated';
 import { actionAtRef, layoutsInUse } from './layouts';
@@ -152,7 +152,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
 
   let report = verifiedAtBoot(candidate(inForce));
 
-  const components = createComponentNames((shell) => shellComponents({ actions: inForce, layouts: shipped.layouts }, shell));
+  const components = createComponentNames(() => ({ actions: inForce, layouts: shipped.layouts }));
 
   // Of two shells that list one component, what one of them says of its props is kept.
   const componentsOf = (shells: readonly ShellManifest[]): KitComponents => {
@@ -292,7 +292,8 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
     if (current !== undefined) return current;
     const read = (async () => {
       const versions = (await config.published?.()) ?? [];
-      await applyPublished(versions);
+      // With nothing published, what is in force is what was checked when it was taken.
+      if (versions.length > 0 || hasDefaults(defaults)) await applyPublished(versions);
       return versions;
     })();
     memo.keep(read);
@@ -307,7 +308,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
     const verified = verifyManifest(candidate(actions));
     const refusal = refusalOf(verified, 'refresh');
     if (refusal !== undefined) throw new Error(refusal);
-    for (const set of arrived.values()) freezeDeep(set);
+    for (const set of arrived.values()) takeActions(set);
     sets = next;
     inForce = actions;
     report = verified;

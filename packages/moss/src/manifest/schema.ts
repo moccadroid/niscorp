@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ActionDefinitionSchema, ActionFragmentSchema, LayoutNodeSchema } from '@niscorp/nova';
+import type { ActionDefinition } from '@niscorp/nova';
 import { ConfigSchema } from '@niscorp/prism';
 import { SequenceSchema, depthRefusal, exceedsDepth } from '@niscorp/strata';
 import { MutationDefinitionSchema, QuerySchema, REFRESH_MODES, UpgradedColumnsSchema } from '@niscorp/vex';
@@ -174,6 +175,32 @@ export const freezeDeep = (data: unknown): void => {
   }
 };
 
+const taken = new WeakSet<ActionDefinition>();
+
+// Only what nova's schema has read, and is frozen, is taken: it is not read again.
+const markTaken = (actions: Readonly<Record<string, ActionDefinition>>): void => {
+  for (const definition of Object.values(actions)) taken.add(definition);
+};
+
+export const takeActions = (actions: Readonly<Record<string, ActionDefinition>>): void => {
+  freezeDeep(actions);
+  markTaken(actions);
+};
+
+export const isTaken = (definition: ActionDefinition): boolean => taken.has(definition);
+
+// What is found of a taken action is found once: a start checks, and draws from, the same actions many times.
+export const keptOfTaken = <Found>(find: (definition: ActionDefinition) => Found): ((definition: ActionDefinition) => Found) => {
+  const kept = new WeakMap<ActionDefinition, { found: Found }>();
+  return (definition) => {
+    const known = kept.get(definition);
+    if (known !== undefined) return known.found;
+    const found = find(definition);
+    if (isTaken(definition)) kept.set(definition, { found });
+    return found;
+  };
+};
+
 // Of a document read from rows, whose own objects may be somebody else's too.
 export const frozenCopy = <Document>(document: Document): Document => {
   const copy = structuredClone(document);
@@ -187,4 +214,5 @@ export const receiveManifest = (app: NiscApp): void => {
   const misfits = manifestMisfits(app satisfies z.input<typeof ManifestSchema>);
   if (misfits.length > 0) throw new Error(['The manifest does not parse — refusing to serve:', ...misfits.map((misfit) => `  ${misfit}`)].join('\n'));
   freezeDeep(app);
+  markTaken(app.actions);
 };

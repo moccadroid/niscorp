@@ -1,4 +1,5 @@
 import { compile } from '@niscorp/prism';
+import type { CompiledIr } from '@niscorp/prism';
 import type { CacheBackend } from './cache.types.js';
 import type { Query } from '../schemas/query.schema.js';
 import type { MutationDefinition } from '../mutations/schema.js';
@@ -27,7 +28,19 @@ export type SeedMutation = {
 const same = (a: unknown, b: unknown): boolean =>
   a === undefined || b === undefined ? a === b : canonicalText(a) === canonicalText(b);
 
+// Seeded explicitly: an entry with no IR falls through to the LLM mapper on every replay.
+const IDENTITY = { $ref: '$.result' };
+
 export const seedCache = async (cache: CacheBackend, entries: readonly (SeedEntry | SeedMutation)[]): Promise<void> => {
+  // Entries that share a mapping share what it compiles to.
+  const compiled = new Map<unknown, CompiledIr>();
+  const compiledOf = async (mapping: unknown): Promise<CompiledIr> => {
+    const kept = compiled.get(mapping);
+    if (kept !== undefined) return kept;
+    const ir = await compile(mapping);
+    compiled.set(mapping, ir);
+    return ir;
+  };
   for (const entry of entries) {
     const existing = await cache.get(entry.fingerprint);
 
@@ -54,9 +67,7 @@ export const seedCache = async (cache: CacheBackend, entries: readonly (SeedEntr
       continue;
     }
 
-    // The identity is seeded explicitly: an entry with no IR falls through to
-    // the LLM mapper on every replay.
-    const prismIr = await compile(entry.mapping ?? { $ref: '$.result' });
+    const prismIr = await compiledOf(entry.mapping ?? IDENTITY);
     // The IR stamps its compile time, so it is compared by meta.fingerprint,
     // prism's hash of the compiled core.
     const current =
