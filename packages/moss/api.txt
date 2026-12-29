@@ -37,6 +37,11 @@
 ./agents Agents
 ./agents AgentsConfig
 ./agents ConnectedAgent
+./agents UploadBy
+./agents UploadFile
+./agents UploadKind
+./agents UploadTarget
+./agents Uploaded
 ./agents createAgents
 ./client DocumentSnapshot
 ./client Wire

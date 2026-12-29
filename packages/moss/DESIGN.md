@@ -263,7 +263,9 @@ write minted into tide as a fact, and `agents` (`@niscorp/moss/agents`), a
 person's own AI assistant using the app's editors. An agent is a terminal that
 reads text: it opens an action, fills in what is drawn and presses it, so what
 an editor checks and what the charter grants hold for it with nothing written
-twice, and no function has to be described to a model. It is a principal of its
+twice, and no function has to be described to a model. A file is the exception, as no
+terminal holds one: `uploads` has the app describe each kind it takes to the
+agent, and check for itself who may send it. It is a principal of its
 own that acts for a person (`identity`'s `addActing`): its roles are the
 feature's to answer, and its `userId` is the person's. A feature that needs something the seams do
 not offer does not reach for it: the seam is added to the module that owns

@@ -3790,6 +3790,7 @@ a counter there closes the editor each time it is read again. One whose person h
   app's screens show at a path of its own. With it, the agent can look at
   pictures that are on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see, nor
   what the agent may not: `roles` are its own, and a screen can show an address it has no right to.
+- `uploads` (optional): the kinds of file an agent may send, by a name of the app's own. See "Files it sends".
 - `asks` (optional): functions its editors call that change nothing. A press or a fill that runs any other function is
   kept as a change.
 - `undo` (optional), by the editor: `made: { id, input, press, editor? }`, how a new thing is
@@ -3820,7 +3821,7 @@ agent. They act for the person signed in and refuse an agent of theirs.
 | `agents.undo` | `{ change }` | the change, undone |
 
 An `AgentChange` is `{ id, agent, editor, title, thing, pressed, isNew, fields, at, undoes, undone, stays }`: the agent's
-name (empty where the person undid something themselves), the editor's id and title, the first line of text in it (as a
+name (empty where the person undid something themselves), the editor's id and title (of a file it sent: `upload:<kind>`), the first line of text in it (as a
 rule, the thing's name), the button (empty for a choice that took effect at once), whether it was something new, `fields`
 as `{ label, before, after }` (a choice by its words), the change it undoes, whether it was undone, and `stays`: why it cannot be undone, in words,
 or null.
@@ -3847,7 +3848,8 @@ put one in front where strangers reach the app.
 ### The tools
 
 `list_editors`, `list_reads`, `read`, `screen`, `open`, `look` and `changes`
-change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may.
+change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may, and so may `send_file` and `file_sent`, which are
+there only with `uploads`.
 
 **A screen** is answered as lines of text, each control with a number, under a name (`Screen 3fa9c1`). `fill` and
 `press` say the name with the numbers. One that is not the screen last shown does nothing: of two calls sent at once, the
@@ -3864,6 +3866,55 @@ A press that opens an action the agent is not granted says so.
 A component is read by its props: `label` or `title` names it, `options` are its choices, `on` or
 `checked` is a switch. One that holds several controls in one prop is shown and
 cannot be used.
+
+### Files it sends
+
+An agent sends no file until the app names what it takes. A file never passes through a call: the app hands out an address
+for each, the agent sends the file there itself, and the app looks at what came.
+
+```typescript
+import type { UploadKind } from '@niscorp/moss/agents';
+
+const photo: UploadKind = {
+  title: 'Photo', // what the list of changes calls it
+  description: 'A photo for the library, JPEG or PNG, up to 15 MB.', // told to the agent
+  begin: async (file, by) => {
+    if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
+    const type = ['image/jpeg', 'image/png'].find((one) => one === file.type);
+    if (type === undefined) throw new Error('It is no JPEG or PNG.');
+    if (file.size > 15 * 1024 * 1024) throw new Error('It is larger than 15 MB.');
+    const { id, url } = await incoming.open('photo', { ...file, type }, by.person);
+    return { id, url, headers: { 'Content-Type': type }, until: inAnHour() };
+  },
+  finish: async (id, by) => {
+    if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
+    const { photoId, name } = await incoming.take('photo', id, by.person);
+    return { thing: name, answer: `It is in the library as ${photoId}.` };
+  },
+};
+
+createAgents({ name, roles, uploads: { photo } });
+```
+
+- With it the agent has two more tools: `send_file` (a kind, and the name, type and size of up to 60 files), which answers a
+  command for each, and `file_sent`, once it has sent them.
+- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. `id` is a
+  new one for each file. `url` is a whole address that does not end in a slash: https, or http on this machine (localhost, or a name
+  that ends in `.localhost` or `.test`). What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed; its
+  `name` is no path.
+- `finish(id, by)` answers `{ thing, answer }`: the name of what it became, and what the agent is told, with the id its editors
+  take. It checks that the upload is this person's and was begun as this kind, and the file itself: its size, and its type by what is in it. An
+  agent that heard no answer asks again: answer the same, and take it once. It is one change however often it is asked.
+- `by` is `{ person, agent, roles }`, `roles` being the agent's own, read again for each file. A connection that ended in the middle
+  of a call has nothing more begun or finished. Every agent is told every kind: **the app refuses in `begin`
+  and in `finish` who may not**.
+- The address carries its own right to send, as the agent sends no key there. Make it good for one file, of that size, and for
+  a short time. It can be a storage's signed address or a route of the app's own.
+- What was sent and never finished is the app's to delete. An upload is in the list of changes, its `editor` being `upload:` and the kind, and is not
+  undone from there.
+- A call begins nothing more after 30 seconds, or once its answer is long, and ends where the app takes more
+  than 20 seconds over one; the agent is told what is left. What is begun goes on, so `finish` can be asked for a file again while it is still at it.
+- Which assistants can send: ones that run commands on a machine that may reach the address. One that only chats cannot.
 
 ### What it changed, and undoing it
 
