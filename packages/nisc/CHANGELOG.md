@@ -1,5 +1,14 @@
 # @niscorp/nisc
 
+## 0.12.8
+
+### Patch Changes
+
+- Updated dependencies [dff467d]
+  - @niscorp/moss@0.11.8
+  - @niscorp/charter@0.2.1
+  - @niscorp/vex@0.7.4
+
 ## 0.12.7
 
 ### Patch Changes
