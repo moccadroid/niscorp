@@ -6,6 +6,8 @@ import type { Changes } from './changes';
 import type { Agent, InnerTokens } from './connections';
 import type { Desk } from './desk';
 import { offeredReads, replayRead } from './reads';
+import { uploadTools } from './uploads';
+import type { UploadKind } from './uploads';
 
 export type Picture = { type: string; data: Uint8Array };
 // The bytes of a picture an app's screen shows at a path of the app's own, for the person whose agent asks.
@@ -18,6 +20,7 @@ export type ToolsDeps = Pick<FeatureSeams, 'wireOf' | 'resolveIdentity'> & {
   inner: InnerTokens;
   reads: readonly string[] | undefined;
   pictureOf: PictureOf | undefined;
+  uploads: Readonly<Record<string, UploadKind>> | undefined;
 };
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -230,5 +233,6 @@ export const createTools = (deps: ToolsDeps): readonly Tool[] => [
   ...readingTools(deps),
   ...deskTools(deps),
   ...(deps.pictureOf === undefined ? [] : [lookTool(deps, deps.pictureOf)]),
+  ...(deps.uploads === undefined ? [] : uploadTools(deps, deps.uploads)),
   ...changeTools(deps),
 ];

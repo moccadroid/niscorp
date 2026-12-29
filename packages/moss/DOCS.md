@@ -3790,6 +3790,7 @@ a counter there closes the editor each time it is read again. One whose person h
   app's screens show at a path of its own. With it, the agent can look at
   pictures that are on its screen (JPEG, PNG, WebP or GIF, up to 2 MB). Answer nothing the person may not see, nor
   what the agent may not: `roles` are its own, and a screen can show an address it has no right to.
+- `uploads` (optional): the kinds of file an agent may send, by a name of the app's own. See "Files it sends".
 - `asks` (optional): functions its editors call that change nothing. A press or a fill that runs any other function is
   kept as a change.
 - `undo` (optional), by the editor: `made: { id, input, press, editor? }`, how a new thing is
@@ -3847,7 +3848,8 @@ put one in front where strangers reach the app.
 ### The tools
 
 `list_editors`, `list_reads`, `read`, `screen`, `open`, `look` and `changes`
-change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may.
+change nothing and say so (`readOnlyHint`); `fill`, `press` and `undo` may, and so may `send_file` and `file_sent`, which are
+there only with `uploads`.
 
 **A screen** is answered as lines of text, each control with a number, under a name (`Screen 3fa9c1`). `fill` and
 `press` say the name with the numbers. One that is not the screen last shown does nothing: of two calls sent at once, the
@@ -3864,6 +3866,46 @@ A press that opens an action the agent is not granted says so.
 A component is read by its props: `label` or `title` names it, `options` are its choices, `on` or
 `checked` is a switch. One that holds several controls in one prop is shown and
 cannot be used.
+
+### Files it sends
+
+An agent sends no file until the app names what it takes. A file never passes through a call: the app hands out an address
+for each, the agent sends the file there itself, and the app looks at what came.
+
+```typescript
+import type { UploadKind } from '@niscorp/moss/agents';
+
+const photo: UploadKind = {
+  title: 'Photo', // what the list of changes calls it
+  description: 'A photo for the library, JPEG or PNG, up to 15 MB.', // told to the agent
+  begin: async (file, by) => {
+    if (!by.roles.includes('assistant')) throw new Error('Your connection may not add photos.');
+    if (file.size > 15 * 1024 * 1024) throw new Error('It is larger than 15 MB.');
+    const { id, url } = await incoming.open(file, by.person);
+    return { id, url, headers: { 'Content-Type': file.type }, until: inAnHour() };
+  },
+  finish: async (id, by) => {
+    const { photoId, name } = await incoming.take(id, by.person);
+    return { thing: name, said: `It is in the library as ${photoId}.` };
+  },
+};
+
+createAgents({ name, roles, uploads: { photo } });
+```
+
+- With it the agent has two more tools: `send_file` (a kind, and the name, type and size of up to 60 files), which answers a
+  command for each, and `file_sent`, once it has sent them.
+- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. What it throws is
+  told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
+- `finish(id, by)` answers `{ thing, said, again? }`: the name of what it became, and what the agent is told, with the id its editors
+  take. It checks that the upload is this person's, and the file itself: its size, and its type by what is in it. An
+  agent that heard no answer asks again: answer the same, with `again: true`, and it is one change.
+- `by` is `{ person, agent, roles }`, `roles` being the agent's own. Every agent is told every kind: **the app refuses in `begin`
+  and in `finish` who may not**.
+- The address carries its own right to send, as the agent sends no key there. Make it good for one file, of that size, and for
+  a short time. It can be a storage's signed address or a route of the app's own.
+- What was sent and never finished is the app's to delete. An upload is in the list of changes and is not undone from there.
+- Which assistants can send: ones that run commands on a machine that may reach the address. One that only chats cannot.
 
 ### What it changed, and undoing it
 
