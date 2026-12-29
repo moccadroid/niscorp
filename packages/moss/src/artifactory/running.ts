@@ -8,7 +8,7 @@ import {
   charterOverFunctions,
   entriesOf,
   entryMisfits,
-  freezeActions,
+  freezeDeep,
   functionsIn,
   functionsWarning,
   refusalOf,
@@ -29,7 +29,8 @@ import type { Generation, Pointer } from './generation';
 import { catalogOfGenerated, generatedInForce } from './generated';
 import type { GeneratedChecks } from './generated';
 import { actionAtRef, layoutsInUse } from './layouts';
-import { NO_DEFAULTS, checkedDefaults, createPublishedMemo, drawableIn, hasDefaults, type Defaults, type DefaultsChecks } from './published';
+import { NO_DEFAULTS, checkedDefaults, createPublishedMemo, drawableIn, hasDefaults } from './published';
+import type { Defaults, DefaultsChecks } from './published';
 import type { LayoutChecks } from './layouts';
 import { actionsWithStoredLayouts, createRoleMemo, narrowedBy } from './roles';
 import type { Catalog, CatalogFilter, StoredLayouts } from './roles';
@@ -275,11 +276,8 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
   });
   const applyPublished = async (versions: readonly SavedVersion[]): Promise<void> => {
     const over = sets;
-    const { passed, reads, verify } = await checkedDefaults(versions, defaultsChecks(), 'published for everybody');
+    const { passed, reads, verified } = await checkedDefaults(versions, defaultsChecks(), 'published for everybody');
     if (sets !== over) return applyPublished(versions);
-    // What is in force with nothing published was checked when it was taken.
-    if (versions.length === 0 && !hasDefaults(defaults)) return;
-    const verified = verify();
     const refusal = refusalOf(verified, 'boot');
     if (refusal !== undefined) memo.sayOnce(`[moss] what is published for everybody is left out, and the build’s copies stand: ${refusal}`);
     const next: Defaults = refusal === undefined ? { actions: passed.actions, fragments: passed.fragments, reads } : { ...NO_DEFAULTS, reads };
@@ -309,7 +307,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
     const verified = verifyManifest(candidate(actions));
     const refusal = refusalOf(verified, 'refresh');
     if (refusal !== undefined) throw new Error(refusal);
-    for (const set of arrived.values()) freezeActions(set);
+    for (const set of arrived.values()) freezeDeep(set);
     sets = next;
     inForce = actions;
     report = verified;
@@ -335,6 +333,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
     const verified = verifyManifest(candidate(inForce, entries.withSet(source, handed)));
     const refusal = refusalOf(verified, 'refresh');
     if (refusal !== undefined) throw new Error(refusal);
+    freezeDeep(handed);
     entries.takeSet(source, handed, compiled);
     report = verified;
     for (const listener of [...listeners]) tell(listener);
@@ -445,7 +444,7 @@ export const createRunningManifest = (config: RunningManifestConfig): RunningMan
           verify: async (versions, inForce) => {
             const kept = inForce.filter((current) => !versions.some((version) => version.kind === current.kind && version.id === current.id));
             const asked: SavedVersion[] = versions.map((version: Written) => ({ ...version, save: '', createdAt: '' }));
-            const refusal = refusalOf((await checkedDefaults([...kept, ...asked], defaultsChecks(), undefined)).verify(), 'publish');
+            const refusal = refusalOf((await checkedDefaults([...kept, ...asked], defaultsChecks(), undefined)).verified, 'publish');
             if (refusal !== undefined) throw new Error(refusal);
           },
         },

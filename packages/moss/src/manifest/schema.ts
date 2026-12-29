@@ -163,38 +163,56 @@ const isData = (value: object): boolean => {
   return made === Object.prototype || made === null;
 };
 
-// Answers whether all of it is data, and so frozen.
-export const freezeDeep = (data: unknown, seen: Set<object> = new Set()): boolean => {
-  let isAllData = true;
+export const freezeDeep = (data: unknown): void => {
+  const seen = new Set<object>();
   const pending: unknown[] = [data];
   while (pending.length > 0) {
     const value = pending.pop();
-    if (typeof value !== 'object' || value === null || seen.has(value)) continue;
-    if (!isData(value)) {
-      isAllData = false;
-      continue;
-    }
+    if (typeof value !== 'object' || value === null || !isData(value) || seen.has(value)) continue;
     seen.add(value);
     Object.freeze(value);
     for (const inner of Object.values(value)) pending.push(inner);
   }
-  return isAllData;
 };
+
+// Hidden in every JSON schema that zod makes, as an action's `input` is. No check of an action reads it.
+const SCHEMA_MAKER = '~standard';
 
 const unchanging = new WeakSet<ActionDefinition>();
 
-export const freezeActions = (actions: Readonly<Record<string, ActionDefinition>>, seen?: Set<object>): void => {
-  if (freezeDeep(actions, seen)) for (const definition of Object.values(actions)) unchanging.add(definition);
+// Whether nothing in it can ever read differently. `freezeDeep` leaves such
+// things behind: a class instance, a getter, what a hidden property holds.
+const isUnchanging = (definition: ActionDefinition): boolean => {
+  if (unchanging.has(definition)) return true;
+  const seen = new Set<object>();
+  const pending: unknown[] = [definition];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'function') return false;
+    if (typeof value !== 'object' || value === null || seen.has(value)) continue;
+    if (!Object.isFrozen(value) || !isData(value)) return false;
+    seen.add(value);
+    for (const key of Reflect.ownKeys(value)) {
+      const property = Object.getOwnPropertyDescriptor(value, key);
+      if (property === undefined || !('value' in property)) return false;
+      if (key === SCHEMA_MAKER && !property.enumerable) continue;
+      pending.push(property.value);
+    }
+  }
+  unchanging.add(definition);
+  return true;
 };
 
-// Kept only where `find` was asked of the frozen definition itself: that it is frozen does not say that any check has passed it.
+// Kept only where `find` was asked of the definition itself: that it cannot change does not say that any check has passed it.
 export const keptOfFrozen = <Found>(find: (definition: ActionDefinition) => Found): ((definition: ActionDefinition) => Found) => {
   const kept = new WeakMap<ActionDefinition, { found: Found }>();
   return (definition) => {
     const known = kept.get(definition);
     if (known !== undefined) return known.found;
     const found = find(definition);
-    if (unchanging.has(definition)) kept.set(definition, { found });
+    // The types rule out a definition that is no object; a set read from rows can still hold one.
+    if (typeof definition !== 'object' || definition === null) return found;
+    if (isUnchanging(definition)) kept.set(definition, { found });
     return found;
   };
 };
@@ -211,7 +229,5 @@ export const receiveManifest = (app: NiscApp): void => {
   // narrowly than `NiscApp` declares it, which would otherwise refuse a boot.
   const misfits = manifestMisfits(app satisfies z.input<typeof ManifestSchema>);
   if (misfits.length > 0) throw new Error(['The manifest does not parse — refusing to serve:', ...misfits.map((misfit) => `  ${misfit}`)].join('\n'));
-  const seen = new Set<object>();
-  freezeActions(app.actions, seen);
-  freezeDeep(app, seen);
+  freezeDeep(app);
 };

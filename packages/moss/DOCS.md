@@ -1108,8 +1108,9 @@ its reply before it fails to the action's `onError`. An endpoint that names a
 `timeoutMs` of its own waits that long instead. The build of a shell is
 bounded by this number alone. A build waits for the app's code and for the
 database. While the process itself computes, one stretch counts as a second at
-most, however long it lasts, so one long computation does not end a build. In a
-process that is kept busy, a build that hangs is therefore given up later.
+most, however long it lasts, so one long computation does not by itself use up a
+limit of more than a second. In a process that is kept busy, a build that hangs
+is therefore given up later.
 
 `sessionRevalidateMs` is how often a live socket's token is asked about again:
 every minute when it is left out. With `session: 'sessions'` that pass runs

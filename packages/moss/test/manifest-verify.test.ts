@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 import { resolvePrincipal } from '@niscorp/charter';
 import type { Charter } from '@niscorp/charter';
 import { scopeGrants } from '@niscorp/vex';
@@ -414,5 +415,39 @@ describe('verifyManifest — an action that was received is found the same as be
     delete (layout as Partial<Drawn>).component;
     layout.ref = 'frame';
     expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringContaining('names the layout "frame"')]);
+  });
+
+  it('nor is a getter, or what a hidden property holds, taken for something that stays', () => {
+    const now: { getter: object; hidden: Record<string, unknown> } = { getter: { component: 'Text' }, hidden: { component: 'Text' } };
+    const app: ShippedManifest = {
+      charter: { public: ['*'] },
+      actions: {
+        getter: { id: 'getter', get layout() { return now.getter as LayoutNode; } },
+        hidden: Object.defineProperty({ id: 'hidden' }, 'layout', { value: now.hidden }),
+      },
+    };
+    receiveManifest(app);
+    expect(verifyApp(app, []).errors).toEqual([]);
+    now.getter = { ref: 'frame' };
+    delete now.hidden['component'];
+    now.hidden['ref'] = 'frame';
+    expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringMatching(/getter.*names the layout "frame"/), expect.stringMatching(/hidden.*names the layout "frame"/)]);
+  });
+
+  it('one whose `input` is a JSON schema made by zod is read once', () => {
+    let reads = 0;
+    const layout = new Proxy({ component: 'Text' }, { get: (target, key) => ((reads += 1), Reflect.get(target, key)) });
+    const app: ShippedManifest = { charter: { public: ['panel'] }, actions: { panel: { id: 'panel', input: z.toJSONSchema(z.object({ id: z.string() })), layout } } };
+    receiveManifest(app);
+    verifyApp(app, []);
+    reads = 0;
+    verifyApp(app, []);
+    expect(reads).toBe(0);
+  });
+
+  it('one that is no object is refused in words, also under `__proto__`', () => {
+    const app: ShippedManifest = { charter: { public: ['home'] }, actions: JSON.parse('{"home":{"id":"home"},"__proto__":null}') };
+    receiveManifest(app);
+    expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringMatching(/^"__proto__" is not an action nova reads/)]);
   });
 });

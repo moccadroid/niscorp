@@ -364,7 +364,10 @@ describe('what a set of roles has', () => {
 describe('an action that arrives under another of its id', () => {
   const unread = { id: desk.id, triggers: 'none' } as unknown as ActionDefinition;
 
-  it('is refused once the set that covered it goes', () => {
+  it.each([
+    ['one nova does not read', unread],
+    ['no object at all', null as unknown as ActionDefinition],
+  ])('%s: is refused once the set that covered it goes', (_, unread) => {
     const manifest = running(shippedApp());
     manifest.replace('b', { [grades.id]: grades });
     manifest.replace('c', { [desk.id]: desk });
@@ -385,6 +388,9 @@ describe('an action that arrives under another of its id', () => {
       published = [];
       await manifest.readPublished();
       expect(said.mock.calls.flat().join('\n')).toContain(`"${desk.id}" is not an action nova reads`);
+      const once = said.mock.calls.length;
+      await manifest.readPublished();
+      expect(said.mock.calls.length).toBeGreaterThan(once);
       expect(() => manifest.refresh()).toThrow(/actions nova does not read/);
     } finally {
       said.mockRestore();
