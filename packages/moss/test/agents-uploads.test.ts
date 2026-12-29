@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { UploadBy, UploadFile, UploadKind } from '../src/agents';
+import type { Uploaded } from '../src/agents/uploads';
 import type { MossServer } from '../src';
 import { createChanges } from '../src/agents/changes';
 import { uploadTools } from '../src/agents/uploads';
@@ -139,15 +140,19 @@ describe('files an agent sends', () => {
     expect((await call('changes')).text.split('\n')).toHaveLength(2);
   });
 
-  it('that the app never answers for cost no other its answer', async () => {
-    const kinds = papers({ finish: (id) => (id === 'up2' ? new Promise(() => undefined) : Promise.resolve({ thing: id, answer: 'kept.' })) });
+  it('that the app is slow with cost no other its answer, and are listed once they are done', async () => {
+    const slow: { done: (made: Uploaded) => void } = { done: () => undefined };
+    const kinds = papers({ finish: (id) => (id === 'up2' ? new Promise((resolve) => (slow.done = resolve)) : Promise.resolve({ thing: id, answer: 'kept.' })) });
     const recordOnce = vi.fn(async (): Promise<undefined> => undefined);
     const tools = uploadTools({ changes: { recordOnce }, resolveIdentity: async () => ({ roles: ['agent'], actsFor: 'ada' }), waitMs: 30 }, kinds.uploads);
     const agent = { id: null, principal: 'agent:1', person: 'ada', name: 'Claude', options: [] };
     const said = await tools.find(({ name }) => name === 'file_sent')?.run(agent, { kind: 'paper', uploads: ['up1', 'up2', 'up3'] });
     expect(JSON.stringify(said)).toContain('up1: kept.');
     expect(JSON.stringify(said)).toContain('up2: the app is still at it');
-    expect(JSON.stringify(said)).toContain('up3: kept.');
+    expect(JSON.stringify(said)).toContain('The last 1: nothing was done.');
+    expect(recordOnce).toHaveBeenCalledTimes(1);
+    slow.done({ thing: 'up2', answer: 'kept.' });
+    await vi.waitFor(() => expect(recordOnce).toHaveBeenCalledTimes(2));
     recordOnce.mockImplementation(() => new Promise(() => undefined));
     const unlisted = await tools.find(({ name }) => name === 'file_sent')?.run(agent, { kind: 'paper', uploads: ['up1'] });
     expect(JSON.stringify(unlisted)).toContain('up1: kept. It could not be kept in the list of changes');

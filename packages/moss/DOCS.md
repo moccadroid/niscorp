@@ -3912,8 +3912,8 @@ createAgents({ name, roles, uploads: { photo } });
   a short time. It can be a storage's signed address or a route of the app's own.
 - What was sent and never finished is the app's to delete. An upload is in the list of changes, its `editor` being `upload:` and the kind, and is not
   undone from there.
-- A call begins nothing more after 30 seconds, or once its answer is long, and waits 20 seconds for each file; the agent is told
-  what is left. What is begun goes on, so `finish` can be asked for a file again while it is still at it.
+- A call begins nothing more after 30 seconds, or once its answer is long, and ends where the app takes more
+  than 20 seconds over one; the agent is told what is left. What is begun goes on, so `finish` can be asked for a file again while it is still at it.
 - Which assistants can send: ones that run commands on a machine that may reach the address. One that only chats cannot.
 
 ### What it changed, and undoing it

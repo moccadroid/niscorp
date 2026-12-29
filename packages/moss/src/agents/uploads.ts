@@ -30,6 +30,7 @@ const LONGEST_ANSWER = 40_000;
 const LONGEST_CALL_MS = 30_000;
 const WAIT_MS = 20_000;
 const NOT_YET = Symbol('not yet');
+const UNLISTED = ' It could not be kept in the list of changes: say file_sent for it again.';
 // Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
 const isName = (text: string): boolean => !/[\\/]/.test(text) && text !== '.' && text !== '..';
 const isOneLine = (text: string): boolean => !/[\p{Cc}\u2028\u2029]/u.test(text);
@@ -86,6 +87,8 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
     return kind;
   };
 
+  // `late`: the app is still at it. Nothing is begun beside it, or two of a call would be counted at once.
+  type Told = { line: string; late?: boolean };
   // Answered `late` where it is not done by then. It goes on all the same.
   const within = async <Done, Late>(until: number, work: Promise<Done>, late: Late): Promise<Done | Late> => {
     let timer: NodeJS.Timeout | undefined;
@@ -101,7 +104,7 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
 
   // One after another: an app counts what is sent against a limit, and one refused does not stop the others. The roles are
   // asked for each: between two of them a person can have ended the connection, or taken back what it was let.
-  const each = async <One>(agent: Agent, all: readonly One[], work: (one: One, by: UploadBy, until: number) => Promise<string>): Promise<Content[]> => {
+  const each = async <One>(agent: Agent, all: readonly One[], work: (one: One, by: UploadBy, until: number) => Promise<Told>): Promise<Content[]> => {
     const lines: string[] = [];
     let length = 0;
     const began = Date.now();
@@ -121,25 +124,27 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
         lines.push(`${left} ${now === undefined ? 'The app did not answer: ask again for them.' : 'What you may do here was ended.'}`);
         break;
       }
-      const line = await work(one, { person: agent.person, agent: agent.principal, roles: now.roles }, until);
+      const { line, late = false } = await work(one, { person: agent.person, agent: agent.principal, roles: now.roles }, until);
       lines.push(line);
       length += line.length;
+      if (late) {
+        const after = all.length - nth - 1;
+        if (after > 0) lines.push(`The last ${String(after)}: nothing was done. Ask again for them, without the one the app is still at.`);
+        break;
+      }
     }
     return [{ type: 'text', text: lines.join('\n\n') }];
   };
 
   // Each time it is asked: where the first answer was lost, or could not be kept as a change, the next one makes up for it.
-  const record = (agent: Agent, kind: string, upload: string, title: string, thing: string, until: number): Promise<string> => {
-    const missing = ' It could not be kept in the list of changes: say file_sent for it again.';
-    const done = changes.recordOnce(agent, { editor: `upload:${kind}`, title, thing, pressed: 'Upload', pressed_on: null, input: null, fields: [], is_new: true, made: null }, upload).then(
+  const record = (agent: Agent, kind: string, upload: string, title: string, thing: string): Promise<string> =>
+    changes.recordOnce(agent, { editor: `upload:${kind}`, title, thing, pressed: 'Upload', pressed_on: null, input: null, fields: [], is_new: true, made: null }, upload).then(
       () => '',
       (error: unknown) => {
         console.error('[moss:agents] an upload of an agent could not be kept in its changes:', error);
-        return missing;
+        return UNLISTED;
       },
     );
-    return within(until, done, missing);
-  };
 
   return [
     {
@@ -160,15 +165,15 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
           try {
             given = await within(until, begin(file, by), undefined);
           } catch (error) {
-            return `${file.name}: not taken. ${wordsOf(error)}`;
+            return { line: `${file.name}: not taken. ${wordsOf(error)}` };
           }
-          if (given === undefined) return `${file.name}: not taken. The app has not answered: ask for it again, after the others.`;
+          if (given === undefined) return { line: `${file.name}: the app has not answered yet. Ask for a new address for it later.`, late: true };
           const target = TargetSchema.safeParse(given);
           if (!target.success) {
             console.error(`[moss:agents] uploads.${kind}.begin answered an address no file can be sent to:`, z.prettifyError(target.error));
-            return `${file.name}: not taken. The app has no address for it: that is a fault of the app, not of the file.`;
+            return { line: `${file.name}: not taken. The app has no address for it: that is a fault of the app, not of the file.` };
           }
-          return `${file.name}: upload ${target.data.id}, until ${target.data.until.toISOString()}\n${commandOf(target.data)}`;
+          return { line: `${file.name}: upload ${target.data.id}, until ${target.data.until.toISOString()}\n${commandOf(target.data)}` };
         });
       },
     },
@@ -182,21 +187,25 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
         const { kind, uploads } = Sent.parse(input);
         const { finish, title } = kindOf(kind);
         return each(agent, uploads, async (upload, by, until) => {
-          let done: Uploaded | typeof NOT_YET;
-          try {
-            done = await within(until, finish(upload, by), NOT_YET);
-          } catch (error) {
-            return `${upload}: not kept. ${wordsOf(error)}`;
-          }
-          if (done === NOT_YET) return `${upload}: the app is still at it, and what becomes of it is not known. Ask for it again, after the others.`;
-          const read = UploadedSchema.safeParse(done);
-          if (!read.success) {
+          // Listed whenever it is done, also after the call has answered.
+          const listed = finish(upload, by).then((done) => {
+            const read = UploadedSchema.safeParse(done);
+            if (read.success) return { line: `${upload}: ${read.data.answer}`, recorded: record(agent, kind, upload, title, read.data.thing) };
             console.error(`[moss:agents] uploads.${kind}.finish answered nothing that can be told:`, z.prettifyError(read.error));
-            // Taken all the same: a change the person must be able to see.
             const { data } = z.object({ thing: z.string() }).safeParse(done);
-            return `${upload}: the app did not say what became of it. That is a fault of the app.${await record(agent, kind, upload, title, data?.thing ?? '', until)}`;
+            return {
+              line: `${upload}: the app did not say what became of it. That is a fault of the app.`,
+              // Taken all the same: a change the person must be able to see.
+              recorded: record(agent, kind, upload, title, data?.thing ?? ''),
+            };
+          });
+          try {
+            const told = await within(until, listed, NOT_YET);
+            if (told === NOT_YET) return { line: `${upload}: the app is still at it, and what becomes of it is not known. Say file_sent for it again later.`, late: true };
+            return { line: `${told.line}${await within(until, told.recorded, UNLISTED)}` };
+          } catch (error) {
+            return { line: `${upload}: not kept. ${wordsOf(error)}` };
           }
-          return `${upload}: ${read.data.answer}${await record(agent, kind, upload, title, read.data.thing, until)}`;
         });
       },
     },
