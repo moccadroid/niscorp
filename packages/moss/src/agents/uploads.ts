@@ -161,13 +161,13 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
         const { kind, files } = Send.parse(input);
         const { begin } = kindOf(kind);
         return each(agent, files, async (file, by, until) => {
-          let given: UploadTarget | undefined;
+          let given: UploadTarget | typeof NOT_YET;
           try {
-            given = await within(until, begin(file, by), undefined);
+            given = await within(until, begin(file, by), NOT_YET);
           } catch (error) {
             return { line: `${file.name}: not taken. ${wordsOf(error)}` };
           }
-          if (given === undefined) return { line: `${file.name}: the app has not answered yet. Ask for a new address for it later.`, late: true };
+          if (given === NOT_YET) return { line: `${file.name}: the app has not answered yet. Ask for a new address for it later.`, late: true };
           const target = TargetSchema.safeParse(given);
           if (!target.success) {
             console.error(`[moss:agents] uploads.${kind}.begin answered an address no file can be sent to:`, z.prettifyError(target.error));
@@ -188,7 +188,7 @@ export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: Uplo
         const { finish, title } = kindOf(kind);
         return each(agent, uploads, async (upload, by, until) => {
           // Listed whenever it is done, also after the call has answered.
-          const listed = finish(upload, by).then((done) => {
+          const listed = (async () => finish(upload, by))().then((done) => {
             const read = UploadedSchema.safeParse(done);
             if (read.success) return { line: `${upload}: ${read.data.answer}`, recorded: record(agent, kind, upload, title, read.data.thing) };
             console.error(`[moss:agents] uploads.${kind}.finish answered nothing that can be told:`, z.prettifyError(read.error));

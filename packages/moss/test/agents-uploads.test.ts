@@ -132,11 +132,14 @@ describe('files an agent sends', () => {
   it('are told one by one, where the app says nothing of one', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const silent: { thing: string; answer: string } = JSON.parse('{"thing":"b"}');
-    const { uploads } = papers({ finish: async (id) => (id === 'up2' ? silent : { thing: 'a', answer: 'kept.' }) });
+    const refuse = (): never => {
+      throw new Error('Not for you.');
+    };
+    const { uploads } = papers({ finish: (id) => (id === 'up0' ? refuse() : Promise.resolve(id === 'up2' ? silent : { thing: 'a', answer: 'kept.' })) });
     const { server, agents } = await world({ uploads });
     const call = caller(server, (await agents.connect({ person: 'ada', name: 'Claude' })).key);
-    const { text } = await call('file_sent', { kind: 'paper', uploads: ['up1', 'up2'] });
-    expect(text).toBe('up1: kept.\n\nup2: the app did not say what became of it. That is a fault of the app.');
+    const { text } = await call('file_sent', { kind: 'paper', uploads: ['up0', 'up1', 'up2'] });
+    expect(text).toBe('up0: not kept. Not for you.\n\nup1: kept.\n\nup2: the app did not say what became of it. That is a fault of the app.');
     expect((await call('changes')).text.split('\n')).toHaveLength(2);
   });
 
@@ -184,6 +187,18 @@ describe('files an agent sends', () => {
     const { text } = await call('file_sent', { kind: 'paper', uploads: ['up1', 'up2', 'up3'] });
     expect(text).toContain('up2: kept.');
     expect(text).toContain('The last 1: nothing was done.');
+  });
+
+  it('get their addresses where the app answers nothing for one of them', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const nothing = vi.fn<UploadKind['begin']>();
+    const good = papers().uploads.paper?.begin ?? nothing;
+    const { uploads } = papers({ begin: (file, by) => (file.name === 'bad.pdf' ? nothing : good)(file, by) });
+    const { server, agents } = await world({ uploads });
+    const call = caller(server, (await agents.connect({ person: 'ada', name: 'Claude' })).key);
+    const { text } = await call('send_file', { kind: 'paper', files: [{ ...aPaper, name: 'bad.pdf' }, aPaper] });
+    expect(text).toContain('bad.pdf: not taken. The app has no address for it');
+    expect(text).toContain('curl');
   });
 
   it('may go to this machine without https', async () => {
