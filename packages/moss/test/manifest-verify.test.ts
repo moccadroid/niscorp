@@ -434,6 +434,23 @@ describe('verifyManifest — an action that was received is found the same as be
     expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringMatching(/getter.*names the layout "frame"/), expect.stringMatching(/hidden.*names the layout "frame"/)]);
   });
 
+  it('nor is an array of a class of its own', () => {
+    let row: LayoutNode = { component: 'Text' };
+    class Rows extends Array<LayoutNode> {
+      override flatMap<Out>(each: (node: LayoutNode, at: number, rows: LayoutNode[]) => Out | readonly Out[]): Out[] {
+        return [row].flatMap(each);
+      }
+      override *[Symbol.iterator](): ArrayIterator<LayoutNode> {
+        yield row;
+      }
+    }
+    const app: ShippedManifest = { charter: { public: ['panel'] }, actions: { panel: { id: 'panel', layout: { component: 'Box', children: new Rows() } } } };
+    receiveManifest(app);
+    expect(verifyApp(app, []).errors).toEqual([]);
+    row = { ref: 'frame' };
+    expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringContaining('names the layout "frame"')]);
+  });
+
   it('one whose `input` is a JSON schema made by zod is read once', () => {
     let reads = 0;
     const layout = new Proxy({ component: 'Text' }, { get: (target, key) => ((reads += 1), Reflect.get(target, key)) });

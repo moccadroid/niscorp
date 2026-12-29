@@ -190,7 +190,7 @@ const isUnchanging = (definition: ActionDefinition): boolean => {
     const value = pending.pop();
     if (typeof value === 'function') return false;
     if (typeof value !== 'object' || value === null || seen.has(value)) continue;
-    if (!Object.isFrozen(value) || !isData(value)) return false;
+    if (!Object.isFrozen(value) || !isData(value) || (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype)) return false;
     seen.add(value);
     for (const key of Reflect.ownKeys(value)) {
       const property = Object.getOwnPropertyDescriptor(value, key);
