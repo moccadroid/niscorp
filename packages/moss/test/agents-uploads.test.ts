@@ -141,12 +141,28 @@ describe('files an agent sends', () => {
 
   it('that the app never answers for cost no other its answer', async () => {
     const kinds = papers({ finish: (id) => (id === 'up2' ? new Promise(() => undefined) : Promise.resolve({ thing: id, answer: 'kept.' })) });
-    const recordOnce = vi.fn(async () => undefined);
+    const recordOnce = vi.fn(async (): Promise<undefined> => undefined);
     const tools = uploadTools({ changes: { recordOnce }, resolveIdentity: async () => ({ roles: ['agent'], actsFor: 'ada' }), waitMs: 30 }, kinds.uploads);
     const agent = { id: null, principal: 'agent:1', person: 'ada', name: 'Claude', options: [] };
     const said = await tools.find(({ name }) => name === 'file_sent')?.run(agent, { kind: 'paper', uploads: ['up1', 'up2', 'up3'] });
     expect(JSON.stringify(said)).toContain('up1: kept.');
-    expect(JSON.stringify(said)).toContain('the first of the last 2 is not known');
+    expect(JSON.stringify(said)).toContain('up2: the app is still at it');
+    expect(JSON.stringify(said)).toContain('up3: kept.');
+    recordOnce.mockImplementation(() => new Promise(() => undefined));
+    const unlisted = await tools.find(({ name }) => name === 'file_sent')?.run(agent, { kind: 'paper', uploads: ['up1'] });
+    expect(JSON.stringify(unlisted)).toContain('up1: kept. It could not be kept in the list of changes');
+  });
+
+  it('are not begun after the call was answered, where what an agent may do is slow to be said', async () => {
+    const begin = vi.fn();
+    const kinds = papers({ begin });
+    const slow = (): Promise<{ roles: string[]; actsFor: string }> => new Promise((resolve) => setTimeout(() => resolve({ roles: ['agent'], actsFor: 'ada' }), 60));
+    const tools = uploadTools({ changes: { recordOnce: async () => undefined }, resolveIdentity: slow, waitMs: 20 }, kinds.uploads);
+    const agent = { id: null, principal: 'agent:1', person: 'ada', name: 'Claude', options: [] };
+    const answered = await tools.find(({ name }) => name === 'send_file')?.run(agent, { kind: 'paper', files: [aPaper] });
+    expect(JSON.stringify(answered)).toContain('ask again for them');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(begin).not.toHaveBeenCalled();
   });
 
   it('stop being begun once a call takes long', async () => {
