@@ -1,5 +1,6 @@
 import { createMemoryCache, seedCache } from '@niscorp/vex';
 import type { CacheEntry, Query, SeedEntry, SeedMutation } from '@niscorp/vex';
+import { freezeDeep } from '../manifest';
 
 type Entry = SeedEntry | SeedMutation;
 
@@ -58,6 +59,7 @@ export const createEntriesInForce = (own: readonly Entry[], compileRead?: Compil
     hasSet: (source) => sets.has(source),
     withSet: (source, handed) => mergedEntries(own, new Map([...sets, [source, handed]])),
     takeSet: (source, handed, taken) => {
+      freezeDeep(handed);
       refuseUnrunnable(handed, compileRead, 'Refresh refused — seeded reads that do not run:');
       sets =new Map([...sets, [source, handed]]);
       list = mergedEntries(own, sets);

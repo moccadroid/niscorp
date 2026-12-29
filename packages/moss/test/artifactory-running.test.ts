@@ -361,6 +361,37 @@ describe('what a set of roles has', () => {
   });
 });
 
+describe('an action that arrives under another of its id', () => {
+  const unread = { id: desk.id, triggers: 'none' } as unknown as ActionDefinition;
+
+  it('is refused once the set that covered it goes', () => {
+    const manifest = running(shippedApp());
+    manifest.replace('b', { [grades.id]: grades });
+    manifest.replace('c', { [desk.id]: desk });
+    manifest.replace('b', { [desk.id]: unread });
+    expect(() => manifest.replace('c', {})).toThrow(/^Refresh refused — actions nova does not read:/);
+    expect(manifest.actions()[desk.id]).toBe(desk);
+  });
+
+  it('is said, and refuses a refresh, once what was published over it is withdrawn', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const version = { save: 's1', createdAt: '2026-12-29T00:00:00Z', copiedFrom: null };
+      let published: SavedVersion[] = [{ ...version, kind: 'action', id: desk.id, body: desk }];
+      const manifest = running(shippedApp(), { published: async () => published });
+      await manifest.readPublished();
+      expect(desk.id in manifest.actions()).toBe(true);
+      manifest.replace('b', { [desk.id]: unread });
+      published = [];
+      await manifest.readPublished();
+      expect(said.mock.calls.flat().join('\n')).toContain(`"${desk.id}" is not an action nova reads`);
+      expect(() => manifest.refresh()).toThrow(/actions nova does not read/);
+    } finally {
+      said.mockRestore();
+    }
+  });
+});
+
 describe('what the app shipped, and a set that was taken', () => {
   it('the record the app shipped is read and never written', () => {
     const shipped = shippedApp();

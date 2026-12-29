@@ -178,8 +178,7 @@ type Built = { live: Live; changes: number };
 
 const COUNTED_AT_ONCE_MS = 1000;
 
-// The time the process itself computes counts as one step at most, however long it lasts: a start on
-// a busy machine, or beside other shells' builds, is slow, and what hangs leaves the process idle.
+// In steps, because one timer for the whole limit is past after one long stretch of computing, before the build that was waiting gets its turn.
 const afterWaiting = (limitMs: number, past: () => void): (() => void) => {
   let left = limitMs;
   let timer: ReturnType<typeof setTimeout> | undefined;

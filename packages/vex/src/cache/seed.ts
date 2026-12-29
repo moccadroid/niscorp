@@ -32,7 +32,6 @@ const same = (a: unknown, b: unknown): boolean =>
 const IDENTITY = { $ref: '$.result' };
 
 export const seedCache = async (cache: CacheBackend, entries: readonly (SeedEntry | SeedMutation)[]): Promise<void> => {
-  // Entries that share a mapping share what it compiles to.
   const compiled = new Map<unknown, CompiledIr>();
   const compiledOf = async (mapping: unknown): Promise<CompiledIr> => {
     const kept = compiled.get(mapping);

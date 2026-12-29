@@ -363,7 +363,7 @@ describe('verifyManifest — a function’s grants are read for each combination
   });
 });
 
-describe('verifyManifest — an action that was taken is not read again, and is found the same', () => {
+describe('verifyManifest — an action that was received is found the same as before', () => {
   const shipped = (): ShippedManifest => ({
     charter: { public: { actions: ['home', 'loop'] }, admin: { actions: ['*'], functions: ['deals.export'] } },
     actions: {
@@ -383,7 +383,7 @@ describe('verifyManifest — an action that was taken is not read again, and is 
     expect(verifyApp(app, [])).toEqual(before);
   });
 
-  it('only that very object is known: a changed copy of it, and one that was not taken, are read each time', () => {
+  it('only that very object is known: a changed copy of it, and one that was never received, are read each time', () => {
     const app = shipped();
     receiveManifest(app);
     const { home: received } = app.actions;
@@ -394,5 +394,25 @@ describe('verifyManifest — an action that was taken is not read again, and is 
     expect(errorsOf(changing)).toEqual([]);
     Object.assign(changing, { triggers: 'none' });
     expect(errorsOf(changing)).toEqual(['actions']);
+  });
+
+  it('an action listed as `__proto__`, which the manifest’s own schema passes over, is still read', () => {
+    const app: ShippedManifest = { charter: { public: ['home'] }, actions: JSON.parse('{"home":{"id":"home"},"__proto__":{"id":"p","triggers":"none"}}') };
+    receiveManifest(app);
+    expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringMatching(/^"__proto__" is not an action nova reads/)]);
+  });
+
+  it('one that is not all plain data can still change, and is read each time', () => {
+    class Drawn {
+      component: string | undefined = 'Text';
+      ref: string | undefined = undefined;
+    }
+    const layout = new Drawn();
+    const app: ShippedManifest = { charter: { public: ['panel'] }, actions: { panel: { id: 'panel', layout: layout as unknown as LayoutNode } } };
+    receiveManifest(app);
+    expect(verifyApp(app, []).errors).toEqual([]);
+    delete (layout as Partial<Drawn>).component;
+    layout.ref = 'frame';
+    expect(verifyApp(app, []).errors.map((error) => error.detail)).toEqual([expect.stringContaining('names the layout "frame"')]);
   });
 });

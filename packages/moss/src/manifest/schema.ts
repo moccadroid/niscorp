@@ -163,40 +163,38 @@ const isData = (value: object): boolean => {
   return made === Object.prototype || made === null;
 };
 
-export const freezeDeep = (data: unknown): void => {
-  const seen = new Set<object>();
+// Answers whether all of it is data, and so frozen.
+export const freezeDeep = (data: unknown, seen: Set<object> = new Set()): boolean => {
+  let isAllData = true;
   const pending: unknown[] = [data];
   while (pending.length > 0) {
     const value = pending.pop();
-    if (typeof value !== 'object' || value === null || !isData(value) || seen.has(value)) continue;
+    if (typeof value !== 'object' || value === null || seen.has(value)) continue;
+    if (!isData(value)) {
+      isAllData = false;
+      continue;
+    }
     seen.add(value);
     Object.freeze(value);
     for (const inner of Object.values(value)) pending.push(inner);
   }
+  return isAllData;
 };
 
-const taken = new WeakSet<ActionDefinition>();
+const unchanging = new WeakSet<ActionDefinition>();
 
-// Only what nova's schema has read, and is frozen, is taken: it is not read again.
-const markTaken = (actions: Readonly<Record<string, ActionDefinition>>): void => {
-  for (const definition of Object.values(actions)) taken.add(definition);
+export const freezeActions = (actions: Readonly<Record<string, ActionDefinition>>, seen?: Set<object>): void => {
+  if (freezeDeep(actions, seen)) for (const definition of Object.values(actions)) unchanging.add(definition);
 };
 
-export const takeActions = (actions: Readonly<Record<string, ActionDefinition>>): void => {
-  freezeDeep(actions);
-  markTaken(actions);
-};
-
-export const isTaken = (definition: ActionDefinition): boolean => taken.has(definition);
-
-// What is found of a taken action is found once: a start checks, and draws from, the same actions many times.
-export const keptOfTaken = <Found>(find: (definition: ActionDefinition) => Found): ((definition: ActionDefinition) => Found) => {
+// Kept only where `find` was asked of the frozen definition itself: that it is frozen does not say that any check has passed it.
+export const keptOfFrozen = <Found>(find: (definition: ActionDefinition) => Found): ((definition: ActionDefinition) => Found) => {
   const kept = new WeakMap<ActionDefinition, { found: Found }>();
   return (definition) => {
     const known = kept.get(definition);
     if (known !== undefined) return known.found;
     const found = find(definition);
-    if (isTaken(definition)) kept.set(definition, { found });
+    if (unchanging.has(definition)) kept.set(definition, { found });
     return found;
   };
 };
@@ -213,6 +211,7 @@ export const receiveManifest = (app: NiscApp): void => {
   // narrowly than `NiscApp` declares it, which would otherwise refuse a boot.
   const misfits = manifestMisfits(app satisfies z.input<typeof ManifestSchema>);
   if (misfits.length > 0) throw new Error(['The manifest does not parse — refusing to serve:', ...misfits.map((misfit) => `  ${misfit}`)].join('\n'));
-  freezeDeep(app);
-  markTaken(app.actions);
+  const seen = new Set<object>();
+  freezeActions(app.actions, seen);
+  freezeDeep(app, seen);
 };

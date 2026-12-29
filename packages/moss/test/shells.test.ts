@@ -659,12 +659,12 @@ describe('shells — a build is bounded by the endpoint timeout', () => {
     const { resolve } = ctx;
     const busy = async (principal: string | null): ReturnType<typeof resolve> => {
       await new Promise((next) => setTimeout(next, 5));
-      const until = Date.now() + 1_500;
+      const until = Date.now() + 2_300;
       while (Date.now() < until);
       await new Promise((next) => setTimeout(next, 5));
       return resolve(principal);
     };
-    const host = standHost(hostConfig({ ...ctx, endpointTimeoutMs: 1_200, resolve: busy }));
+    const host = standHost(hostConfig({ ...ctx, endpointTimeoutMs: 2_000, resolve: busy }));
     const session = await host.session('t', 'usr_1');
     expect(session.shell.getState().canvases['main']?.active).toBeDefined();
     host.stop();

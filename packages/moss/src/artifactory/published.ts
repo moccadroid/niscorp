@@ -72,7 +72,7 @@ export const checkedDefaults = async (
   versions: readonly SavedVersion[],
   defaults: DefaultsChecks,
   whose: string | undefined,
-): Promise<{ passed: Generated; reads: ReadonlyMap<string, SavedRead>; verified: ManifestReport }> => {
+): Promise<{ passed: Generated; reads: ReadonlyMap<string, SavedRead>; verify: () => ManifestReport }> => {
   const reads = defaults.reads === undefined ? new Map<string, SavedRead>() : await readsInForce(versions, defaults.reads, whose);
   const checks: GeneratedChecks = {
     kit: defaults.kit,
@@ -85,5 +85,5 @@ export const checkedDefaults = async (
     catalog: () => [...Object.values(defaults.built).map((action) => ({ id: action.id, input: action.input ?? {} })), ...catalogOfGenerated(versions)],
   };
   const passed = await generatedInForce(versions, checks, whose);
-  return { passed, reads, verified: verifyManifest(defaults.candidate({ ...defaults.built, ...passed.actions }, passed.fragments)) };
+  return { passed, reads, verify: () => verifyManifest(defaults.candidate({ ...defaults.built, ...passed.actions }, passed.fragments)) };
 };

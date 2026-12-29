@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { isBinding } from '@niscorp/nova/i18n';
 import { GENERATED_ID_PREFIX, entriesOf, keptLayoutNameRefusal, wearableOf } from './app';
 import type { LayoutVariant, NiscApp } from './app';
-import { isTaken, keptOfTaken } from './schema';
+import { keptOfFrozen } from './schema';
 import { rowRulesOf, sayRowRules } from './row-rules';
 import type { RowRules } from './row-rules';
 
@@ -74,14 +74,18 @@ export type ManifestReport = {
   charter: VerifyReport;
 };
 
+const whyUnread = keptOfFrozen((definition) => {
+  if (exceedsDepth(definition)) return depthRefusal();
+  const parsed = ActionDefinitionSchema.safeParse(definition);
+  if (parsed.success) return undefined;
+  const first = parsed.error.issues[0];
+  return first === undefined ? 'no reason given' : `${first.path.join('.') || '(root)'}: ${first.message}`;
+});
+
 const unreadActions = (actions: ManifestCandidate['actions']): { id: string; why: string }[] =>
   Object.entries(actions).flatMap(([id, definition]) => {
-    if (isTaken(definition)) return [];
-    if (exceedsDepth(definition)) return [{ id, why: depthRefusal() }];
-    const parsed = ActionDefinitionSchema.safeParse(definition);
-    if (parsed.success) return [];
-    const first = parsed.error.issues[0];
-    return [{ id, why: first === undefined ? 'no reason given' : `${first.path.join('.') || '(root)'}: ${first.message}` }];
+    const why = whyUnread(definition);
+    return why === undefined ? [] : [{ id, why }];
   });
 
 // A node that is `{ ref }` and nothing else names a layout. What a component keeps in its props is its own, a `ref` there too.
@@ -102,7 +106,7 @@ export const layoutNameRefusal = (layout: unknown): string | undefined => {
   return named === undefined ? undefined : `names the layout "${named}": ${keptLayoutNameRefusal(named)}`;
 };
 
-const refusedLayoutNameOf = keptOfTaken((definition) => layoutNameRefusal(definition.layout));
+const refusedLayoutNameOf = keptOfFrozen((definition) => layoutNameRefusal(definition.layout));
 
 const layoutNameErrors = (actions: ManifestCandidate['actions']): string[] =>
   Object.entries(actions).flatMap(([id, definition]) => {
@@ -150,7 +154,6 @@ const combinationsOf = (candidate: Pick<ManifestCandidate, 'charter' | 'wearable
   return [...combinations.values()];
 };
 
-// Each role is resolved once: a combination holds what its roles hold.
 const heldOf = (charter: Charter, universe: readonly string[], section: Section): ((roles: readonly string[]) => ReadonlySet<string>) => {
   const resolved = new Map<string, ReadonlySet<string>>();
   return (roles) => new Set(roles.flatMap((role) => [...resolveRole(charter, universe, role, section, resolved)]));
@@ -404,7 +407,11 @@ export const withVariants = (
   });
 
 // What an action opens is in its steps, which no variant of its layout changes: without the layout, nova's audit reads those alone.
-const wiringOf = keptOfTaken(({ layout: _layout, ...wiring }) => wiring);
+const wiringOf = ({ id, triggers, lifecycle }: ActionDefinition): ActionDefinition => ({
+  id,
+  ...(triggers === undefined ? {} : { triggers }),
+  ...(lifecycle === undefined ? {} : { lifecycle }),
+});
 
 export const auditClosure =
   (definitions: Readonly<Record<string, ActionDefinition>>): ClosureAuditor =>

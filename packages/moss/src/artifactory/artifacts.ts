@@ -3,7 +3,7 @@ import type { ActionDefinition, ActionFragment, LayoutNode } from '@niscorp/nova
 import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import { isBinding } from '@niscorp/nova/i18n';
 import { componentsOf, isRecord, walkNodes } from '@niscorp/nova/reflect';
-import { FRAME_LAYOUT_REF, canvasLayoutRef, keptOfTaken } from '../manifest';
+import { FRAME_LAYOUT_REF, canvasLayoutRef, keptOfFrozen } from '../manifest';
 import type { NiscApp, ShellCanvas, ShellManifest } from '../manifest';
 
 export type ShellArtifacts = {
@@ -68,7 +68,7 @@ export const slottedCanvases = (declared: readonly ShellCanvas[], layouts: reado
 
 type Contract = NonNullable<ShellManifest['components']>[string];
 
-const componentsOfAction = keptOfTaken((definition) => componentsOf(definition));
+const componentsOfAction = keptOfFrozen((definition) => componentsOf(definition));
 
 export const componentsNamedIn = (manifest: Pick<NiscApp, 'actions' | 'layouts'>): ReadonlySet<string> =>
   new Set([...Object.values(manifest.actions).flatMap((definition) => [...componentsOfAction(definition)]), ...componentsOf(manifest.layouts ?? {})]);
