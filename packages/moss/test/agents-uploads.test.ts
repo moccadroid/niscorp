@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { UploadBy, UploadFile, UploadKind } from '../src/agents';
 import type { MossServer } from '../src';
 import { createChanges } from '../src/agents/changes';
+import { uploadTools } from '../src/agents/uploads';
 import { caller, functionsOf, post, world } from './agents-world';
 
 const ToolsSchema = z.object({ result: z.object({ tools: z.array(z.looseObject({ name: z.string(), inputSchema: z.unknown() })) }) });
@@ -135,6 +136,17 @@ describe('files an agent sends', () => {
     const call = caller(server, (await agents.connect({ person: 'ada', name: 'Claude' })).key);
     const { text } = await call('file_sent', { kind: 'paper', uploads: ['up1', 'up2'] });
     expect(text).toBe('up1: kept.\n\nup2: the app did not say what became of it. That is a fault of the app.');
+    expect((await call('changes')).text.split('\n')).toHaveLength(2);
+  });
+
+  it('that the app never answers for cost no other its answer', async () => {
+    const kinds = papers({ finish: (id) => (id === 'up2' ? new Promise(() => undefined) : Promise.resolve({ thing: id, answer: 'kept.' })) });
+    const recordOnce = vi.fn(async () => undefined);
+    const tools = uploadTools({ changes: { recordOnce }, resolveIdentity: async () => ({ roles: ['agent'], actsFor: 'ada' }), waitMs: 30 }, kinds.uploads);
+    const agent = { id: null, principal: 'agent:1', person: 'ada', name: 'Claude', options: [] };
+    const said = await tools.find(({ name }) => name === 'file_sent')?.run(agent, { kind: 'paper', uploads: ['up1', 'up2', 'up3'] });
+    expect(JSON.stringify(said)).toContain('up1: kept.');
+    expect(JSON.stringify(said)).toContain('the first of the last 2 is not known');
   });
 
   it('stop being begun once a call takes long', async () => {

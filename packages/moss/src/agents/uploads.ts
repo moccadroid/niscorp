@@ -19,13 +19,16 @@ export type UploadKind = {
 export type UploadsDeps = {
   changes: Pick<Changes, 'recordOnce'>;
   resolveIdentity: (principal: string) => Promise<{ roles: readonly string[]; actsFor?: string }>;
+  waitMs?: number;
 };
 
 const MOST_FILES = 60;
 // Of a call's answer. An address can be thousands of characters long, and one that is cut off is lost with its place.
 const LONGEST_ANSWER = 40_000;
-// A client gives up on a call after a while, and then nothing of its answer is heard. What is begun is finished.
-const LONGEST_WAIT_MS = 30_000;
+// A client gives up on a call after a while, and then nothing of its answer is heard: so long a call begins files, and so
+// long it waits for one. What is begun goes on without it.
+const LONGEST_CALL_MS = 30_000;
+const WAIT_MS = 20_000;
 // Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
 const isName = (text: string): boolean => !/[\\/]/.test(text) && text !== '.' && text !== '..';
 const isOneLine = (text: string): boolean => !/[\p{Cc}\u2028\u2029]/u.test(text);
@@ -57,7 +60,7 @@ const commandOf = ({ url, method, headers }: z.infer<typeof TargetSchema>): stri
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Readonly<Record<string, UploadKind>>): readonly Tool[] => {
+export const uploadTools = ({ changes, resolveIdentity, waitMs = WAIT_MS }: UploadsDeps, kinds: Readonly<Record<string, UploadKind>>): readonly Tool[] => {
   const Kind = z.enum(Object.keys(kinds)).describe(`What it is for. ${Object.entries(kinds).map(([id, { description }]) => `${id}: ${description}`).join(' ')}`);
   const Send = z
     .object({
@@ -82,6 +85,19 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
     return kind;
   };
 
+  type Told = { line: string; last?: boolean };
+  const inTime = async (work: () => Promise<Told>, late: string): Promise<Told> => {
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<Told>((resolve) => {
+      timer = setTimeout(() => resolve({ line: late, last: true }), waitMs);
+    });
+    try {
+      return await Promise.race([work(), waited]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   // One after another: an app counts what is sent against a limit, and one refused does not stop the others. The roles are
   // asked for each: between two of them a person can have ended the connection, or taken back what it was let.
   const each = async <One>(agent: Agent, all: readonly One[], work: (one: One, by: UploadBy) => Promise<string>): Promise<Content[]> => {
@@ -90,21 +106,22 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
     const began = Date.now();
     for (const [nth, one] of all.entries()) {
       const left = `The last ${String(all.length - nth)}: nothing was done.`;
-      if (length > LONGEST_ANSWER || Date.now() - began > LONGEST_WAIT_MS) {
+      if (length > LONGEST_ANSWER || Date.now() - began > LONGEST_CALL_MS) {
         lines.push(`${left} That is enough for one call: ask again for them.`);
         break;
       }
-      const now = await resolveIdentity(agent.principal).catch((error: unknown) => {
-        console.error('[moss:agents] what an agent may do could not be asked, in the middle of its files:', error);
-        return undefined;
-      });
-      if (now?.actsFor === undefined) {
-        lines.push(`${left} ${now === undefined ? 'The app did not answer: ask again for them.' : 'What you may do here was ended.'}`);
-        break;
-      }
-      const line = await work(one, { person: agent.person, agent: agent.principal, roles: now.roles });
+      const { line, last = false } = await inTime(async () => {
+        const now = await resolveIdentity(agent.principal).catch((error: unknown) => {
+          console.error('[moss:agents] what an agent may do could not be asked, in the middle of its files:', error);
+          return undefined;
+        });
+        if (now?.actsFor === undefined)
+          return { line: `${left} ${now === undefined ? 'The app did not answer: ask again for them.' : 'What you may do here was ended.'}`, last: true };
+        return { line: await work(one, { person: agent.person, agent: agent.principal, roles: now.roles }) };
+      }, `The app has not answered yet: what became of the first of the last ${String(all.length - nth)} is not known, and nothing was done for any after it. Ask again for them in a while.`);
       lines.push(line);
       length += line.length;
+      if (last) break;
     }
     return [{ type: 'text', text: lines.join('\n\n') }];
   };
@@ -168,7 +185,8 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
           const read = UploadedSchema.safeParse(done);
           if (!read.success) {
             console.error(`[moss:agents] uploads.${kind}.finish answered nothing that can be told:`, z.prettifyError(read.error));
-            return `${upload}: the app did not say what became of it. That is a fault of the app.`;
+            // Taken all the same: a change the person must be able to see.
+            return `${upload}: the app did not say what became of it. That is a fault of the app.${await record(agent, kind, upload, title, '')}`;
           }
           return `${upload}: ${read.data.answer}${await record(agent, kind, upload, title, read.data.thing)}`;
         });
