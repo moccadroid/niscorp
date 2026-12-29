@@ -3898,8 +3898,9 @@ createAgents({ name, roles, uploads: { photo } });
 
 - With it the agent has two more tools: `send_file` (a kind, and the name, type and size of up to 60 files), which answers a
   command for each, and `file_sent`, once it has sent them.
-- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. `url` is https, or http on this
-  machine. What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
+- `begin(file, by)` answers `{ id, url, method?, headers?, until }`: where this one file goes, a `PUT` where `method` is left out. `id` is a
+  new one for each file. `url` is a whole address that does not end in a slash: https, or http on this machine (localhost, or a name
+  that ends in `.localhost` or `.test`). What it throws is told to the agent, in those words, and the other files go on. `file` is what the agent says of it and is not to be believed.
 - `finish(id, by)` answers `{ thing, answer }`: the name of what it became, and what the agent is told, with the id its editors
   take. It checks that the upload is this person's, and the file itself: its size, and its type by what is in it. An
   agent that heard no answer asks again: answer the same, and take it once. It is one change however often it is asked.

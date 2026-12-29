@@ -25,14 +25,16 @@ const MOST_FILES = 60;
 // Of a call's answer. An address can be thousands of characters long, and one that is cut off is lost with its place.
 const LONGEST_ANSWER = 40_000;
 // Of any alphabet, and in one line: a name is said again in the answer, where a line can be a command.
-const ONE_LINE = /^[^\p{Cc}\u2028\u2029]+$/u;
+const isOneLine = (text: string): boolean => !/[\p{Cc}\u2028\u2029]/u.test(text);
 
 const TargetSchema = z.object({
   id: z.string().min(1),
-  url: z.url({ protocol: /^https?$/ }).refine((url) => {
-    const { protocol, hostname } = new URL(url);
-    return protocol === 'https:' || ON_THIS_MACHINE.test(hostname);
-  }, 'is https anywhere but on this machine'),
+  url: z.string().refine((url) => {
+    if (!URL.canParse(url)) return false;
+    const { protocol, hostname, pathname } = new URL(url);
+    // curl puts the file's own name after an address that ends in a slash.
+    return (protocol === 'https:' || (protocol === 'http:' && ON_THIS_MACHINE.test(hostname))) && !pathname.endsWith('/');
+  }, 'is a whole address, https anywhere but on this machine, and does not end in a slash'),
   method: z.enum(['PUT', 'POST']).default('PUT'),
   headers: z.record(z.string().regex(/^[\w-]+$/), z.string().regex(/^[^\r\n]*$/)).default({}),
   until: z.date(),
@@ -59,10 +61,10 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       files: z
         .array(
           z.object({
-            name: z.string().max(255).regex(ONE_LINE).describe('The name of the file, without its folder.'),
-            type: z.string().max(255).regex(ONE_LINE).describe('Its media type, such as image/jpeg or application/pdf.'),
+            name: z.string().min(1).max(255).refine(isOneLine, 'is one line').describe('The name of the file, without its folder.'),
+            type: z.string().min(1).max(255).refine(isOneLine, 'is one line').describe('Its media type, such as image/jpeg or application/pdf.'),
             size: z.number().int().positive().describe('Its exact size in bytes, as it is on the disk.'),
-          }),
+          }).strict(),
         )
         .min(1)
         .max(MOST_FILES),
@@ -87,7 +89,10 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
         lines.push(`${left} This answer is long enough: ask again for them.`);
         break;
       }
-      const now = await resolveIdentity(agent.principal).catch(() => undefined);
+      const now = await resolveIdentity(agent.principal).catch((error: unknown) => {
+        console.error('[moss:agents] what an agent may do could not be asked, in the middle of its files:', error);
+        return undefined;
+      });
       if (now?.actsFor === undefined) {
         lines.push(`${left} ${now === undefined ? 'The app did not answer: ask again for them.' : 'What you may do here was ended.'}`);
         break;
@@ -105,7 +110,7 @@ export const uploadTools = ({ changes, resolveIdentity }: UploadsDeps, kinds: Re
       () => '',
       (error: unknown) => {
         console.error('[moss:agents] an upload of an agent could not be kept in its changes:', error);
-        return ' It could not be kept in the list of changes.';
+        return ' It could not be kept in the list of changes: say file_sent for it again.';
       },
     );
 
