@@ -191,7 +191,7 @@ const createAdapter = async (resolved: ResolvedProvider, client: unknown): Promi
     case 'openai-responses':
       return createOpenAIResponsesAdapter({ apiKey: resolved.apiKey, baseUrl: resolved.baseUrl, client });
     case 'anthropic':
-      return createAnthropicAdapter({ apiKey: resolved.apiKey, client });
+      return createAnthropicAdapter({ apiKey: resolved.apiKey, baseUrl: resolved.baseUrl, client });
     case 'google':
       return createGoogleAdapter({ apiKey: resolved.apiKey, client });
     case 'systemone':

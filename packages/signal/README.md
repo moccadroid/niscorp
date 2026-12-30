@@ -8,6 +8,7 @@ Universal LLM abstraction. Stateless, immutable, provider-agnostic. Structured o
 pnpm add @niscorp/signal zod
 # Plus the provider SDK you want to use:
 pnpm add openai  # for OpenAI, Groq, OpenRouter, or any OpenAI-compatible API
+pnpm add @anthropic-ai/sdk  # for Anthropic
 ```
 
 ## Quick Example
@@ -107,7 +108,7 @@ decisions.intent.choice;                                               // 'refun
 | OpenAI | `'openai'` | chat | `openai` | Yes |
 | OpenAI (Responses API) | `'openai-responses'` | chat | `openai` | Yes |
 | OpenRouter | `'openrouter'` | chat | `openai` | No |
-| Anthropic | `'anthropic'` | chat | stub (use OpenRouter) | No |
+| Anthropic | `'anthropic'` | chat | `@anthropic-ai/sdk` | No |
 | Google | `'google'` | chat | stub (use OpenRouter) | No |
 | TypeSafe (Jev) | `'typesafe'` | decisions | none — one `fetch` | — |
 

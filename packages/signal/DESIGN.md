@@ -16,7 +16,8 @@ registry.ts    provider DATA (baseUrl, endpoint capabilities, adapter id, wire s
                + model DATA (model capabilities, reasoning efforts) — measured rows
 scripts/       probe-model.ts: measures one model on one provider, prints its registry row
 adapters/      byte movers, one per WIRE PROTOCOL (not per vendor) — throw-and-wrap, zero policy;
-               openai-sdk.ts is the shared OpenAI SDK loader and embedding call, not a protocol
+               openai-sdk.ts is what the two OpenAI adapters share, not a protocol
+utils/         small helpers: sdk-loader.ts loads a provider's SDK, abort.ts, estimate-usage.ts
 decide/        gate.ts: the acceptance gate DERIVED from a decide() call's questions
 wire/          RESPONSE side: repair.ts (mechanisms) → router.ts (classify) → strategies/ (provider quirks)
 transport/     REQUEST side: resolve.ts (respond | native | emit) + protocol.ts (ALL prompt prose)
@@ -141,13 +142,17 @@ sides is two changes.
 
 ## Known debt
 
-- `adapters/anthropic.adapter.ts` and `google.adapter.ts` are stubs
-  that throw while the registry advertises both providers — either the
-  entries go or the adapters get built.
+- `adapters/google.adapter.ts` is a stub that throws while the registry
+  advertises the provider — either the entry goes or the adapter gets
+  built.
 - The provider SPI types (`ProviderAdapter`, `ProviderRequest`,
   `ProviderStreamDelta`) live in `types.ts`; they belong beside
   `adapters/`.
 - `step`/`stepStream` share ~30 lines of routing glue in signal.ts.
 - `count()` is a chars/4 heuristic.
-- `scripts/probe-model.ts` speaks chat completions only, so no model on
+- `scripts/probe-model.ts` does not speak the Responses API, so no model on
   `openai-responses` has a row and all of them run at the unmeasured floor.
+- The probe's schemas leave their objects open, which Anthropic refuses in
+  a `json_schema`. So its rows say `nativeJsonSchema` and
+  `toolsWithStructuredOutput` are `false` whatever the model could do with
+  closed ones.

@@ -67,6 +67,7 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@types/node": "^25.5.2",
     "dotenv": "^17.4.0",
     "openai": "^6.33.0",

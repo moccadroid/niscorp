@@ -4,9 +4,8 @@ import { REASONING_EFFORTS } from '../src/types';
 import { createSignal } from '../src';
 
 const UNMEASURED_DEFAULTS: Record<string, string> = {
-  anthropic: 'no ANTHROPIC_API_KEY on 2026-09-24, and the probe speaks openai-compatible only',
-  google: 'no GOOGLE_API_KEY on 2026-09-24, and the probe speaks openai-compatible only',
-  'openai-responses': 'the probe speaks chat completions only',
+  google: 'no GOOGLE_API_KEY on 2026-09-24, and the probe does not speak its API',
+  'openai-responses': 'the probe does not speak the Responses API',
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
