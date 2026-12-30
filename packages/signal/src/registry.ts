@@ -88,10 +88,10 @@ export const providerRegistry: Record<string, ProviderEntry> = {
     id: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
     envKey: 'ANTHROPIC_API_KEY',
-    defaultModel: 'claude-sonnet-4-20250514',
+    defaultModel: 'claude-haiku-5-5',
     endpoint: {
       nativeTools: true,
-      nativeJsonMode: true,
+      nativeJsonMode: false,
       validatesToolArgs: false,
       supportsEmbedding: false,
     },
@@ -192,6 +192,11 @@ export const modelRegistry: Record<string, ModelEntry> = {
     capabilities: { nativeJsonSchema: false, toolsWithStructuredOutput: true, manglesNestedToolArgs: true, multimodal: false },
     reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     verified: '2026-09-24',
+  },
+  'anthropic/claude-haiku-5-5': {
+    capabilities: { nativeJsonSchema: false, toolsWithStructuredOutput: false, manglesNestedToolArgs: false, multimodal: true },
+    reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    verified: '2026-12-30',
   },
 };
 

@@ -61,13 +61,25 @@ Reads `GROQ_API_KEY` from environment automatically. Known providers: `'groq'`, 
 | `'openai'` | `OPENAI_API_KEY` | `gpt-4o` |
 | `'openai-responses'` | `OPENAI_API_KEY` | `gpt-4o` |
 | `'openrouter'` | `OPENROUTER_API_KEY` | `openai/gpt-4o` |
-| `'anthropic'` | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
+| `'anthropic'` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
 | `'google'` | `GOOGLE_API_KEY` | `gemini-2.0-flash` |
 | `'typesafe'` | `TYPESAFE_API_KEY` | `jev-latest` |
 
-`'anthropic'` and `'google'` are registry rows whose adapters are not implemented yet: the client builds and `describe()` answers, but every execution method throws `E_PROVIDER_ERROR` (`E_MISSING_API_KEY` first when no key is set; `count()`, which never reaches the adapter, still works). Reach those models through `'openrouter'`.
+`'google'` is a registry row whose adapter is not implemented yet: the client builds and `describe()` answers, but every execution method throws `E_PROVIDER_ERROR` (`E_MISSING_API_KEY` first when no key is set; `count()`, which never reaches the adapter, still works). Reach its models through `'openrouter'`.
 
-`'openai-responses'` is OpenAI over its Responses API (`/v1/responses`) instead of chat completions. Use it for a model chat completions does not serve, such as `gpt-5.3-codex`. Signal keeps the history, as on every provider: each request carries the whole conversation and is sent with `store: false`, so nothing stays on OpenAI's side. A reasoning model's reasoning is not carried from one tool turn to the next. The Responses API takes no `stopSequences` and no `seed`: a request that sets either fails with `E_VALIDATION_FAILED` before anything is sent. No model on it has a registry row yet (`scripts/probe-model.ts` speaks chat completions only), so every model gets `UNMEASURED_MODEL`: its output rides the prompt (`emit`) unless the caller picks the transport or sets `forceTool`.
+`'anthropic'` is Claude over Anthropic's own Messages API, with text, streaming, tools, images and output schemas. Install its SDK beside signal: `pnpm add @anthropic-ai/sdk`. What differs from the other providers:
+
+- **System messages.** Those before the first turn are sent as the system prompt. Later ones, such as the corrections of a retry, are sent inside the user turn, in `<system-reminder>` tags, because older models refuse them anywhere else. The model gives them less weight than the system prompt, and a user can type the same tags.
+- **Prompt cache.** Signal marks the first and the last of the leading system messages, and in a conversation with tools or an earlier answer the end of the last turn. Put what never changes in the first system message and what changes per call in a later one: the first is then read from the cache at a tenth of the price or less. Writing to the cache costs a quarter more than plain input, and a prompt below the model's minimum length is not cached at all. `usage.inputTokens` counts everything, cached or not. The split is in the `raw` of a `step()`, which is the list of the API's events: `step()` asks for a stream too, so that a long reply is not cut off by a timeout.
+- **`maxTokens`** is 16,384 unless you set it, and thinking counts towards it.
+- **`reasoningEffort`** takes `none`, `low`, `medium`, `high`, `xhigh` and `max`, and a model may refuse some of them. Unset, the model's own default applies, and `reasoning` stays empty. Set to anything but `none`, `reasoning` holds a summary. Reasoning is not carried from one tool turn to the next.
+- **`temperature`, `topP` and `seed`** fail with `E_VALIDATION_FAILED` before anything is sent: the API takes none of them. So does a `json_object` response format.
+- **A tool's input** must be an object at the top: the API refuses a union there.
+- **A forced tool** (`toolChoice` `'required'` or a name, and `forceTool`) works on `claude-haiku-5-5`. Opus 5.5, Sonnet 5.5, Fable 5.1 and the versions after them refuse it.
+- **A refusal** by Anthropic's safety checks has the finish reason `content_filter`. It is not an error, and the content is often empty. A refusal in the middle of a tool call is one (`E_PROVIDER_ERROR`), so that no tool runs.
+- **A `json_schema` response format** on `step()` is sent as it is, and the API takes only part of JSON Schema: every object must be closed, and limits such as `minimum` are refused. When the API gives up on fitting the schema, the call fails with `E_PROVIDER_ERROR`. `.schema()` avoids this, as no Claude row claims `nativeJsonSchema`.
+
+`'openai-responses'` is OpenAI over its Responses API (`/v1/responses`) instead of chat completions. Use it for a model chat completions does not serve, such as `gpt-5.3-codex`. Signal keeps the history, as on every provider: each request carries the whole conversation and is sent with `store: false`, so nothing stays on OpenAI's side. A reasoning model's reasoning is not carried from one tool turn to the next. The Responses API takes no `stopSequences` and no `seed`: a request that sets either fails with `E_VALIDATION_FAILED` before anything is sent. No model on it has a registry row yet (`scripts/probe-model.ts` does not speak it), so every model gets `UNMEASURED_MODEL`: its output rides the prompt (`emit`) unless the caller picks the transport or sets `forceTool`.
 
 ### Known Provider with Options
 
@@ -90,7 +102,7 @@ const signal = createSignal({
 });
 ```
 
-Any OpenAI-compatible API works. A custom provider is outside the registry, so it states what it does itself — `capabilities` (a `Partial<Capabilities>`; unstated fields are `false`) and, optionally, `wire` strategy ids. `adapter` defaults to `'openai-compatible'`; `'openai-responses'` is for an endpoint that speaks OpenAI's Responses API.
+Any OpenAI-compatible API works. A custom provider is outside the registry, so it states what it does itself — `capabilities` (a `Partial<Capabilities>`; unstated fields are `false`) and, optionally, `wire` strategy ids. `adapter` defaults to `'openai-compatible'`; `'openai-responses'` is for an endpoint that speaks OpenAI's Responses API, `'anthropic'` for one that speaks Anthropic's Messages API.
 
 ---
 
@@ -144,7 +156,7 @@ signal.apiKey('gsk_...')
 ```
 
 ### `.options(opts)`
-Set LLM options: `temperature`, `maxTokens`, `topP`, `stopSequences`, `seed`, `signal` (an `AbortSignal`, which aborts every call the client makes: see [Abort](#abort)), `reasoningEffort`. Merged over any options already set. These are rarely needed. `'openai-responses'` refuses `stopSequences` and `seed`.
+Set LLM options: `temperature`, `maxTokens`, `topP`, `stopSequences`, `seed`, `signal` (an `AbortSignal`, which aborts every call the client makes: see [Abort](#abort)), `reasoningEffort`. Merged over any options already set. These are rarely needed. `'openai-responses'` refuses `stopSequences` and `seed`; `'anthropic'` refuses `temperature`, `topP` and `seed`.
 ```typescript
 signal.options({ temperature: 0 })
 ```
@@ -254,8 +266,8 @@ The low-level primitives `complete()` and `stream()` are built on: one model cal
 - **`usage`** — `reported: false` means the provider sent no usage and the numbers are an estimate (about 4 characters per token). A stream does not reliably carry its usage.
 - **`outcome`** — also present, without `output.accept`, on a result recovered from a provider rejection.
 - **`wire`** — `rung` names what produced the accepted output: `parse` for content that was valid JSON as it arrived, `call-args` for a call's arguments, otherwise the repair it took. `recovered` is set when the result was recovered from a provider rejection. `truncated: true` means the accepted output was rescued from a reply the provider cut off (`length` or `content_filter`) while its JSON was still open: it may be missing what the model had not written yet.
-- **`reasoning`** — on `step()`, the model's thinking from the reply (`reasoning` or `reasoning_content`), never part of `content`. `step()` does not ask for it, so it is there only when the provider sends it unasked.
-- **`reasoning` events** — the model's thinking, never part of `content`. Only a provider that streams its reasoning produces them; on Groq and OpenRouter Signal asks for it only when `reasoningEffort` is set.
+- **`reasoning`** — on `step()`, the model's thinking from the reply (`reasoning` or `reasoning_content`), never part of `content`. `step()` does not ask for it, except on `'anthropic'` with a `reasoningEffort` set, so elsewhere it is there only when the provider sends it unasked.
+- **`reasoning` events** — the model's thinking, never part of `content`. Only a provider that streams its reasoning produces them; on Groq, OpenRouter and Anthropic Signal asks for it only when `reasoningEffort` is set.
 - **`tool_call_delta` events** — each carries one fragment of a call's arguments (`argsText`) for the call at `index`. A call keeps the provider's index; a piece that names a new id at an index another call already has starts a new call, numbered with the next index no call has (pieces `a` and `b` at index 0, then `c` at 1, are calls `a`@0, `b`@1, `c`@2). The assembled calls are in the `done` event's `toolCalls`.
 
 ### `resolveTransport(spec, capabilities)`
@@ -327,7 +339,7 @@ type SignalMeta = {
 };
 ```
 
-`step()` returns the provider's response body as its `raw`. Where a provider rejected a call and Signal recovered the attempt from the rejection, that call's `raw` is the provider's error.
+`step()` returns the provider's response body as its `raw` (on `'anthropic'`, the list of the reply's events). Where a provider rejected a call and Signal recovered the attempt from the rejection, that call's `raw` is the provider's error.
 
 ---
 
@@ -504,7 +516,7 @@ const similarity = cosine(a, b);
 
 ### Provider Support
 
-`embed()` does not check `supportsEmbedding`: the flag is what `describe()` reports, and the request goes to the provider's embeddings endpoint either way. Of the known providers only **OpenAI** is marked as having one (`text-embedding-3-small`, `text-embedding-3-large`), on both `'openai'` and `'openai-responses'`. An endpoint that refuses the request surfaces as `E_PROVIDER_ERROR` (`Embedding error: …`, the provider's own error under `context.raw`). A decision provider and the two adapters that are not implemented fail before any request is made.
+`embed()` does not check `supportsEmbedding`: the flag is what `describe()` reports, and the request goes to the provider's embeddings endpoint either way. Of the known providers only **OpenAI** is marked as having one (`text-embedding-3-small`, `text-embedding-3-large`), on both `'openai'` and `'openai-responses'`. An endpoint that refuses the request surfaces as `E_PROVIDER_ERROR` (`Embedding error: …`, the provider's own error under `context.raw`). A decision provider, `'anthropic'` and `'google'` fail before any request is made.
 
 Use a separate Signal client for embedding — embedding models are different from chat models:
 
@@ -625,7 +637,7 @@ All errors are `SignalError` instances with a `.code` and optional `.context`:
 | `E_MISSING_API_KEY` | No API key found (env or explicit) |
 | `E_MISSING_MODEL` | No model specified for custom provider |
 | `E_MISSING_SDK` | Provider SDK not installed |
-| `E_VALIDATION_FAILED` | Response failed Zod validation after all retries; a `decide()` answer failed its gate; a `reasoningEffort` the model does not take; an unknown `wire` strategy id (`context.wire`) |
+| `E_VALIDATION_FAILED` | Response failed Zod validation after all retries; a `decide()` answer failed its gate; a `reasoningEffort` the model does not take; an option the provider's API does not take; an unknown `wire` strategy id (`context.wire`) |
 | `E_MAX_ITERATIONS` | The tool loop did not finish within its turn limit |
 | `E_PROVIDER_ERROR` | Provider API error (rate limit, server error, a refused `embed()`, etc.); tools on a provider without `nativeTools`; an adapter that is not implemented; with no schema, a reply the provider rejected that nothing could be recovered from, such as a Groq call to an undeclared tool (`Provider rejected the reply: …`, the provider's error in `context.raw`) |
 | `E_MAX_RETRIES`, `E_TOOL_NOT_FOUND`, `E_TOOL_EXECUTION`, `E_TOOL_VALIDATION` | Declared in `ErrorCode`, not currently thrown — tool failures go back to the model as tool results, and exhausted retries are `E_VALIDATION_FAILED` |

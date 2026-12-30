@@ -6,6 +6,11 @@ export const RESPOND_DESCRIPTION =
   '{ response?: string (human-facing text), data (the payload), reasoning?: string (why) }. ' +
   'Calling this ends the run.';
 
+// What an adapter puts in place of what its provider's API has no form for.
+export const laterSystemMessage = (content: string): string => `<system-reminder>\n${content}\n</system-reminder>`;
+export const EMPTY_USER_MESSAGE = '(empty message)';
+export const unparsedArguments = (args: string): Record<string, unknown> => ({ INVALID_JSON: args });
+
 export type ProtocolSpec = {
   transport: OutputTransport;
   responseMode: ResponseMode;

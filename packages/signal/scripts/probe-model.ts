@@ -7,16 +7,19 @@ const [providerId, model] = process.argv.slice(2);
 if (providerId === undefined || model === undefined) throw new Error('usage: probe-model <provider> <model>');
 
 const provider = chatProviderEntry(providerId);
-if (provider === undefined || provider.adapter !== 'openai-compatible') throw new Error(`probe-model: "${providerId}" is not an openai-compatible provider in the registry`);
+if (provider === undefined || (provider.adapter !== 'openai-compatible' && provider.adapter !== 'anthropic'))
+  throw new Error(`probe-model: "${providerId}" is not an openai-compatible or anthropic provider in the registry`);
 const apiKey = process.env[provider.envKey];
 if (apiKey === undefined || apiKey === '') throw new Error(`probe-model: ${provider.envKey} is not set`);
 
-const headers = { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' };
+const headers: Record<string, string> = provider.adapter === 'anthropic'
+  ? { 'x-api-key': apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' }
+  : { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' };
 
 type Reply = { status: number; body: unknown };
 
-const post = async (body: Record<string, unknown>): Promise<Reply> => {
-  const response = await fetch(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify({ model, ...body }) });
+const request = async (path: string, body: Record<string, unknown>): Promise<Reply> => {
+  const response = await fetch(`${provider.baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify({ model, ...body }) });
   const text = await response.text();
   try {
     return { status: response.status, body: JSON.parse(text) };
@@ -24,6 +27,51 @@ const post = async (body: Record<string, unknown>): Promise<Reply> => {
     return { status: response.status, body: text };
   }
 };
+
+type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+type Question = {
+  messages: Array<{ role: 'user'; content: string | Part[] }>;
+  tools?: Array<{ type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }>;
+  tool_choice?: 'auto' | { type: 'function'; function: { name: string } };
+  response_format?: { type: 'json_schema'; json_schema: { name: string; strict: boolean; schema: Record<string, unknown> } };
+  reasoning_effort?: ReasoningEffort;
+  max_completion_tokens?: number;
+};
+
+const Answer = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional(), name: z.string().optional(), input: z.unknown() }).loose()) }).loose();
+
+const imageBlock = (dataUrl: string): Record<string, unknown> => {
+  const [head = '', data = ''] = dataUrl.split(';base64,');
+  return { type: 'image', source: { type: 'base64', media_type: head.replace('data:', ''), data } };
+};
+
+// The same question on the Messages API, and its answer in the shape the measurements read.
+const askMessages = async (question: Question): Promise<Reply> => {
+  const { tool_choice: choice, reasoning_effort: effort } = question;
+  const outputConfig = {
+    ...(effort !== undefined && effort !== 'none' && { effort }),
+    ...(question.response_format && { format: { type: 'json_schema', schema: question.response_format.json_schema.schema } }),
+  };
+  const reply = await request('/messages', {
+    max_tokens: question.max_completion_tokens ?? 8_000,
+    messages: question.messages.map(({ role, content }) => ({
+      role,
+      content: typeof content === 'string' ? content : content.map((part) => (part.type === 'text' ? part : imageBlock(part.image_url.url))),
+    })),
+    ...(question.tools && { tools: question.tools.map(({ function: fn }) => ({ name: fn.name, description: fn.description, input_schema: fn.parameters })) }),
+    ...(choice !== undefined && { tool_choice: choice === 'auto' ? { type: 'auto' } : { type: 'tool', name: choice.function.name } }),
+    ...(effort === 'none' && { thinking: { type: 'disabled' } }),
+    ...(Object.keys(outputConfig).length > 0 && { output_config: outputConfig }),
+  });
+  const answer = Answer.safeParse(reply.body);
+  if (reply.status !== 200 || !answer.success) return reply;
+  const blocks = answer.data.content;
+  const calls = blocks.flatMap((block) => (block.type === 'tool_use' && block.name !== undefined ? [{ function: { name: block.name, arguments: JSON.stringify(block.input) } }] : []));
+  const message = { content: blocks.map((block) => (block.type === 'text' ? (block.text ?? '') : '')).join(''), tool_calls: calls };
+  return { status: 200, body: { choices: [{ message }] } };
+};
+
+const post = (question: Question): Promise<Reply> => (provider.adapter === 'anthropic' ? askMessages(question) : request('/chat/completions', question));
 
 // Providers disagree on `code`: Groq sends a string, OpenAI `null`, OpenRouter a number.
 const ErrorBody = z.object({ error: z.object({ message: z.string().nullish(), code: z.union([z.string(), z.number()]).nullish(), failed_generation: z.string().nullish() }).loose() }).loose();
@@ -76,7 +124,7 @@ const layoutNode = (depth: number): Record<string, unknown> => ({
 });
 
 const RENDER_TOOL = {
-  type: 'function',
+  type: 'function' as const,
   function: { name: 'render', description: 'Render a layout tree.', parameters: { type: 'object', properties: { layout: layoutNode(3) }, required: ['layout'] } },
 };
 
@@ -141,7 +189,7 @@ const ENVELOPE_SCHEMA = {
   required: ['response', 'data'],
 };
 // strict:false is what signal's `native` transport sends.
-const RESPONSE_FORMAT = { type: 'json_schema', json_schema: { name: 'envelope', strict: false, schema: ENVELOPE_SCHEMA } };
+const RESPONSE_FORMAT = { type: 'json_schema' as const, json_schema: { name: 'envelope', strict: false, schema: ENVELOPE_SCHEMA } };
 
 const combined = await post({ messages: [{ role: 'user', content: 'Give a two-step plan to move a concert indoors.' }], tools: [RENDER_TOOL], response_format: RESPONSE_FORMAT });
 const toolsWithStructuredOutput = combined.status === 200;
