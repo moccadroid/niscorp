@@ -1,5 +1,12 @@
 # @niscorp/nisc
 
+## 0.12.10
+
+### Patch Changes
+
+- Updated dependencies [1581d5c]
+  - @niscorp/moss@0.11.9
+
 ## 0.12.9
 
 ### Patch Changes
