@@ -45,7 +45,7 @@ export type IdentityConfig = {
 };
 
 export type Identity = {
-  resolve: (principal: string | null) => Promise<ResolvedIdentity>;
+  resolve: (principal: string | null, alreadyFound?: Acting) => Promise<ResolvedIdentity>;
   composeScope: (principal: string | null, resolved: ResolvedIdentity) => Record<string, unknown>;
   scopeValuesFor: (principal: string | null) => Promise<Record<string, unknown>>;
   invalidate: (principal: string) => boolean;
@@ -117,8 +117,7 @@ export const createIdentity = (config: IdentityConfig): Identity => {
   const actingOf = (principal: string): ActingPrincipal | undefined => [...acting].find(([prefix]) => principal.startsWith(prefix))?.[1];
 
   // Never kept: it follows the person's own record, which is.
-  const resolveActing = async (principal: string, find: ActingPrincipal): Promise<ResolvedIdentity> => {
-    const found = await find(principal);
+  const resolveActing = async (found: Acting | undefined): Promise<ResolvedIdentity> => {
     if (found === undefined) return fromAssignments(null);
     const person = await resolvePerson(found.person);
     const roles = found.roles(person.roles);
@@ -135,9 +134,10 @@ export const createIdentity = (config: IdentityConfig): Identity => {
     return fromAssignments(principal);
   };
 
-  const resolve = async (principal: string | null): Promise<ResolvedIdentity> => {
+  const resolve = async (principal: string | null, alreadyFound?: Acting): Promise<ResolvedIdentity> => {
+    if (alreadyFound !== undefined) return resolveActing(alreadyFound);
     const find = principal === null ? undefined : actingOf(principal);
-    return principal === null || find === undefined ? resolvePerson(principal) : resolveActing(principal, find);
+    return principal === null || find === undefined ? resolvePerson(principal) : resolveActing(await find(principal));
   };
 
   // The scope hook is applied last and for each request, never kept with the

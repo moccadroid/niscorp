@@ -99,7 +99,7 @@ const authenticateRequest = async (deps: AuthenticationDeps, header: string | un
   if (credential !== undefined) {
     const answer = await credential.principalOf(token, request);
     if ('refused' in answer) return answer;
-    return { principal: answer.principal, resolved: await deps.resolve(answer.principal) };
+    return { principal: answer.principal, resolved: await deps.resolve(answer.principal, answer.acting) };
   }
   const principal = await lookUp(deps.session, token, shared);
   if (principal === null) return INVALID_TOKEN;

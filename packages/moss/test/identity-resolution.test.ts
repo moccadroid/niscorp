@@ -106,6 +106,25 @@ describe('who a principal is', () => {
   });
 });
 
+describe('a principal that acts for a person', () => {
+  it('is the same whether whom it acts for is asked or was already found, which is not asked again', async () => {
+    let asked = 0;
+    const acting = { person: 'p_ava', roles: (person: readonly string[]) => person.map((role) => `${role}-agent`) };
+    const identity = createIdentity({
+      seam: { resolve: async (principal) => ({ roles: ['member'], scope: { studioId: `st_${principal}` }, installed: ['mail'] }) },
+      readAs: noRows,
+      idleMs: 0,
+    });
+    identity.addActing('agent:', async () => ((asked += 1), acting));
+    const found = await identity.resolve('agent:1');
+    expect(found).toMatchObject({ roles: ['member-agent'], scope: { studioId: 'st_p_ava' }, installed: ['mail'], actsFor: 'p_ava' });
+    expect(await identity.resolve('agent:1', acting)).toEqual(found);
+    expect(asked).toBe(1);
+    expect(await identity.resolve('agent:1', { ...acting, roles: () => [] })).toEqual(await identity.resolve(null));
+    identity.stop();
+  });
+});
+
 describe('the scope values a principal carries', () => {
   it('are the principal, then what the record says, then what the scope hook computes from it', async () => {
     const identity = createIdentity({

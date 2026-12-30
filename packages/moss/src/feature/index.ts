@@ -12,7 +12,7 @@ export type FeatureEnv = { Variables: { principal: string | null } };
 // `actsFor`: the person it acts for, where it does.
 export type PrincipalIdentity = { roles: readonly string[]; installed: readonly string[] | undefined; actsFor?: string };
 
-export type CredentialAnswer = { principal: string } | { refused: { status: 401 | 403; error: string; message: string; headers?: Record<string, string> } };
+export type CredentialAnswer = { principal: string; acting?: Acting } | { refused: { status: 401 | 403; error: string; message: string; headers?: Record<string, string> } };
 
 type Actions = Readonly<Record<string, ActionDefinition>>;
 
