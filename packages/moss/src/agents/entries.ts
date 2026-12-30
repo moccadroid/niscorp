@@ -15,6 +15,16 @@ const reads: readonly SeedEntry[] = [
     dsl: { from: ['moss_agent_connections'], fields: CONNECTION, filter: { and: [is('moss_agent_connections.id', 'id'), LIVE] }, limit: 1 },
   },
   {
+    fingerprint: 'agents/signed-in',
+    intent: 'What a token is kept as, with its connection where that stands',
+    dsl: {
+      from: ['moss_agent_tokens', 'moss_agent_connections'],
+      fields: ['moss_agent_tokens.kind', 'moss_agent_tokens.expires_at', ...CONNECTION],
+      filter: { and: [is('moss_agent_tokens.hash', 'hash'), LIVE] },
+      limit: 1,
+    },
+  },
+  {
     fingerprint: 'agents/connections-of',
     intent: 'The connections of a person that stand, the newest first',
     dsl: {

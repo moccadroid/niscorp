@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { createMiddleware } from 'hono/factory';
 import type { Context } from 'hono';
 import type { FunctionDefinition } from '@niscorp/nova';
 import type { CredentialAnswer, Feature, FeatureEnv, FeatureSeams } from '../feature';
@@ -8,7 +9,7 @@ import type { Changes } from './changes';
 import { createClients, fetchDocument } from './clients';
 import type { FetchDocument } from './clients';
 import { INNER_PREFIX, KEY_PREFIX, PRINCIPAL_PREFIX, actingOf, createConnections, createInnerTokens } from './connections';
-import type { ConnectedAgent, Connections, RolesOf } from './connections';
+import type { ConnectedAgent, Connections, RolesOf, SignedIn } from './connections';
 import type { PressOf } from './controls';
 import { createDesk } from './desk';
 import type { Desk, UndoWays } from './desk';
@@ -125,11 +126,17 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
     },
   };
 
-  seams.addActing(PRINCIPAL_PREFIX, actingOf(connections, config.roles));
+  seams.addActing(PRINCIPAL_PREFIX, async (principal) => {
+    const agent = await connections.byPrincipal(principal);
+    return agent === undefined ? undefined : actingOf(agent, config.roles);
+  });
+  const signedIn = new WeakMap<Request, SignedIn>();
   // A token opens this address and no other: the app's routes replay a write by its name, past every editor.
   seams.registerCredential(KEY_PREFIX, async (key, request) => {
     const agent = new URL(request.url).pathname === AGENTS_PATH ? await connections.byKey(key) : undefined;
-    return agent === undefined ? refusal : { principal: agent.principal };
+    if (agent === undefined) return refusal;
+    signedIn.set(request, agent);
+    return { principal: agent.principal, acting: actingOf(agent, config.roles) };
   });
   seams.registerCredential(INNER_PREFIX, async (token) => {
     const principal = inner.principalOf(token);
@@ -169,14 +176,18 @@ const start = async (config: AgentsConfig, seams: FeatureSeams, fetched: FetchDo
   });
 
   const routes = new Hono<FeatureEnv>();
-  routes.post(AGENTS_PATH, bodyLimit({ maxSize: LARGEST_CALL }), async (c) => {
+  // Before the size limit, which hands on a new Request where the body came without its length.
+  const whoAsks = createMiddleware<FeatureEnv & { Variables: { agent: SignedIn | undefined } }>(async (c, next) => {
+    c.set('agent', signedIn.get(c.req.raw));
+    return next();
+  });
+  routes.post(AGENTS_PATH, whoAsks, bodyLimit({ maxSize: LARGEST_CALL }), async (c) => {
     if (fromElsewhere(c.req.header('origin'), c.req.header('host'))) return c.json({ message: 'This origin may not connect.' }, 403);
-    const principal = c.get('principal');
-    const agent = principal === null || !principal.startsWith(PRINCIPAL_PREFIX) ? undefined : await connections.byPrincipal(principal);
-    if (agent === undefined || agent.id === null) return c.json({ message: 'Connect an agent first.' }, 401, { 'www-authenticate': oauth?.challenge ?? 'Bearer' });
+    const agent = c.get('agent');
+    if (agent === undefined) return c.json({ message: 'Connect an agent first.' }, 401, { 'www-authenticate': oauth?.challenge ?? 'Bearer' });
     if (!(await mayConnect(agent.person))) return c.json({ message: 'The person who connected this agent may not have one any more.' }, 403);
     connections.sweep();
-    await connections.used(agent.id);
+    await connections.used(agent);
     return answered(await answer(agent, await c.req.text(), (name) => c.req.header(name)));
   });
   routes.on(['GET', 'DELETE'], AGENTS_PATH, (c) => c.body(null, 405, { allow: 'POST' }));

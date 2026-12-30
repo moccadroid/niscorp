@@ -88,20 +88,48 @@ describe('an agent of a person', () => {
     expect(person?.shell.getState().canvases['main']?.stack).toEqual([]);
   });
 
-  it('ends with the person’s role, and when it is revoked', async () => {
-    const { server, agents, people } = await world();
+  it('says when it was last used, written once in five minutes, and ends with the person’s role and when it is revoked', async () => {
+    const { server, agents, people, pool, asked } = await world();
     const { id, key } = await agents.connect({ person: 'ada', name: 'Claude' });
+    const other = await agents.connect({ person: 'ada', name: 'Other' });
     const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
-    expect((await post(server, key, list)).status).toBe(200);
+    const usedAt = async (of: string): Promise<string | null | undefined> => (await agents.list('ada')).find((one) => one.id === of)?.lastUsedAt;
+    const usedAgo = async (minutes: number): Promise<string | null | undefined> => {
+      await pool.query(`UPDATE moss_agent_connections SET last_used_at = now() - interval '${String(minutes)} minutes' WHERE id = '${id}'`);
+      return usedAt(id);
+    };
+    const writes = async (): Promise<number> => {
+      asked.length = 0;
+      expect((await post(server, key, list)).status).toBe(200);
+      return asked.filter((sql) => /^\s*(with|update)\b/i.test(sql)).length;
+    };
+    const began = Date.now();
+    expect(await writes()).toBe(1);
+    const first = await usedAt(id);
+    expect(Date.parse(first ?? '')).toBeGreaterThanOrEqual(began);
+    expect([await writes(), await usedAt(id)]).toEqual([0, first]);
+    const recent = await usedAgo(4);
+    expect([await writes(), await usedAt(id)]).toEqual([0, recent]);
+    await usedAgo(6);
+    expect(await writes()).toBe(1);
+    expect(Date.parse((await usedAt(id)) ?? '')).toBeGreaterThanOrEqual(Date.parse(first ?? ''));
+    expect(await usedAt(other.id)).toBeNull();
     people['ada'] = ['member'];
     server.invalidateIdentity('ada');
     expect((await post(server, key, list)).status).toBe(403);
     people['ada'] = ['owner'];
     server.invalidateIdentity('ada');
     expect((await post(server, key, list)).status).toBe(200);
-    expect(await agents.list('ada')).toEqual([expect.objectContaining({ id, name: 'Claude' })]);
+    expect(await agents.list('ada')).toContainEqual(expect.objectContaining({ id, name: 'Claude' }));
     await agents.revoke(id);
-    expect((await post(server, key, list)).status).toBe(401);
+    expect((await Promise.all([other.key, key, other.key].map((one) => post(server, one, list)))).map(({ status }) => status)).toEqual([200, 401, 200]);
+    // A refresh that was on its way can leave a token behind the end of its connection.
+    const keyOf = async (connection: string, late: string): Promise<string> => {
+      await pool.query(`INSERT INTO moss_agent_tokens (hash, connection, kind) VALUES ('${createHash('sha256').update(late).digest('hex')}', '${connection}', 'key')`);
+      return late;
+    };
+    expect((await post(server, await keyOf(other.id, `ag_${'o'.repeat(40)}`), list)).status).toBe(200);
+    expect((await post(server, await keyOf(id, `ag_${'r'.repeat(40)}`), list)).status).toBe(401);
   });
 
   it('nobody else gets in: a member’s agent, a person’s own sign-in, no key, another origin', async () => {
@@ -250,6 +278,8 @@ describe('signing in', () => {
     expect(await secret(await connected({}))).toBe(false);
     const key = await connected({ options: ['secrets'] });
     expect(await secret(key)).toBe(true);
+    const plain = await connected({});
+    expect(await Promise.all([plain, key, plain, key, key, plain].map(secret))).toEqual([false, true, false, true, true, false]);
     const id = (await agents.list('ada')).find(({ options }) => options.includes('secrets'))?.id;
     expect(await functionsOf(agents, 'bob')('agents.options', { connection: id, options: [] })).toEqual({ set: false });
     expect(await secret(key)).toBe(true);
@@ -358,20 +388,37 @@ describe('signing in', () => {
 });
 
 describe('the protocol', () => {
-  const setup = async (): Promise<(body: unknown, headers?: Record<string, string>) => Promise<Response>> => {
-    const { server, agents } = await world({ about: 'A studio.' });
+  const connected = async (): Promise<{ send: (body: unknown, headers?: Record<string, string>) => Promise<Response>; asked: string[] }> => {
+    const { server, agents, asked } = await world({ about: 'A studio.' });
     const { key } = await agents.connect({ person: 'ada', name: 'Claude' });
-    return (body, headers) => post(server, key, body, headers);
+    return { send: (body, headers) => post(server, key, body, headers), asked };
   };
+  const setup = async () => (await connected()).send;
 
-  it('speaks to a client with a handshake', async () => {
-    const send = await setup();
+  it('speaks to a client with a handshake, and asks the database once who it is', async () => {
+    const { send, asked } = await connected();
     const hello = await (await send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'c', version: '1' } } })).json();
     expect(hello).toMatchObject({ id: 1, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'Plans' }, instructions: expect.stringContaining('A studio.') } });
     const told = await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     expect([told.status, await told.text()]).toEqual([202, '']);
     const listed = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string(), annotations: z.object({ readOnlyHint: z.boolean() }) })) }) }).parse(await (await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json());
     expect(listed.result.tools.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name)).toEqual(['fill', 'press', 'undo']);
+
+    const costs = async (method: string, params: Record<string, unknown> = {}): Promise<number> => {
+      asked.length = 0;
+      expect(await (await send({ jsonrpc: '2.0', id: 3, method, params })).json()).toHaveProperty('result');
+      return asked.length;
+    };
+    const tool = (name: string): Promise<number> => costs('tools/call', { name, arguments: {} });
+    // What a tool does is done as who the agent is then, not as it was when the request came: that is asked again.
+    expect({
+      initialize: await costs('initialize', { protocolVersion: '2025-06-18' }),
+      list: await costs('tools/list'),
+      list_editors: await tool('list_editors'),
+      list_reads: await tool('list_reads'),
+      screen: await tool('screen'),
+      'screen again': await tool('screen'),
+    }).toEqual({ initialize: 1, list: 1, list_editors: 2, list_reads: 3, screen: 3, 'screen again': 2 });
   });
 
   it('speaks to a client without one, which says its version on each request', async () => {

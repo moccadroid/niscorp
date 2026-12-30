@@ -22,6 +22,7 @@ export type ConnectedAgent = { id: string; person: string; name: string; host: s
 
 // Whoever uses the editors: `id` is null for the person themselves.
 export type Agent = { id: string | null; person: string; name: string; options: readonly string[]; principal: string };
+export type SignedIn = Agent & { id: string; lastUsedAt: string | null };
 
 // The roles of an agent, given its person's and what they let it do besides.
 export type RolesOf = (person: readonly string[], options: readonly string[]) => readonly string[];
@@ -40,6 +41,7 @@ const ConnectionRow = z.object({
   last_used_at: moment.nullable(),
 });
 const TokenRow = z.object({ connection: z.string(), kind: z.enum(['key', 'access', 'refresh']), expires_at: moment.nullable(), replaced_at: moment.nullable() });
+const SignedInRow = ConnectionRow.extend(TokenRow.pick({ kind: true, expires_at: true }).shape);
 
 export const rowsOf = (answered: unknown): unknown[] => (Array.isArray(answered) ? answered : answered === null || answered === undefined ? [] : [answered]);
 
@@ -65,30 +67,33 @@ export type Connections = {
   revokeToken: (token: string) => Promise<void>;
   revoke: (id: string, person?: string) => Promise<boolean>;
   list: (person: string) => Promise<ConnectedAgent[]>;
-  byKey: (key: string) => Promise<Agent | undefined>;
+  byKey: (key: string) => Promise<SignedIn | undefined>;
   byPrincipal: (principal: string) => Promise<Agent | undefined>;
-  used: (id: string) => Promise<void>;
+  used: (agent: SignedIn) => Promise<void>;
   forget: (person: string) => Promise<void>;
   // At most once an hour, and never in the way of who asks.
   sweep: () => void;
 };
 
-const agentOf = ({ id, person, name, options }: Omit<z.infer<typeof ConnectionRow>, 'client_id'>): Agent => ({
+const agentOf = ({ id, person, name, options, last_used_at: lastUsedAt }: z.infer<typeof ConnectionRow>): SignedIn => ({
   id,
   person,
   name,
   options,
   principal: `${PRINCIPAL_PREFIX}${id}`,
+  lastUsedAt,
 });
 // The options are what a person lets an assistant: they themselves have all of them.
 export const ownAgentOf = (person: string, options: readonly string[]): Agent => ({ id: null, person, name: '', options, principal: `${OWN_PREFIX}${person}` });
+
+const hasRunOut = (expiresAt: string | null): boolean => expiresAt !== null && Date.parse(expiresAt) <= Date.now();
 
 export const createConnections = (replay: Replay, options: readonly string[], ended: (principal: string) => void): Connections => {
   let sweptAt = 0;
   const connection = async (id: string): Promise<z.infer<typeof ConnectionRow> | undefined> => ConnectionRow.safeParse(rowsOf(await replay('agents/connection', { id }))[0]).data;
   const token = async (secret: string): Promise<z.infer<typeof TokenRow> | undefined> => {
     const row = TokenRow.safeParse(rowsOf(await replay('agents/token', { hash: hashOf(secret) }))[0]).data;
-    return row === undefined || (row.expires_at !== null && Date.parse(row.expires_at) <= Date.now()) ? undefined : row;
+    return row === undefined || hasRunOut(row.expires_at) ? undefined : row;
   };
   const revoke: Connections['revoke'] = async (id, person) => {
     const found = await connection(id);
@@ -147,10 +152,8 @@ export const createConnections = (replay: Replay, options: readonly string[], en
         .parse(rowsOf(await replay('agents/connections-of', { person })))
         .map(({ id, name, client_host: host, options: allowed, connected_at: connectedAt, last_used_at: lastUsedAt }) => ({ id, person, name, host, options: allowed, connectedAt, lastUsedAt })),
     byKey: async (key) => {
-      const kept = await token(key);
-      if (kept === undefined || kept.kind === 'refresh') return undefined;
-      const of = await connection(kept.connection);
-      return of === undefined ? undefined : agentOf(of);
+      const row = SignedInRow.safeParse(rowsOf(await replay('agents/signed-in', { hash: hashOf(key) }))[0]).data;
+      return row === undefined || row.kind === 'refresh' || hasRunOut(row.expires_at) ? undefined : agentOf(row);
     },
     byPrincipal: async (principal) => {
       if (principal.startsWith(OWN_PREFIX)) return ownAgentOf(principal.slice(OWN_PREFIX.length), options);
@@ -158,7 +161,10 @@ export const createConnections = (replay: Replay, options: readonly string[], en
       const of = id.success ? await connection(id.data) : undefined;
       return of === undefined ? undefined : agentOf(of);
     },
-    used: async (id) => void (await replay('agents/used', { id, now: inMs(0), before: inMs(-USED_EVERY_MS) })),
+    used: async ({ id, lastUsedAt }) => {
+      const before = inMs(-USED_EVERY_MS);
+      if (lastUsedAt === null || Date.parse(lastUsedAt) < Date.parse(before)) await replay('agents/used', { id, now: inMs(0), before });
+    },
     forget: async (person) => {
       const theirs = z.array(ConnectionRow).parse(rowsOf(await replay('agents/connections-of', { person })));
       await replay('agents/forget', { person });
@@ -190,9 +196,4 @@ export const createInnerTokens = (): InnerTokens => {
   };
 };
 
-export const actingOf =
-  (connections: Pick<Connections, 'byPrincipal'>, roles: RolesOf) =>
-  async (principal: string): Promise<Acting | undefined> => {
-    const agent = await connections.byPrincipal(principal);
-    return agent === undefined ? undefined : { person: agent.person, roles: (person) => roles(person, agent.options) };
-  };
+export const actingOf = (agent: Agent, roles: RolesOf): Acting => ({ person: agent.person, roles: (person) => roles(person, agent.options) });

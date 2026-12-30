@@ -94,7 +94,7 @@ export const documents: Record<string, unknown> = {
   'https://other.test/client': { client_id: CLAUDE, client_name: 'Claude', redirect_uris: ['https://other.test/callback'] },
 };
 
-export type World = { server: MossServer; agents: Agents; pool: PgPool; database: ReturnType<typeof pristine>; kept: { principal: string | null; words: unknown }[]; people: Record<string, readonly string[]> };
+export type World = { server: MossServer; agents: Agents; pool: PgPool; asked: string[]; database: ReturnType<typeof pristine>; kept: { principal: string | null; words: unknown }[]; people: Record<string, readonly string[]> };
 const open: World[] = [];
 afterEach(async () => {
   for (const world of open.splice(0)) await world.server.close();
@@ -102,9 +102,10 @@ afterEach(async () => {
 
 const later = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 2));
 // A real database answers over a socket. PGlite answers within microtasks, which hides whatever does not wait for it.
-const slow = (pool: PgPool): PgPool => ({
+const slow = (pool: PgPool, asked: string[]): PgPool => ({
   ...pool,
   query: async (text, values) => {
+    asked.push(text);
     await later();
     return pool.query(text, values);
   },
@@ -115,6 +116,7 @@ const slow = (pool: PgPool): PgPool => ({
           pool.transaction!((tx) =>
             fn({
               query: async (text, values) => {
+                asked.push(text);
                 await later();
                 return tx.query(text, values);
               },
@@ -155,7 +157,8 @@ export const world = async (config: Partial<AgentsConfig> = {}, extra: Extra = {
     extra.waitMs,
   );
   const database = extra.db ?? pristine();
-  const pool = slow(createPglitePool(database));
+  const asked: string[] = [];
+  const pool = slow(createPglitePool(database), asked);
   const app = defineApp({
     charter: {
       public: [],
@@ -186,7 +189,7 @@ export const world = async (config: Partial<AgentsConfig> = {}, extra: Extra = {
   });
   const tables = [{ id: 'test.app', migrations: [{ description: 'the tables', steps: sqlSteps('CREATE TABLE plans (id serial PRIMARY KEY, name text NOT NULL, price text NOT NULL, kind text NOT NULL);\nCREATE TABLE secrets (id serial PRIMARY KEY);') }] }];
   const server = await createServer(app, { db: pool, pool, session: 'dev-open', migrations: 'apply', tables });
-  const made = { server, agents, pool, database, kept, people };
+  const made = { server, agents, pool, asked, database, kept, people };
   open.push(made);
   return made;
 };
