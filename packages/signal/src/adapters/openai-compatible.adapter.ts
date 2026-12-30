@@ -1,6 +1,6 @@
 import type { ChatAdapter, ProviderRequest, ProviderResponse, ProviderStreamDelta, Message, ContentPart } from '../types';
 import { SignalError, ErrorCode } from '../errors';
-import { createEmbed, loadSdkFn, type OpenAISdkConfig } from './openai-sdk';
+import { createEmbed, loadOpenAIFn, type OpenAISdkConfig } from './openai-sdk';
 
 type OpenAIMessage = {
   role: string;
@@ -105,7 +105,7 @@ const translateMessage = (msg: Message): OpenAIMessage => {
 };
 
 const loadChatCreateFn = (config: OpenAICompatibleConfig): Promise<ChatCreateFn> =>
-  loadSdkFn(config, ['chat', 'completions', 'create'], { message: 'Failed to initialize OpenAI SDK', code: ErrorCode.MISSING_SDK }, true);
+  loadOpenAIFn(config, ['chat', 'completions', 'create'], { message: 'Failed to initialize OpenAI SDK', code: ErrorCode.MISSING_SDK }, true);
 
 export type OpenAICompatibleConfig = OpenAISdkConfig & {
   reasoningRequest?: Record<string, unknown>;

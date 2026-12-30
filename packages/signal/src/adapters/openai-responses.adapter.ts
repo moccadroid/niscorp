@@ -1,6 +1,6 @@
 import type { ChatAdapter, ContentPart, Message, ProviderRequest, ProviderResponse, ProviderStreamDelta } from '../types';
 import { SignalError, ErrorCode } from '../errors';
-import { createEmbed, loadSdkFn, type OpenAISdkConfig } from './openai-sdk';
+import { createEmbed, loadOpenAIFn, type OpenAISdkConfig } from './openai-sdk';
 
 type InputItem = Record<string, unknown>;
 
@@ -173,7 +173,7 @@ const deltasOf = (event: ResponsesStreamEvent, callIndexOf: (outputIndex: number
 };
 
 export const createOpenAIResponsesAdapter = async (config: OpenAISdkConfig): Promise<ChatAdapter> => {
-  const responsesCreate = await loadSdkFn<ResponsesCreateFn>(
+  const responsesCreate = await loadOpenAIFn<ResponsesCreateFn>(
     config,
     ['responses', 'create'],
     { message: 'Failed to initialize OpenAI SDK', code: ErrorCode.MISSING_SDK },
