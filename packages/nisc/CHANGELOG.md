@@ -1,5 +1,14 @@
 # @niscorp/nisc
 
+## 0.12.9
+
+### Patch Changes
+
+- Updated dependencies [2ed12c1]
+  - @niscorp/signal@0.2.1
+  - @niscorp/cortex@0.2.0
+  - @niscorp/haptic@0.3.2
+
 ## 0.12.8
 
 ### Patch Changes
