@@ -1413,13 +1413,15 @@ is pending, for a database that starts empty every time (PGlite in memory).
 rollback after a migration does not start. `migrationsAhead` names the
 migrations it may find there, each as `<sequence>/<n>`; the boot,
 `migrateTables` and `tableStatus` excuse those and no other. Hand it over from
-the environment, so the older version need not be built again:
+the environment, so a version already built can go back:
 `migrationsAhead: (process.env.MIGRATIONS_AHEAD ?? '').split(/\s+/).filter(Boolean)`.
-It says that somebody tried this, and proves nothing itself: before a release,
+Only a version that reads it can go back; one from before the app handed it over
+can't. It says that somebody tried this, and proves nothing itself: before a release,
 start the version that runs now on a copy the new one has migrated, and
 exercise its writes. `migrateTables` still refuses where an entry does not fit;
 a boot does not ask that. A stored document of a newer grammar is refused as
-before. Once the newer code runs again, what is named has no effect.
+before. Code that goes back applies nothing: with a migration of its own pending
+it is refused (`TOO_NEW`). Take the names out once the newer code runs again.
 
 On a database that is up to date the check only reads the ledger, so the app's
 database role needs no right to change tables.
@@ -3972,8 +3974,8 @@ feature refuses to start (`UNKNOWN_SEQUENCE`), as with any sequence. So:
   that is connected is refused.
 - **To take it out**, keep its sequence in the runtime (`tables: [...appTables, ...agents.tables.sequences]`), and drop the
   tables in a migration of the app's own where they are not wanted.
-- **To go back to the version before it** after the migration, that version needs the sequence named as well: turn it off
-  instead.
+- **To go back to the version before it** after the migration, that version needs the sequence named as well, or its
+  migrations in `migrationsAhead` ("Going back to older code"). Turning it off is simpler.
 
 Holding a save until a person approves it is not built.
 

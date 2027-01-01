@@ -136,6 +136,20 @@ describe('migrateTables — the step', () => {
     expect(await ledger()).toEqual(['walk.app/1', 'walk.app/2']);
   });
 
+  it("the vex cache's own table may be ahead too, whichever cache the runtime has", async () => {
+    const { runtimeOf, pool } = database();
+    const app = appOf(read('notes/all', 'id', 'body'), add('body'));
+    await migrateTables(runtimeOf(tables(NOTES)), app);
+    await pool.query(`INSERT INTO strata_ledger (sequence, n, description, checksum) VALUES ('nisc.vex.cache', 99, 'of a newer vex', 'x')`);
+    const caches = [undefined, createTieredCache({ l1: createMemoryCache(), l2: createPostgresCache({ pool }) })];
+    for (const cache of caches) {
+      const runtime = { ...runtimeOf(tables(NOTES), 'verify'), ...(cache === undefined ? {} : { cache }) };
+      await expect(quietly(() => createServer(app, runtime))).rejects.toMatchObject({ code: 'TOO_NEW' });
+      const server = await quietly(() => createServer(app, { ...runtime, migrationsAhead: ['nisc.vex.cache/99'] }));
+      await server.close();
+    }
+  });
+
   it('naming them does not make older code fit: `migrateTables` still refuses an entry whose column is gone', async () => {
     const { runtimeOf } = database();
     await migrateTables(runtimeOf(tables(NOTES, RENAME)), appOf(read('notes/all', 'id', 'text'), add('text')), { allowRemoval: true });

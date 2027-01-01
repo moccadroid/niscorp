@@ -183,7 +183,8 @@ vex cache's, the ones the app's features keep and the app's own
 (`runtime.tables`) are [strata](../strata/README.md) sequences in one ledger.
 A real database's tables change only through `nisc migrate`; a boot checks
 them and refuses to start while a migration is pending, or when the ledger was
-edited, written by newer code, or records a sequence nobody names. A runtime
+edited, written by newer code, or records a sequence nobody names (`migrationsAhead`
+is the way back to older code). A runtime
 whose database starts empty every time (PGlite in memory) writes
 `migrations: 'apply'` and is migrated at boot. Tide's tables are tide's
 (`TIDE_SEQUENCE`, from `@niscorp/tide/postgres`): the app hands the sequence

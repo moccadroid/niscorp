@@ -73,7 +73,9 @@ ledgered run, and the server checks them at boot.
 - **A database migrated by newer code is refused** (`TOO_NEW`), never guessed at.
   The one way past it is to name, in `ahead`, each migration of the newer code
   (`"acme.app/7"`) this code was tried on: a rollback. One that is not named is
-  still refused, and a migration this code knows is compared as ever.
+  still refused, and a migration this code knows is compared as ever. They are
+  excused by name: their checksum is not looked at, as this code has none to
+  compare it with. Nothing is applied on top of one (`TOO_NEW`).
 - **A sequence that has run stays in the code.** Given `complete: true`, a
   ledger sequence nobody names is refused (`UNKNOWN_SEQUENCE`) — a renamed
   sequence would otherwise run its first migration again. To remove a

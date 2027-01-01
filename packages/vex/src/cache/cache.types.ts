@@ -55,7 +55,7 @@ export type CacheBackend = {
   delete: (key: string) => Promise<void>;
   clear: () => Promise<void>;
   keys: () => Promise<string[]>;
-  init?: () => Promise<void>;
+  init?: (options?: { ahead?: readonly string[] }) => Promise<void>;
   sequence?: Sequence;
   entries?: () => Promise<Array<{ key: string; entry: CacheEntry }>>;
   // Writes `lastUsedAt` alone. Without it, a replay stamps by writing back the whole entry it read.

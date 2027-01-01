@@ -545,7 +545,8 @@ will take, for as long.
 `--status` reads and changes nothing: how many migrations of each sequence the
 database records and what is pending (exit 0), and anything that would refuse
 a run — an edited migration, a database migrated by newer code, a sequence
-nobody names (exit 1).
+nobody names (exit 1). Newer code's migrations that the runtime names in
+`migrationsAhead` refuse nothing.
 
 ```
 nisc: applied nisc.moss 6, nisc.moss.sessions 1, nisc.vex.cache 2, acme.app 2

@@ -34,7 +34,7 @@ export type DataConfig = {
   views?: NiscApp['views'];
   viewExtensions?: NiscApp['viewExtensions'];
   migrations?: 'apply' | 'verify';
-  migrationsAhead?: readonly string[] | undefined;
+  migrationsAhead?: readonly string[];
   storesSessions: boolean;
   featureTables?: readonly FeatureTables[];
   tables?: readonly Sequence[];
