@@ -126,8 +126,8 @@ export const createPostgresCache = (config: PostgresCacheConfig): PostgresCache 
     ],
   };
 
-  const init = async (options: { ahead?: readonly string[] } = {}): Promise<void> => {
-    await migrate(pool, [sequence], options);
+  const init = async ({ ahead = [] }: { ahead?: readonly string[] } = {}): Promise<void> => {
+    await migrate(pool, [sequence], { ahead });
   };
 
   const evict = (key: string, reason: string): void => {

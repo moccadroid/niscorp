@@ -1673,6 +1673,10 @@ await l2.init();
 A host that migrates several owners in one run collects `l2.sequence`
 (`nisc.vex.cache`) instead of calling `init()`.
 
+`init({ ahead })` is for going back to older code: it names the migrations of a
+newer vex the table may already have (strata's `ahead`). moss hands it to every
+backend, and one that keeps no ledger ignores it.
+
 **Tiered** — L1 (memory) + L2 (durable), read-through/write-through. Reads hit
 L1; on an L1 miss it promotes a validated L2 entry into L1. Writes go to L1
 synchronously and L2 fire-and-forget. `onError` receives a failed L2 write and

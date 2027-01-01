@@ -100,13 +100,9 @@ export const planMigrations = (sequences: readonly PreparedSequence[], ledger: r
   const applied: Record<string, number> = {};
   const done = new Set(ledger.map((row) => refOf(row.sequence, row.n)));
   const named = new Set(options.ahead ?? []);
-  const excused: string[] = [];
-  const isExcused = (row: LedgerRow): boolean => {
-    const ref = refOf(row.sequence, row.n);
-    if (!named.has(ref)) return false;
-    excused.push(ref);
-    return true;
-  };
+  const known = new Set(sequences.flatMap((s) => s.migrations.map((m) => m.ref)));
+  const excused = new Set(ledger.map((row) => refOf(row.sequence, row.n)).filter((ref) => named.has(ref) && !known.has(ref)));
+  const isExcused = (row: LedgerRow): boolean => excused.has(refOf(row.sequence, row.n));
   const byRef = new Map(ledger.map((row) => [refOf(row.sequence, row.n), row]));
 
   const queues: { id: string; waiting: PreparedMigration[] }[] = [];
@@ -160,18 +156,17 @@ export const planMigrations = (sequences: readonly PreparedSequence[], ledger: r
   // Going back has nothing to apply. What is pending here is a hotfix of older code, or a renamed sequence about to
   // run its first migration again, and would land on tables this code does not know.
   const waitingBehind = queues.flatMap(({ waiting }) => waiting);
-  if (excused.length > 0 && waitingBehind.length > 0) {
+  if (excused.size > 0 && waitingBehind.length > 0) {
     problems.push({
       code: 'TOO_NEW',
-      detail: `the database records ${excused.join(', ')} of newer code, and ${waitingBehind.map((m) => m.ref).join(', ')} would be applied on top — code that goes back applies nothing.`,
+      detail: `the database records ${[...excused].join(', ')} of newer code, and ${waitingBehind.map((m) => m.ref).join(', ')} would be applied on top — code that goes back applies nothing.`,
     });
   }
 
-  const provided = new Set(sequences.flatMap((s) => s.migrations.map((m) => m.ref)));
   for (const { waiting } of queues) {
     for (const migration of waiting) {
       for (const dependency of migration.dependsOn) {
-        if (!done.has(dependency) && !provided.has(dependency)) {
+        if (!done.has(dependency) && !known.has(dependency)) {
           problems.push({ code: 'UNKNOWN_DEPENDENCY', detail: `${migration.ref} depends on ${dependency}, which nothing provides and the database has not run.` });
         }
       }
