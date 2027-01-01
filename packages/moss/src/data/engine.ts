@@ -87,6 +87,7 @@ export type DataLayer = {
 export type DataLayerDeps = {
   pool: PgPool;
   cache?: CacheBackend;
+  migrationsAhead?: readonly string[];
   vexConfig?: QueryEngineConfig['config'];
   vexRows?: QueryEngineConfig['rows'];
   embed?: QueryEngineConfig['embed'];
@@ -112,7 +113,7 @@ const dataGrants = (entities: DatabaseSchema['entities']): string[] =>
 export const createDataLayer = async (deps: DataLayerDeps): Promise<DataLayer> => {
   const adapter = createPostgresAdapter({ pool: deps.pool });
   const table = deps.cache ?? createPostgresCache({ pool: deps.pool });
-  await table.init?.();
+  await table.init?.({ ahead: deps.migrationsAhead ?? [] });
   const { cache, askFirst } = createEntryCache(table);
   const config = configWithViews(deps);
   const engine = createQueryEngine({

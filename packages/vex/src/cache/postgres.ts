@@ -19,7 +19,7 @@ export type PostgresCacheConfig = {
 };
 
 export type PostgresCache = CacheBackend & {
-  init: () => Promise<void>;
+  init: (options?: { ahead?: readonly string[] }) => Promise<void>;
   sequence: Sequence;
   entries: () => Promise<Array<{ key: string; entry: CacheEntry }>>;
 };
@@ -126,8 +126,8 @@ export const createPostgresCache = (config: PostgresCacheConfig): PostgresCache 
     ],
   };
 
-  const init = async (): Promise<void> => {
-    await migrate(pool, [sequence]);
+  const init = async ({ ahead = [] }: { ahead?: readonly string[] } = {}): Promise<void> => {
+    await migrate(pool, [sequence], { ahead });
   };
 
   const evict = (key: string, reason: string): void => {

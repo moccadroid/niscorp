@@ -34,6 +34,7 @@ export type DataConfig = {
   views?: NiscApp['views'];
   viewExtensions?: NiscApp['viewExtensions'];
   migrations?: 'apply' | 'verify';
+  migrationsAhead?: readonly string[];
   storesSessions: boolean;
   featureTables?: readonly FeatureTables[];
   tables?: readonly Sequence[];
@@ -105,7 +106,7 @@ const prepareEngine = async (config: DataConfig): Promise<PreparedEngine> => {
   // The tables exist before the engine introspects: a table created after
   // that is one no grant can reach, and nothing says so.
   const mode = config.migrations ?? 'verify';
-  await migrate(config.pool, tableSequencesOf(config), { mode, complete: true }).catch((error: unknown) => {
+  await migrate(config.pool, tableSequencesOf(config), { mode, complete: true, ahead: config.migrationsAhead ?? [] }).catch((error: unknown) => {
     if (!(error instanceof StrataError) || error.code !== 'PENDING') throw error;
     throw new StrataError(
       'PENDING',

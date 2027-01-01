@@ -6,7 +6,7 @@ import type { SeedEntry, SeedMutation } from '@niscorp/vex';
 import type { Sequence } from '@niscorp/strata';
 import { defineApp } from '../src/manifest';
 import { createServer } from '../src/server';
-import { migrateTables } from '../src/data/migrate';
+import { migrateTables, tableStatus } from '../src/data/migrate';
 import { createDataLayer } from '../src/data/engine';
 import type { NiscRuntime } from '../src/runtime';
 import { pristineDatabases } from './pristine-database';
@@ -115,6 +115,46 @@ describe('migrateTables — the step', () => {
     }
     const unlisted = defineApp({ ...app, viewExtensions: [] });
     await expect(quietly(() => createServer(unlisted, runtimeOf(tables(NOTES, BODIES), 'verify')))).rejects.toThrow('"note_bodies" uses function shout(text) of extension plpgsql');
+  });
+
+  it('older code starts on a database newer code migrated only where the runtime names each of those migrations', async () => {
+    const { runtimeOf, ledger } = database();
+    const older = appOf(read('notes/all', 'id', 'body'), add('body'));
+    const newTables: Sequence = { id: 'walk.tags', migrations: [TAGS] };
+    await migrateTables(runtimeOf([...tables(NOTES, AUTHOR), newTables]), older);
+
+    const back = (...migrationsAhead: string[]): NiscRuntime => ({ ...runtimeOf(tables(NOTES), 'verify'), migrationsAhead });
+    await expect(quietly(() => createServer(older, back()))).rejects.toMatchObject({ code: 'TOO_NEW' });
+    await expect(quietly(() => createServer(older, back('walk.app/2')))).rejects.toMatchObject({ code: 'UNKNOWN_SEQUENCE' });
+    await expect(migrateTables(back('walk.tags/1'), older)).rejects.toMatchObject({ code: 'TOO_NEW' });
+
+    const named = back('walk.app/2', 'walk.tags/1');
+    expect((await tableStatus(named, older)).problems).toEqual([]);
+    expect((await migrateTables(named, older)).applied).toEqual([]);
+    const server = await quietly(() => createServer(older, named));
+    await server.close();
+    expect(await ledger()).toEqual(['walk.app/1', 'walk.app/2']);
+  });
+
+  it("the vex cache's own table may be ahead too, whichever cache the runtime has", async () => {
+    const { runtimeOf, pool } = database();
+    const app = appOf(read('notes/all', 'id', 'body'), add('body'));
+    await migrateTables(runtimeOf(tables(NOTES)), app);
+    await pool.query(`INSERT INTO strata_ledger (sequence, n, description, checksum) VALUES ('nisc.vex.cache', 99, 'of a newer vex', 'x')`);
+    const caches = [undefined, createTieredCache({ l1: createMemoryCache(), l2: createPostgresCache({ pool }) })];
+    for (const cache of caches) {
+      const runtime = { ...runtimeOf(tables(NOTES), 'verify'), ...(cache === undefined ? {} : { cache }) };
+      await expect(quietly(() => createServer(app, runtime))).rejects.toMatchObject({ code: 'TOO_NEW' });
+      const server = await quietly(() => createServer(app, { ...runtime, migrationsAhead: ['nisc.vex.cache/99'] }));
+      await server.close();
+    }
+  });
+
+  it('naming them does not make older code fit: `migrateTables` still refuses an entry whose column is gone', async () => {
+    const { runtimeOf } = database();
+    await migrateTables(runtimeOf(tables(NOTES, RENAME)), appOf(read('notes/all', 'id', 'text'), add('text')), { allowRemoval: true });
+    const older = appOf(read('notes/all', 'id', 'body'), add('body'));
+    await expect(migrateTables({ ...runtimeOf(tables(NOTES)), migrationsAhead: ['walk.app/2'] }, older)).rejects.toMatchObject({ code: 'DOES_NOT_FIT' });
   });
 
   it('applies a migration that leaves every entry fitting', async () => {

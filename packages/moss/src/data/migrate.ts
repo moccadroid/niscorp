@@ -102,7 +102,7 @@ export type TablesReport = MigrateReport & {
   alreadyBroken: readonly string[];
 };
 
-type TablesRuntime = Pick<NiscRuntime, 'pool' | 'cache' | 'session' | 'tables'>;
+type TablesRuntime = Pick<NiscRuntime, 'pool' | 'cache' | 'session' | 'tables' | 'migrationsAhead'>;
 
 const ownersOf = (runtime: TablesRuntime, app: Pick<NiscApp, 'features'>): TableOwners => ({
   pool: runtime.pool,
@@ -113,7 +113,7 @@ const ownersOf = (runtime: TablesRuntime, app: Pick<NiscApp, 'features'>): Table
 });
 
 export const tableStatus = async (runtime: TablesRuntime, app: Pick<NiscApp, 'features'>): Promise<Plan> =>
-  status(runtime.pool, tableSequencesOf(ownersOf(runtime, app)), { complete: true });
+  status(runtime.pool, tableSequencesOf(ownersOf(runtime, app)), { complete: true, ahead: runtime.migrationsAhead ?? [] });
 
 const removalsRefused = (found: { removed: readonly string[]; retyped: readonly string[] }): string[] => [
   ...found.removed.map((what) => `this run removes ${what}`),
@@ -144,6 +144,7 @@ export const migrateTables = async (
   let found: Pick<TablesReport, 'removed' | 'retyped' | 'alreadyBroken'> = { removed: [], retyped: [], alreadyBroken: [] };
   const report = await migrate(runtime.pool, tableSequencesOf(ownersOf(runtime, app)), {
     complete: true,
+    ahead: runtime.migrationsAhead ?? [],
     ...(options.dryRun === true ? { dryRun: true } : {}),
     guard: async (tx, run) => {
       const after = await createPostgresAdapter({ pool: { query: oneAtATime((text, values) => tx.query(text, values)) } }).introspect(listed);

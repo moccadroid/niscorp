@@ -19,6 +19,7 @@ export type NiscRuntime = {
   session: SessionVerifier | 'sessions' | 'dev-open';
   origins?: readonly string[];
   migrations?: 'apply' | 'verify';
+  migrationsAhead?: readonly string[];
   tables?: readonly Sequence[];
   shellIdleMs?: number;
   artifactsUnusedMs?: number;

@@ -218,7 +218,8 @@ migration, run in pieces under a session lock) failed review on four counts, whi
    and refuses (`TOO_NEW`), so "a failed deploy keeps the old version serving" breaks. Flyway ignores applied
    migrations newer than the code by default, which is what makes rolling deploys and rollbacks work; strata refuses.
    Whether boot should accept a database ahead of its code (when the part it knows matches) is an owner decision,
-   and it bears on every deploy, not only this feature.
+   and it bears on every deploy, not only this feature. Decided since: only the migrations the app names
+   (`migrationsAhead`).
 2. A second migrator waiting for the advisory lock inside a transaction holds a snapshot; the concurrent index build
    waits for that snapshot while holding the lock the second migrator waits for. Postgres aborts one side, possibly
    leaving an invalid index. Waiting would have to poll `pg_try_advisory_lock` outside a transaction.

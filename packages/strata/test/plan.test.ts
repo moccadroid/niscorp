@@ -78,6 +78,37 @@ describe('plan — refusals', () => {
     expect(plan.problems.map((p) => p.code)).toEqual(['TOO_NEW']);
   });
 
+  it('newer code\'s migrations named in `ahead` are no problem, and any other still is', async () => {
+    const newer: Sequence = { ...cache, migrations: [...cache.migrations, { description: 'Later', steps: [sql('SELECT 1')] }, { description: 'Later still', steps: [sql('SELECT 2')] }] };
+    const added: Sequence = { id: 'acme.notes', migrations: [{ description: 'Notes', steps: [sql('SELECT 3')] }] };
+    const ledger = [await rowFor(newer, 1), await rowFor(newer, 2), await rowFor(newer, 3), await rowFor(newer, 4), await rowFor(added, 1)];
+    const known = await prepare([cache]);
+    const codes = (ahead: string[]): string[] => planMigrations(known, ledger, { complete: true, ahead }).problems.map((p) => p.code);
+    const [third, fourth] = [`${cache.id}/3`, `${cache.id}/4`];
+    expect(codes([third, fourth, 'acme.notes/1'])).toEqual([]);
+    expect(codes([third, 'acme.notes/1'])).toEqual(['TOO_NEW']);
+    expect(codes([third, fourth])).toEqual(['UNKNOWN_SEQUENCE']);
+    expect(planMigrations(known, ledger, { complete: true, ahead: [third, fourth, 'acme.notes/1'] }).pending).toEqual([]);
+  });
+
+  it('nothing is applied on top of a migration that `ahead` excuses, a renamed sequence included', async () => {
+    const newer: Sequence = { ...cache, migrations: [...cache.migrations, { description: 'Later', steps: [sql('SELECT 1')] }] };
+    const hotfix: Sequence = { id: 'acme.hotfix', migrations: [{ description: 'Hotfix', steps: [sql('SELECT 4')] }] };
+    const ledger = [await rowFor(newer, 1), await rowFor(newer, 2), await rowFor(newer, 3)];
+    const ahead = [`${cache.id}/3`];
+    const back = planMigrations(await prepare([cache, hotfix]), ledger, { complete: true, ahead });
+    expect(back.problems).toMatchObject([{ code: 'TOO_NEW', detail: expect.stringContaining('acme.hotfix/1') }]);
+    const renamed = planMigrations(await prepare([{ ...newer, id: 'acme.renamed' }]), ledger, { complete: true, ahead: [1, 2, 3].map((n) => `${cache.id}/${n}`) });
+    expect(renamed.problems.map((p) => p.code)).toEqual(['TOO_NEW']);
+    expect(planMigrations(await prepare([newer, hotfix]), ledger, { complete: true, ahead }).problems).toEqual([]);
+  });
+
+  it('`ahead` excuses no edit: a migration this code knows is still compared', async () => {
+    const edited: Sequence = { ...cache, migrations: [{ description: 'The cache table', steps: [sql('CREATE TABLE vex_cache (key text PRIMARY KEY, extra int)')] }, ...cache.migrations.slice(1)] };
+    const plan = planMigrations(await prepare([edited]), [await rowFor(cache, 1)], { ahead: [`${cache.id}/1`] });
+    expect(plan.problems.map((p) => p.code)).toEqual(['EDITED']);
+  });
+
   it('a hole in the ledger is refused', async () => {
     const plan = planMigrations(await prepare([cache]), [await rowFor(cache, 2)]);
     expect(plan.problems.map((p) => p.code)).toEqual(['EDITED']);

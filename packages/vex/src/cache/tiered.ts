@@ -15,7 +15,7 @@ export type TieredCacheConfig = {
 };
 
 export type TieredCache = CacheBackend & {
-  init: () => Promise<void>;
+  init: (options?: { ahead?: readonly string[] }) => Promise<void>;
 };
 
 export const createTieredCache = (config: TieredCacheConfig): TieredCache => {
@@ -35,9 +35,9 @@ export const createTieredCache = (config: TieredCacheConfig): TieredCache => {
     return true;
   };
 
-  const init = async (): Promise<void> => {
-    await l2.init?.();
-    await l1.init?.();
+  const init = async (options?: { ahead?: readonly string[] }): Promise<void> => {
+    await l2.init?.(options);
+    await l1.init?.(options);
 
     if (warmup === 'lazy') return;
 
