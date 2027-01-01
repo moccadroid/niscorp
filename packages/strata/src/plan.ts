@@ -91,12 +91,15 @@ export const orderPending = (
 export type PlanOptions = {
   // The sequences given are every sequence the ledger may record.
   complete?: boolean;
+  // Migrations of newer code (`<sequence>/<n>`) that this code was proven to run on: the ledger may record them.
+  ahead?: readonly string[];
 };
 
 export const planMigrations = (sequences: readonly PreparedSequence[], ledger: readonly LedgerRow[], options: PlanOptions = {}): Plan => {
   const problems: Problem[] = [];
   const applied: Record<string, number> = {};
   const done = new Set(ledger.map((row) => refOf(row.sequence, row.n)));
+  const ahead = new Set(options.ahead ?? []);
   const byRef = new Map(ledger.map((row) => [refOf(row.sequence, row.n), row]));
 
   const queues: { id: string; waiting: PreparedMigration[] }[] = [];
@@ -104,7 +107,7 @@ export const planMigrations = (sequences: readonly PreparedSequence[], ledger: r
     const rows = ledger.filter((row) => row.sequence === sequence.id);
     applied[sequence.id] = rows.length;
 
-    const beyond = rows.filter((row) => row.n > sequence.migrations.length);
+    const beyond = rows.filter((row) => row.n > sequence.migrations.length && !ahead.has(refOf(row.sequence, row.n)));
     if (beyond.length > 0) {
       problems.push({
         code: 'TOO_NEW',
@@ -133,7 +136,7 @@ export const planMigrations = (sequences: readonly PreparedSequence[], ledger: r
 
   if (options.complete === true) {
     const named = new Set(sequences.map((s) => s.id));
-    const unknown = [...new Set(ledger.map((row) => row.sequence))].filter((id) => !named.has(id));
+    const unknown = [...new Set(ledger.filter((row) => !ahead.has(refOf(row.sequence, row.n))).map((row) => row.sequence))].filter((id) => !named.has(id));
     for (const id of unknown) {
       const count = ledger.filter((row) => row.sequence === id).length;
       problems.push({

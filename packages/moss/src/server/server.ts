@@ -75,6 +75,7 @@ const buildData = (app: NiscApp, runtime: NiscRuntime): Promise<Data> =>
     views: app.views,
     viewExtensions: app.viewExtensions,
     migrations: runtime.migrations,
+    migrationsAhead: runtime.migrationsAhead,
     storesSessions: runtime.session === 'sessions',
     featureTables: featureTablesOf(app),
     tables: runtime.tables,

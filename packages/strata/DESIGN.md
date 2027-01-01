@@ -39,7 +39,9 @@ the database already holds the old effect — and is refused (`EDITED`).
 **Refuse, don't guess.** A database migrated by newer code (`TOO_NEW`), a hole
 in the ledger, an unknown dependency, a cycle: each is a refusal with a
 sentence, never a best effort. Verify mode refuses pending work, so a
-production boot can require that a deploy step migrated first.
+production boot can require that a deploy step migrated first. Going back to
+older code is not guessed at either: whoever tried it names the migrations
+(`ahead`), and strata excuses those and no other.
 
 **Read first, then one transaction, one lock.** A run reads the ledger before
 anything else; with problems it refuses, in verify mode or with nothing pending

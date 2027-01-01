@@ -71,6 +71,9 @@ ledgered run, and the server checks them at boot.
   queueing every later query on that table behind it. A step that times out
   fails the run like any other (`STEP_FAILED`); nothing is retried.
 - **A database migrated by newer code is refused** (`TOO_NEW`), never guessed at.
+  The one way past it is to name, in `ahead`, each migration of the newer code
+  (`"acme.app/7"`) this code was tried on: a rollback. One that is not named is
+  still refused, and a migration this code knows is compared as ever.
 - **A sequence that has run stays in the code.** Given `complete: true`, a
   ledger sequence nobody names is refused (`UNKNOWN_SEQUENCE`) — a renamed
   sequence would otherwise run its first migration again. To remove a
@@ -90,7 +93,7 @@ ledgered run, and the server checks them at boot.
 |---|---|
 | `defineSequence(seq)` | Type-checks a sequence where it is written. |
 | `prepare(sequences)` | Parses (Zod, at the boundary), numbers and checksums. Throws `INVALID_SEQUENCE`. Two sequences with the same id are refused the same way. |
-| `planMigrations(prepared, ledger, { complete })` | Pure: what is pending, in order, and every problem (`EDITED`, `TOO_NEW`, `UNKNOWN_DEPENDENCY`, `CYCLE`, and with `complete` `UNKNOWN_SEQUENCE`). Returns `{ applied, pending, problems }`; `applied` is, per sequence given, how many of its migrations the ledger records. `UNKNOWN_DEPENDENCY` is a `dependsOn` naming a migration that no sequence given provides and the ledger does not record. |
+| `planMigrations(prepared, ledger, { complete, ahead })` | Pure: what is pending, in order, and every problem (`EDITED`, `TOO_NEW`, `UNKNOWN_DEPENDENCY`, `CYCLE`, and with `complete` `UNKNOWN_SEQUENCE`). Returns `{ applied, pending, problems }`; `applied` is, per sequence given, how many of its migrations the ledger records. `UNKNOWN_DEPENDENCY` is a `dependsOn` naming a migration that no sequence given provides and the ledger does not record. |
 | `refuseProblems(plan)` | Throws a plan's problems as one `StrataError`: its `code` is the first problem's, its `details` list them all. Returns when the plan has none. `migrate` refuses a plan this way. |
 | `checksumOf(migration)` | SHA-256 over the steps (WebCrypto — Node ≥ 22 and every browser). |
 | `sqlSteps(ddl)` | A DDL file as one step per statement, for a file where every statement ends its line with `;`. Cuts at each line that ends in `;`, full-line `--` comments excepted. Not a SQL parser. |
@@ -101,8 +104,8 @@ ledgered run, and the server checks them at boot.
 
 | | |
 |---|---|
-| `migrate(pool, sequences, { mode, complete, guard, dryRun, lockTimeoutMs, statementTimeoutMs, table, schema })` | The run. `mode: 'apply'` (default) or `'verify'` — which only reads: it needs `SELECT` on the ledger and nothing else, not even `transaction`. Returns `{ applied, plan }`. `lockTimeoutMs` (default 10 000) and `statementTimeoutMs` (default 3 600 000) hold for the run's transaction only. `guard(tx, { applied })` is asked inside the run, after the last pending step — when nothing was pending too, with `applied` empty: every sentence it returns refuses the run (`DOES_NOT_FIT`), and nothing was applied. `dryRun` does all of it, guard included, then rolls it back — the report says what would be applied, and it takes the locks a real run takes. `applied` is what this run applied, in order; `plan` is the plan it acted on, so `plan.applied` holds each sequence's position before the run. `'verify'` refuses with `PENDING` when anything is pending, and a step that throws refuses the run with `STEP_FAILED`. |
-| `status(pool, sequences, { complete, table, schema })` | The plan, read-only — creates nothing, not even the ledger. |
+| `migrate(pool, sequences, { mode, complete, ahead, guard, dryRun, lockTimeoutMs, statementTimeoutMs, table, schema })` | The run. `mode: 'apply'` (default) or `'verify'` — which only reads: it needs `SELECT` on the ledger and nothing else, not even `transaction`. Returns `{ applied, plan }`. `lockTimeoutMs` (default 10 000) and `statementTimeoutMs` (default 3 600 000) hold for the run's transaction only. `guard(tx, { applied })` is asked inside the run, after the last pending step — when nothing was pending too, with `applied` empty: every sentence it returns refuses the run (`DOES_NOT_FIT`), and nothing was applied. `dryRun` does all of it, guard included, then rolls it back — the report says what would be applied, and it takes the locks a real run takes. `applied` is what this run applied, in order; `plan` is the plan it acted on, so `plan.applied` holds each sequence's position before the run. `'verify'` refuses with `PENDING` when anything is pending, and a step that throws refuses the run with `STEP_FAILED`. |
+| `status(pool, sequences, { complete, ahead, table, schema })` | The plan, read-only — creates nothing, not even the ledger. |
 | `readLedger(pool, options)` | The ledger's rows; empty for a database never migrated. |
 | `ledgerDdl(options)` | The ledger table's DDL — the one statement strata runs outside a ledger. |
 
